@@ -4,9 +4,10 @@
 // builder/post_processor/dce_spec.rb.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, statSync, readFileSync, cpSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, statSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import { Builder, MissingRequire } from "../../../lib/opal/compiler/builder/builder.mjs";
 import { NullCache } from "../../../lib/opal/compiler/builder/cache.mjs";
 import { JsProcessor, RubyProcessor } from "../../../lib/opal/compiler/builder/processors.mjs";
@@ -101,23 +102,9 @@ describe("Builder", () => {
   });
 
   test("preserves the output order", () => {
-    // spec/lib/fixtures/build_order, with file5 as a plain .rb file
-    // (the .rb.erb processor isn't part of the JS builder)
-    const dir = mkdtempSync(join(tmpdir(), "opal-build-order-"));
-    try {
-      cpSync(join(FIXTURES, "build_order.rb"), join(dir, "fixtures", "build_order.rb"));
-      cpSync(join(FIXTURES, "build_order"), join(dir, "fixtures", "build_order"), { recursive: true });
-      const erb = join(dir, "fixtures", "build_order", "file5.rb.erb");
-      const source = readFileSync(erb, "utf8").replace('<%= __dir__.inspect[1..-2] %>', join(dir, "fixtures", "build_order"));
-      writeFileSync(join(dir, "fixtures", "build_order", "file5.rb"), source);
-      rmSync(erb);
-      const builder = newBuilder();
-      builder.appendPaths(dir);
-      const order = [...builder.build("fixtures/build_order").toString().matchAll(/(FILE_[0-9]+)/g)].map((m) => m[1]);
-      assert.deepEqual([...new Set(order)], ["FILE_1", "FILE_2", "FILE_3", "FILE_4", "FILE_51", "FILE_5", "FILE_61", "FILE_62", "FILE_63", "FILE_64", "FILE_6", "FILE_7"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    // (file5 is a .rb.erb template)
+    const order = [...builderWithPaths().build("fixtures/build_order").toString().matchAll(/(FILE_[0-9]+)/g)].map((m) => m[1]);
+    assert.deepEqual([...new Set(order)], ["FILE_1", "FILE_2", "FILE_3", "FILE_4", "FILE_51", "FILE_5", "FILE_61", "FILE_62", "FILE_63", "FILE_64", "FILE_6", "FILE_7"]);
   });
 
   for (const esm of [true, false]) {
@@ -217,6 +204,30 @@ describe("processors", () => {
   });
 });
 
+describe("ES modules in a build", () => {
+  test("a module imported by several .mjs files is included once and shared", () => {
+    const dir = mkdtempSync(join(tmpdir(), "opal-esm-shared-"));
+    try {
+      writeFileSync(join(dir, "shared.mjs"), "export const box = { count: 0 };\nexport function bump() { return ++box.count; }\n");
+      writeFileSync(join(dir, "a.mjs"), 'import { bump } from "./shared.mjs";\nexport const a = bump();\n');
+      writeFileSync(join(dir, "b.mjs"), 'import { bump, box } from "./shared.mjs";\nexport const b = bump();\nexport { box };\n');
+      writeFileSync(join(dir, "main.rb"), 'require "a.mjs"\nrequire "b.mjs"\n');
+      const builder = newBuilder();
+      builder.appendPaths(dir);
+      builder.build("main.rb");
+      const a = builder.processed.find((p) => p.filename.endsWith("a.mjs")).source;
+      const b = builder.processed.find((p) => p.filename.endsWith("b.mjs")).source;
+      assert.equal(a.split("shared.mjs\"] = function").length - 1, 1);
+      assert.equal(b.split("shared.mjs\"] = function").length - 1, 0);
+      const Opal = { loaded() {} };
+      new Function("Opal", a + b)(Opal);
+      assert.deepEqual([Opal.esm.a.a, Opal.esm.b.b, Opal.esm.b.box.count], [1, 2, 2]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("ESM linker", () => {
   test("links the compiler into a working script", () => {
     const ns = (0, eval)(link(join(OPAL_ROOT, "lib", "opal", "compiler", "index.mjs")));
@@ -279,6 +290,28 @@ describe("PathReader", () => {
       assert.notEqual(r.read(`../${OPAL_ROOT.split("/").pop()}/spec/spec_helper.rb`), null);
     } finally {
       process.chdir(cwd);
+    }
+  });
+});
+
+describe("source encodings", () => {
+  test("an ISO-8859-1 source is decoded one byte per character", async () => {
+    const { decodeSource } = await import("../../../lib/opal/compiler/builder/path_reader.mjs");
+    const bytes = Buffer.from([...Buffer.from("# encoding: iso-8859-1\n"), 0x80, 0x9f, 0xe9]);
+    const text = decodeSource(bytes);
+    assert.deepEqual([...text.slice(-3)].map((c) => c.charCodeAt(0)), [0x80, 0x9f, 0xe9]);
+    assert.equal(decodeSource(Buffer.from("caf\u00e9")), "caf\u00e9");
+  });
+
+  test("the CLI decodes its main file by the magic comment", () => {
+    const dir = mkdtempSync(join(tmpdir(), "opal-latin1-"));
+    try {
+      const file = join(dir, "main.rb");
+      writeFileSync(file, Buffer.from([...Buffer.from('# encoding: iso-8859-1\np "caf'), 0xe9, ...Buffer.from('".bytes\n')]));
+      const result = spawnSync(process.execPath, [join(OPAL_ROOT, "exe", "opal"), "--no-source-map", file], { encoding: "utf8", env: { ...process.env, OPAL_CACHE_DISABLE: "1" } });
+      assert.equal(result.stdout, "[99, 97, 102, 233]\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
