@@ -3,7 +3,7 @@
 // and repl_spec.rb.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -16,6 +16,7 @@ import { isIncomplete } from "../../../lib/opal/compiler/cli/repl.mjs";
 import { Builder } from "../../../lib/opal/compiler/builder/builder.mjs";
 import { OPAL_ROOT } from "../../../lib/opal/compiler/paths.mjs";
 import { VERSION } from "../../../lib/opal/compiler/version.mjs";
+import { seaConfig, seaUnsupported, snapshotEntry } from "../../../lib/opal/compiler/cli/exe_compiler.mjs";
 
 const FIXTURES = resolve(OPAL_ROOT, "spec", "lib", "fixtures");
 const FILE = join(FIXTURES, "opal_file.rb");
@@ -43,6 +44,81 @@ describe("CLI", () => {
     const run = spawnSync(process.execPath, [EXE, "--no-source-map", FILE], { encoding: "utf8" });
     assert.equal(run.stdout, "hi from opal!\n");
     assert.equal(run.status, 0);
+  });
+
+  test("a Node.js executable gets Node.js's platform and no source map", () => {
+    const cli = new CLI({ exe_type: "node", runner: "compiler", evals: ["puts 1"], requires: ["set"] });
+    assert.deepEqual(cli.requires, ["opal", "nodejs", "set"]);
+    assert.equal(cli.runnerOptions.no_source_map, true);
+    assert.deepEqual(new CLI({ evals: ["puts 1"] }).requires, ["opal"]);
+    // (a startup snapshot, else the code cache, goes into the executable;
+    // no warning on every start)
+    assert.deepEqual(seaConfig("main.js", { snapshot: true }), { main: "main.js", output: "sea-prep.blob", disableExperimentalSEAWarning: true, useSnapshot: true });
+    assert.deepEqual(seaConfig("main.js"), { main: "main.js", output: "sea-prep.blob", disableExperimentalSEAWarning: true, useCodeCache: true });
+  });
+
+  test("a Node.js executable needs a Node.js with the application fuse", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "opal-sea-"));
+    try {
+      const fused = join(dir, "node-fused");
+      const plain = join(dir, "node-plain");
+      // (the sentinel across the 1 MB chunks the binary is read in)
+      writeFileSync(fused, Buffer.concat([Buffer.alloc((1 << 20) - 10), Buffer.from("NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2:0"), Buffer.alloc(100)]));
+      writeFileSync(plain, Buffer.alloc(3 << 20));
+      assert.equal(seaUnsupported(fused, "22.0.0"), null);
+      assert.match(seaUnsupported(plain, "22.0.0"), /node-plain \(v22\.0\.0\) has no single executable application fuse.*official Node\.js build/);
+      assert.match(seaUnsupported(fused, "18.20.0"), /is older than Node\.js 20/);
+      assert.match(seaUnsupported(join(dir, "missing"), "22.0.0"), /can't be read/);
+      // the CLI checks before compiling (with the Node.js running it)
+      if (seaUnsupported()) {
+        const { status, errors } = await outputOf({ exe_type: "node", runner: "compiler", evals: ["puts 1"], output: join(dir, "app") });
+        assert.equal(status, 69);
+        assert.match(errors, /--compile-to-exe node needs a Node\.js that supports single executable applications/);
+        assert.equal(existsSync(join(dir, "app")), false);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a Node.js executable's startup snapshot boots the corelib and the platform", () => {
+    const dir = mkdtempSync(join(tmpdir(), "opal-snapshot-"));
+    try {
+      const program = join(dir, "program.js");
+      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-c", "-o", program, "-e", 'puts ARGV.inspect; puts ENV["OPAL_SNAPSHOT_TEST"]; puts File.basename($PROGRAM_NAME); puts rand < 1'], { encoding: "utf8" });
+      assert.equal(build.status, 0, build.stderr);
+      const entry = snapshotEntry(readFileSync(program, "utf8"));
+      assert.ok(entry.includes("setDeserializeMainFunction"));
+      assert.equal(snapshotEntry("puts 1"), null); // (no platform: no place to cut)
+      writeFileSync(join(dir, "entry.js"), entry);
+      // built with other arguments and environment than it runs with
+      const blob = join(dir, "snapshot.blob");
+      const snapshot = spawnSync(process.execPath, ["--snapshot-blob", blob, "--build-snapshot", "entry.js", "built"], { cwd: dir, encoding: "utf8", env: { ...process.env, OPAL_SNAPSHOT_TEST: "build" } });
+      assert.equal(snapshot.status, 0, snapshot.stderr);
+      assert.ok(!/stackTraceLimit/.test(snapshot.stderr), snapshot.stderr);
+      // (process.argv[1] is the executable in a single executable application)
+      const run = spawnSync(process.execPath, ["--snapshot-blob", blob, "app", "a", "b"], { cwd: dir, encoding: "utf8", env: { ...process.env, OPAL_SNAPSHOT_TEST: "run" } });
+      assert.equal(run.stdout, '["a", "b"]\nrun\napp\ntrue\n', run.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a program with Node.js's platform needs npm packages only when it uses them", () => {
+    // (as in a single executable application, where only Node's own
+    // modules can be required)
+    const dir = mkdtempSync(join(tmpdir(), "opal-nodejs-platform-"));
+    try {
+      const out = join(dir, "program.js");
+      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-c", "-o", out, "-e", "puts ARGV.inspect"], { encoding: "utf8" });
+      assert.equal(build.status, 0, build.stderr);
+      const env = { ...process.env };
+      delete env.NODE_PATH;
+      const run = spawnSync(process.execPath, [out, "--", "a"], { encoding: "utf8", env, cwd: dir });
+      assert.equal(run.stdout, '["a"]\n', run.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("raises with lib_only and a file or evals", () => {

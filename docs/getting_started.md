@@ -58,6 +58,30 @@ builder.appendPaths("../my_lib");
 
 or list it in an [Opalfile](opalfile.md). Now, any Ruby files in this directory can be discovered.
 
+### Standalone Executables
+
+`--compile-to-exe node` builds a standalone executable from a program, a
+Node.js [single executable application](https://nodejs.org/api/single-executable-applications.html):
+
+```
+$ exe/opal --compile-to-exe node -o hello hello.rb
+$ ./hello world
+```
+
+The executable gets Node.js's platform (`ARGV`, `ENV`, `STDIN`, `File`,
+`Dir`, ... as with `require 'nodejs'`) and leaves out the source map. It
+starts from a startup snapshot: the corelib and the platform are booted when
+the executable is built, and the other libraries (given with `-r` or
+required by the program) and the program itself run at start (a `puts 1`
+executable starts in about 30 ms, 70 ms without the snapshot). The
+platform's per-process state is set again at start
+(`Opal.process_start_hooks`: `ARGV`, `$0`). It is made from the Node.js that runs `opal`,
+which must have the single executable application fuse: the official builds
+have it, some Linux distributions' builds don't (`opal` checks this before
+compiling and says so, exiting with status 69). `postject` comes from npm
+(`npx`). In an executable only Node's own modules can be required, so
+`Dir.glob` (picomatch) and `open-uri` (unxhr) aren't available in one.
+
 ## FAQ
 
 ### Why Does Opal Exist?
