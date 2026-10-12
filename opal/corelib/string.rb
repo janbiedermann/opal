@@ -60,6 +60,86 @@ class ::String < `String`
 
     var string_id_map = new Map();
 
+    // The only case in which the number of UTF-16 units of a string differs
+    // from its number of characters is a surrogate pair, so testing for one
+    // is what makes the JavaScript length usable as the character length.
+    var surrogate_range = new RegExp('[' + String.fromCharCode(0xd800) + '-' +
+      String.fromCharCode(0xdfff) + ']');
+
+    function has_surrogates(str) {
+      return surrogate_range.test(str);
+    }
+
+    // A JavaScript string is valid UTF-8 unless it holds a lone surrogate, so
+    // the encoders do not have to be asked when every surrogate is paired.
+    var lone_surrogate = new RegExp('[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|' +
+      '(^|[^\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]');
+
+    function has_lone_surrogate(str) {
+      return lone_surrogate.test(str);
+    }
+
+    // The encoding of a string, ready to be shared by the strings built out of
+    // its pieces, or null when it is not an Encoding object yet.
+    function resolved_encoding(string) {
+      const encoding = string.encoding;
+      return (encoding && encoding.name && encoding.names) ? encoding : null;
+    }
+
+    // Box a piece of a string with an encoding that is already resolved.
+    // Opal.str does the same with three calls and an encoding lookup.
+    function box_string(str, encoding) {
+      const boxed = new String(str);
+      boxed.encoding = encoding;
+      boxed.binary_encoding = encoding;
+      return boxed;
+    }
+
+    // The whitespace of the default separator of String#split.
+    function is_whitespace(code) {
+      return code === 32 || code === 0xa0 || (code >= 9 && code <= 13);
+    }
+
+    // The pieces of a string between the runs of whitespace, which is what
+    // splitting it with the default separator regular expression gives.
+    function split_on_whitespace(string) {
+      const result = [];
+      let index = 0, length = string.length;
+      while (index < length && is_whitespace(string.charCodeAt(index))) index++;
+      let start = index;
+      while (index < length) {
+        if (is_whitespace(string.charCodeAt(index))) {
+          result.push(string.slice(start, index));
+          while (index < length && is_whitespace(string.charCodeAt(index))) index++;
+          start = index;
+        } else {
+          index++;
+        }
+      }
+      result.push(string.slice(start));
+      return result;
+    }
+
+    // The pieces of a string between the matches of a global regular
+    // expression, which is what String#split returns. It gives up with null for
+    // the cases split treats differently: a match of zero length, and capture
+    // groups, whose values split returns as pieces too.
+    function split_by_matches(string, regexp) {
+      const result = [];
+      let start = 0, match;
+      regexp.lastIndex = 0;
+      while ((match = regexp.exec(string)) !== null) {
+        if (match[0].length === 0 || match.length > 1) {
+          regexp.lastIndex = 0;
+          return null;
+        }
+        result.push(string.slice(start, match.index));
+        start = match.index + match[0].length;
+      }
+      result.push(string.slice(start));
+      return result;
+    }
+
     function first_char(str) {
       return String.fromCodePoint(str.codePointAt(0));
     }
@@ -207,6 +287,13 @@ class ::String < `String`
     }
 
     function char_class_from_char_sets(sets) {
+      // Escape the characters of a generated character class. Only the few
+      // characters that are special inside a class need a backslash, and doing
+      // it here keeps Regexp.escape, a Ruby method, out of the hot path.
+      function escape_char_class(chars) {
+        return chars.replace(/[\\^\-\]]/g, '\\$&');
+      }
+
       function explode_sequences_in_character_set(set_s) {
         var result = [],
             i, len = set_s.length,
@@ -286,11 +373,11 @@ class ::String < `String`
       }
 
       if (pos_intersection.length > 0) {
-        return '[' + #{::Regexp.escape(`pos_intersection.join('')`)} + ']';
+        return '[' + escape_char_class(pos_intersection.join('')) + ']';
       }
 
       if (neg_intersection.length > 0) {
-        return '[^' + #{::Regexp.escape(`neg_intersection.join('')`)} + ']';
+        return '[^' + escape_char_class(neg_intersection.join('')) + ']';
       }
 
       return null;
@@ -879,9 +966,21 @@ class ::String < `String`
 
   def chars(&block)
     return each_char(&block) if block_given?
-    # cannot use the shortcut [...self] here,
-    # because encoding must be set on each char
-    each_char.to_a
+    %x{
+      // Building the array here avoids the enumerator of each_char.to_a, and
+      // the encoding is resolved once for all of the pieces.
+      const encoding = resolved_encoding(self);
+      if (!encoding) return #{each_char.to_a};
+      const string = self.valueOf(), result = [];
+      if (!has_surrogates(string)) {
+        for (let i = 0, length = string.length; i < length; i++) {
+          result.push(box_string(string[i], encoding));
+        }
+      } else {
+        for (const c of string) { result.push(box_string(c, encoding)); }
+      }
+      return result;
+    }
   end
 
   def chomp(separator = $/)
@@ -974,8 +1073,19 @@ class ::String < `String`
   def codepoints(&block)
     # If a block is given, which is a deprecated form, works the same as each_codepoint.
     return each_codepoint(&block) if block_given?
-
-    each_codepoint.to_a
+    %x{
+      const string = self.valueOf();
+      if (string.encoding?.name === 'UTF-8' && !has_lone_surrogate(string)) {
+        const result = [];
+        for (let i = 0, length = string.length; i < length; i++) {
+          let code = string.charCodeAt(i);
+          if (code >= 0xD800 && code <= 0xDBFF) { code = string.codePointAt(i); i++; }
+          result.push(code);
+        }
+        return result;
+      }
+      return #{each_codepoint.to_a};
+    }
   end
 
   # concat - not supported, mutates string
@@ -988,8 +1098,19 @@ class ::String < `String`
       let char_class = char_class_from_char_sets(sets);
       if (char_class === null) return 0;
 
-      let pattern_flags = $transform_regexp(char_class, 'gu');
-      return self.$length() - self.replace(new RegExp(pattern_flags[0], pattern_flags[1]), '').$length();
+      // The character class is built above out of escaped characters, so it is
+      // already a valid JavaScript pattern. A character class always matches a
+      // whole character, so when the set has no astral character every match
+      // is one UTF-16 unit and the difference of the lengths is the number of
+      // matches; otherwise the matches are counted one by one.
+      const string = self.valueOf();
+      const regexp = new RegExp(char_class, 'gu');
+      if (!has_surrogates(char_class)) {
+        return string.length - string.replace(regexp, '').length;
+      }
+      let count = 0;
+      while (regexp.exec(string) !== null) { count++; }
+      return count;
     }
   end
 
@@ -1004,8 +1125,7 @@ class ::String < `String`
       let char_class = char_class_from_char_sets(sets);
       if (char_class === null) return self;
 
-      let pattern_flags = $transform_regexp(char_class, 'gu');
-      return $str(self.replace(new RegExp(pattern_flags[0], pattern_flags[1]), ''), self.encoding);
+      return $str(self.valueOf().replace(new RegExp(char_class, 'gu'), ''), self.encoding);
     }
   end
 
@@ -1114,9 +1234,15 @@ class ::String < `String`
   def each_char(&block)
     return enum_for(:each_char) { size } unless block_given?
     %x{
-      for (let c of self) {
-        c = $str(c, self.encoding);
-        #{yield `c`};
+      const encoding = resolved_encoding(self), string = self.valueOf();
+      if (encoding && !has_surrogates(string)) {
+        for (let i = 0, length = string.length; i < length; i++) {
+          #{yield `box_string(string[i], encoding)`};
+        }
+      } else if (encoding) {
+        for (const c of string) { #{yield `box_string(c, encoding)`}; }
+      } else {
+        for (const c of string) { #{yield `$str(c, self.encoding)`}; }
       }
     }
     self
@@ -1124,8 +1250,19 @@ class ::String < `String`
 
   def each_codepoint(&block)
     return enum_for(:each_codepoint) { length } unless block_given?
-    raise ArgumentError, 'string has invalid encoding' unless valid_encoding?
-    `for (const c of self) #{yield `c.codePointAt(0)`}`
+    %x{
+      const string = self.valueOf();
+      if (string.encoding?.name === 'UTF-8' && !has_lone_surrogate(string)) {
+        for (let i = 0, length = string.length; i < length; i++) {
+          let code = string.charCodeAt(i);
+          if (code >= 0xD800 && code <= 0xDBFF) { code = string.codePointAt(i); i++; }
+          #{yield `code`};
+        }
+      } else {
+        #{raise ArgumentError, 'string has invalid encoding' unless valid_encoding?}
+        for (const c of string) { #{yield `c.codePointAt(0)`}; }
+      }
+    }
     self
   end
 
@@ -1269,7 +1406,7 @@ class ::String < `String`
         return #{enum_for :gsub, pattern};
       }
 
-      var result = '', match_data = nil, index = 0, match, _replacement;
+      var result = '', match_data = nil, last_match = null, index = 0, match, _replacement;
 
       if (pattern.$$is_regexp) {
         pattern = $global_regexp(pattern);
@@ -1278,22 +1415,34 @@ class ::String < `String`
         pattern = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'gmu');
       }
 
+      // The escapes of the replacement are resolved for every match, but a
+      // replacement holding none of them is used as it is.
+      var plain_replacement = (replacement !== undefined && replacement.$$is_string &&
+        !/[\\&`'+0-9]/.test(replacement)) ? replacement : null;
+
       var lastIndex, s = self.valueOf();
       while (true) {
         match = pattern.exec(s);
 
         if (match === null) {
-          #{$~ = nil}
           result = result + s.slice(index);
           break;
         }
 
-        match_data = #{::MatchData.new `pattern`, `match`};
+        if (replacement === undefined) {
+          // The block sees $~ of every match, so every one becomes a MatchData.
+          match_data = #{::MatchData.new `pattern`, `match`};
+        } else {
+          last_match = match;
+        }
 
         if (replacement === undefined) {
           lastIndex = pattern.lastIndex;
           _replacement = block(match[0]);
           pattern.lastIndex = lastIndex; // save and restore lastIndex
+        }
+        else if (plain_replacement !== null) {
+          _replacement = plain_replacement;
         }
         else if (replacement.$$is_hash) {
           _replacement = #{`replacement`[`match[0]`].to_s};
@@ -1332,7 +1481,11 @@ class ::String < `String`
         index = pattern.lastIndex;
       }
 
-      #{$~ = `match_data`}
+      if (match_data !== nil) {
+        #{$~ = `match_data`}
+      }
+      else if (last_match !== null) { #{$~ = ::MatchData.new(`pattern`, `last_match`)} }
+      else { #{$~ = nil} }
       return result;
     }
   end
@@ -1472,8 +1625,10 @@ class ::String < `String`
 
   def length
     %x{
+      const string = self.valueOf();
+      if (!has_surrogates(string)) return string.length;
       let length = 0;
-      for (let _c of self) { length++; }
+      for (const _c of string) { length++; }
       return length;
     }
   end
@@ -1805,9 +1960,11 @@ class ::String < `String`
 
   def scan(pattern, no_matchdata: false, &block)
     %x{
-      var result = [],
-          match_data = nil,
-          match, match_o, captures;
+      var result = [], match_data = nil, last_match = null, match, match_o, captures;
+
+      // A block sees $~ of every match, without one only the last match is
+      // turned into a MatchData.
+      var every_match = #{!no_matchdata} && block !== nil;
 
       if (pattern.$$is_regexp) {
         pattern = $global_regexp(pattern);
@@ -1817,13 +1974,17 @@ class ::String < `String`
       }
 
       while ((match = pattern.exec(self)) != null) {
-        match_data = #{::MatchData.new `pattern`, `match`, no_matchdata: no_matchdata};
+        if (every_match) {
+          match_data = #{::MatchData.new `pattern`, `match`, no_matchdata: no_matchdata};
+        } else {
+          last_match = match;
+        }
         if (match.length === 1) {
           match_o = $str(match[0], self.encoding);
           if (block === nil) result.push(match_o);
           else Opal.yield1(block, match_o);
         } else {
-          captures = #{`match_data`.captures.map { |c| c ? `$str(c, self.encoding)` : c }};
+          captures = match.slice(1).map((group) => group === undefined ? nil : $str(group, self.encoding));
           if (block === nil) result.push(captures);
           else Opal.yield1(block, captures);
         }
@@ -1832,7 +1993,11 @@ class ::String < `String`
         }
       }
 
-      if (!no_matchdata) #{$~ = `match_data`};
+      if (#{!no_matchdata}) {
+        if (match_data !== nil) { #{$~ = `match_data`} }
+        else if (last_match !== null) { #{$~ = ::MatchData.new(`pattern`, `last_match`)} }
+        else { #{$~ = nil} }
+      }
 
       return (block !== nil ? self : result);
     }
@@ -1897,6 +2062,7 @@ class ::String < `String`
           match,
           match_count = 0,
           valid_result_length = 0,
+          split_whitespace = false,
           i, max;
 
       if (pattern.$$is_regexp) {
@@ -1904,22 +2070,40 @@ class ::String < `String`
       } else {
         pattern = $coerce_to(pattern, Opal.String, 'to_str');
 
-        if (!pattern["$valid_encoding?"]()) #{raise ArgumentError, 'pattern has invalid encoding'};
+        // An ASCII-only pattern of an ASCII-compatible encoding is always
+        // valid, and valid_encoding? is a Ruby call.
+        var pattern_s = pattern.valueOf();
+        if ((pattern.encoding && pattern.encoding.ascii === false) || !/^[\x00-\x7F]*$/.test(pattern_s)) {
+          if (!pattern["$valid_encoding?"]()) #{raise ArgumentError, 'pattern has invalid encoding'};
+        }
         if (pattern === ' ') {
           pattern = /[\f\n\r\t\v\u0020\u00a0]+/gmu;
           string = string.replace(/^[\f\n\r\t\v\u0020\u00a0]+/u, '');
           if (string.length === 0) return [];
+          split_whitespace = true;
         } else if (pattern.length > 0 && (starts_with_low_surrogate(pattern) || ends_with_high_surrogate(pattern))) {
           result = [string];
         }
       }
 
       if (!result) {
-        result = (pattern.length === 0) ? [...string] : string.split(pattern);
+        if (split_whitespace) {
+          result = split_on_whitespace(string);
+        } else if (pattern.$$is_regexp) {
+          result = split_by_matches(string, pattern) || string.split(pattern);
+        } else if (pattern.length === 0) {
+          result = [...string];
+        } else {
+          result = string.split(pattern);
+        }
 
         if (!(result.length === 1 && result[0] === string)) {
-          while ((i = result.indexOf(undefined)) !== -1) {
-            result.splice(i, 1);
+          // Only a regular expression can produce undefined for a group that
+          // did not participate in a match.
+          if (pattern.$$is_regexp) {
+            while ((i = result.indexOf(undefined)) !== -1) {
+              result.splice(i, 1);
+            }
           }
 
           if (limit === 0) {
@@ -1959,7 +2143,19 @@ class ::String < `String`
           }
         }
       }
-      result = result.map((substr) => $str(substr, self.encoding));
+      // Box the pieces with the encoding resolved once instead of looking it
+      // up for every piece.
+      var encoding = self.encoding;
+      if (encoding && encoding.name && encoding.names) {
+        result = result.map((substr) => {
+          const str = new String(substr);
+          str.encoding = encoding;
+          str.binary_encoding = encoding;
+          return str;
+        });
+      } else {
+        result = result.map((substr) => $str(substr, encoding));
+      }
       if (block && block !== nil) {
         for (const substr of result) {#{yield `substr`}}
         return self;
@@ -1977,8 +2173,7 @@ class ::String < `String`
       if (char_class === null) {
         return self;
       }
-      let pattern_flags = $transform_regexp('(' + char_class + ')\\1+', 'gu');
-      return $str(self.valueOf().replace(new RegExp(pattern_flags[0], pattern_flags[1]), '$1'), self.encoding);
+      return $str(self.valueOf().replace(new RegExp('(' + char_class + ')\\1+', 'gu'), '$1'), self.encoding);
     }
   end
 
@@ -2045,26 +2240,31 @@ class ::String < `String`
 
           replacement = $coerce_to(replacement, Opal.String, 'to_str').valueOf();
 
-          replacement = replacement.replace(/([\\]+)([0-9+&`'])/g, function (original, slashes, command) {
-            if (slashes.length % 2 === 0) {
-              return original;
-            }
-            switch (command) {
-            case "+":
-              for (var i = match.length - 1; i > 0; i--) {
-                if (match[i] !== undefined) {
-                  return slashes.slice(1) + match[i];
-                }
+          if (!/[\\&`'+0-9]/.test(replacement)) {
+            // A replacement holding none of the escapes is used as it is.
+            result = s.slice(0, match.index) + replacement + s.slice(match.index + match[0].length);
+          } else {
+            replacement = replacement.replace(/([\\]+)([0-9+&`'])/g, function (original, slashes, command) {
+              if (slashes.length % 2 === 0) {
+                return original;
               }
-              return '';
-            case "&": return slashes.slice(1) + match[0];
-            case "`": return slashes.slice(1) + s.slice(0, match.index);
-            case "'": return slashes.slice(1) + s.slice(match.index + match[0].length);
-            default:  return slashes.slice(1) + (match[command] || '');
-            }
-          }).replace(/\\\\/g, '\\');
+              switch (command) {
+              case "+":
+                for (var i = match.length - 1; i > 0; i--) {
+                  if (match[i] !== undefined) {
+                    return slashes.slice(1) + match[i];
+                  }
+                }
+                return '';
+              case "&": return slashes.slice(1) + match[0];
+              case "`": return slashes.slice(1) + s.slice(0, match.index);
+              case "'": return slashes.slice(1) + s.slice(match.index + match[0].length);
+              default:  return slashes.slice(1) + (match[command] || '');
+              }
+            }).replace(/\\\\/g, '\\');
 
-          result = s.slice(0, match.index) + replacement + s.slice(match.index + match[0].length);
+            result = s.slice(0, match.index) + replacement + s.slice(match.index + match[0].length);
+          }
         }
       }
 
