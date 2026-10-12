@@ -44,7 +44,7 @@ Template['login']
 
 ## ERB Templates
 
-Support for `erb` templates is built in directly to the opal gem and stdlib.
+Support for `erb` templates is built in directly to Opal (`.opalerb` files) and its stdlib.
 There is one caveat though when working with sprockets - it must have the
 `.opalerb` file extension, instead of `.erb`. This is because sprockets has a
 built in handler for `.erb` files.
@@ -79,10 +79,39 @@ puts template.render(user)
 # => "<div class="row">...</div>"
 ```
 
+## Ruby ERB templates at build time (`.rb.erb`, `.js.erb`)
+
+The builder (and so `opal`) also renders Ruby ERB templates while building,
+like Ruby's `ERB.new(source).result` (`<%= expr %>`, `<% code %>`,
+`<%# comment %>`, `<%%` for a literal `<%`):
+
+* `name.rb.erb` is rendered, then compiled as Ruby (`require "name"`)
+* `name.js.erb` (any `.erb`) is rendered into JavaScript, loaded as the
+  module `name`
+
+```erb
+# app/config.rb.erb
+BUILT_AT = <%= Time.now.to_i %>
+VERSION = <%= File.read(File.join(__dir__, "VERSION")).strip.inspect %>
+```
+
+The template's code runs in Opal (with the Node.js stdlib: `File`, `Dir`,
+`ENV`, `__dir__`, ...), in a worker thread of the build. It can't `require`
+other files of your program.
+
+At runtime, with `opal-parser` (also in the browser), `Opal::ERB.render`
+renders a template in the running program:
+
+```ruby
+require "opal-parser"
+Opal::ERB.render("1 + 1 = <%= 1 + 1 %>") # => "1 + 1 = 2"
+```
+
 ## Haml templates
 
 `opal-haml` allows `.haml` templates to be compiled, just like opal compiles
-ruby code, ready to run on the client.
+ruby code, ready to run on the client. (It is a Ruby gem working with the
+Sprockets pipeline, for Opal 1.x.)
 
 To get started, add to your Gemfile:
 
