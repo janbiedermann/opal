@@ -95,3 +95,24 @@ require "await"
   sleep i
 end
 ```
+
+## stdlib async surfaces
+
+`Net::HTTP::Client` answers a PromiseV2 for every request (see
+`net/http/client.rb`), and `open-uri` is built on it, so its whole
+URI-facing surface is async:
+
+```ruby
+# await: __await__
+
+require "open-uri"
+
+open("http://example.com/x.txt") {|io| io.read }.__await__ # the block's value
+URI.parse("http://example.com/x.txt").read.__await__      # the body String
+```
+
+`Kernel#open` stays a synchronous frame: only the URI branch answers a
+Promise (the one `OpenURI.open_uri` returns), and opening a file name is
+untouched. `URI::HTTP#open` and `#read` (wired by requiring `open-uri`)
+answer the same Promise shape. Redirects are followed in the transport
+(`redirects: :follow`), so `OpenURI` never re-asks.
