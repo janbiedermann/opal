@@ -60,30 +60,20 @@ class ::String < `String`
 
     var string_id_map = new Map();
 
-    // The only case in which the number of UTF-16 units of a string differs
-    // from its number of characters is a surrogate pair, so testing for one
-    // is what makes the JavaScript length usable as the character length.
-    var surrogate_range = new RegExp('[' + String.fromCharCode(0xd800) + '-' +
-      String.fromCharCode(0xdfff) + ']');
+    // Only a surrogate pair makes the JavaScript length differ from the number
+    // of characters, so testing for one is what makes it usable as the
+    // character length.
+    var surrogate_pair = new RegExp('[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]');
 
     function has_surrogates(str) {
-      return surrogate_range.test(str);
-    }
-
-    // A JavaScript string is valid UTF-8 unless it holds a lone surrogate, so
-    // the encoders do not have to be asked when every surrogate is paired.
-    var lone_surrogate = new RegExp('[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|' +
-      '(^|[^\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]');
-
-    function has_lone_surrogate(str) {
-      return lone_surrogate.test(str);
+      return surrogate_pair.test(str);
     }
 
     // The encoding of a string, ready to be shared by the strings built out of
     // its pieces, or null when it is not an Encoding object yet.
     function resolved_encoding(string) {
       const encoding = string.encoding;
-      return (encoding && encoding.name && encoding.names) ? encoding : null;
+      return encoding?.name && encoding.names ? encoding : null;
     }
 
     // Box a piece of a string with an encoding that is already resolved.
@@ -93,6 +83,26 @@ class ::String < `String`
       boxed.encoding = encoding;
       boxed.binary_encoding = encoding;
       return boxed;
+    }
+
+    let UTF8_ENCODING; // the Encoding::UTF-8 object, taken on first use
+
+    // The Encoding::UTF-8 object, taken once.
+    function utf8_encoding() {
+      return UTF8_ENCODING ??= #{::Encoding::UTF_8};
+    }
+
+    let BINARY_ENCODING; // the Encoding::ASCII-8BIT object, taken on first use
+
+    // The Encoding::ASCII-8BIT object, taken once. Its strings hold one
+    // character per byte, so their byte indexes are their character indexes.
+    function binary8_encoding() {
+      return BINARY_ENCODING ??= #{::Encoding::ASCII_8BIT};
+    }
+
+    // Whether a string is UTF-8 encoded, which is what its bytes follow.
+    function is_utf8_encoded(string) {
+      return string.binary_encoding === utf8_encoding();
     }
 
     // The whitespace of the default separator of String#split.
@@ -174,6 +184,41 @@ class ::String < `String`
         i++;
       }
       return idx;
+    }
+
+    // The number of UTF-8 bytes of a character.
+    function utf8_bytes_of(code) {
+      return code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    }
+
+    // The byte index of the character starting at a UTF-16 index.
+    function utf8_byte_index(string, char_index) {
+      let bytes = 0;
+      for (let i = 0; i < char_index; i++) {
+        const code = string.codePointAt(i);
+        bytes += utf8_bytes_of(code);
+        if (code > 0xffff) i++;
+      }
+      return bytes;
+    }
+
+    // The UTF-16 index of the character a byte offset lands on, -1 when the
+    // offset is not on a character boundary and -2 when it is past the string.
+    function utf8_char_index(string, byte_offset) {
+      let bytes = 0, i = 0, length = string.length, code;
+      while (bytes < byte_offset && i < length) {
+        code = string.codePointAt(i);
+        bytes += utf8_bytes_of(code);
+        i += code > 0xffff ? 2 : 1;
+      }
+      if (bytes < byte_offset) return -2;
+      return bytes === byte_offset ? i : -1;
+    }
+
+    // Whether a UTF-16 index starts a character instead of its second unit.
+    function starts_a_character(string, index) {
+      const code = string.charCodeAt(index);
+      return code < 0xDC00 || code > 0xDFFF;
     }
 
     // multi byte character aware find_byte_index_of, args:
@@ -284,6 +329,36 @@ class ::String < `String`
         GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
       }
       return GRAPHEME_SEGMENTER;
+    }
+
+    // The characters that continue the grapheme cluster before them: the marks
+    // and the format characters (which include the prepend ones), the joiners
+    // of Hangul jamo and of regional indicators, the pictographs joining with a
+    // zero width joiner, and the few characters Intl.Segmenter segments like
+    // marks without being a mark, a format character or a pictograph. A string
+    // holding none of them has one grapheme cluster per character.
+    /* eslint-disable-next-line no-misleading-character-class */
+    const CLUSTER_JOINING = /[\p{M}\p{Nl}\p{Cf}\u0D4E\u0E33\u0EB3\uFF9E-\uFF9F\u1100-\u11FF\u{11000}-\u{11FFF}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\uA960-\uA97C\uD7B0-\uD7FF]|\p{Extended_Pictographic}/u;
+
+    // The grapheme clusters of a string, as plain JavaScript strings.
+    function grapheme_clusters_of(string) {
+      if (string.isWellFormed() && !CLUSTER_JOINING.test(string)) {
+        // One cluster per character, with the CR LF pair kept together.
+        const length = string.length, result = new Array(length);
+        let i = 0, count = 0;
+        while (i < length) {
+          let end = i + 1;
+          const code = string.charCodeAt(i);
+          if (code >= 0xD800 && code <= 0xDBFF) end++;
+          else if (code === 13 && string.charCodeAt(end) === 10) end++;
+          result[count++] = string.slice(i, end);
+          i = end;
+        }
+        return count === length ? result : result.slice(0, count);
+      }
+      const result = [];
+      for (const cluster of grapheme_segmenter().segment(string)) result[result.length] = cluster.segment;
+      return result;
     }
 
     function char_class_from_char_sets(sets) {
@@ -807,6 +882,28 @@ class ::String < `String`
         return offset + #{binary_encoding.bytesize(`str`, `index - 1`)};
       }
       search = $coerce_to(search, Opal.String, 'to_str').valueOf();
+
+      // A search string at a positive byte offset on a character boundary is
+      // found with indexOf, then the characters before it are measured.
+      if (search.length > 0 && offset >= 0) {
+        const string = self.valueOf(), encoding = self.binary_encoding;
+        if (encoding === utf8_encoding()) {
+          const char_index = utf8_char_index(string, offset);
+          if (char_index === -2) return nil;
+          if (char_index !== -1) {
+            let found = string.indexOf(search, char_index);
+            while (found !== -1 && !starts_a_character(string, found)) found = string.indexOf(search, found + 1);
+            if (found !== -1) return utf8_byte_index(string, found);
+            return nil;
+          }
+        } else if (encoding === binary8_encoding()) {
+          if (offset > string.length) return nil;
+          const found = string.indexOf(search, offset);
+          if (found !== -1) return found;
+          return nil;
+        }
+      }
+
       index = find_byte_index_of(self.valueOf(), search, search.$length(), offset, false);
       if (index === -1) return nil;
       return index;
@@ -851,6 +948,26 @@ class ::String < `String`
         return #{binary_encoding.bytesize(`self`, `index - 1`)};
       }
       search = $coerce_to(search, Opal.String, 'to_str').valueOf();
+
+      // The same lookup as byteindex, from the byte offset backwards.
+      if (search.length > 0 && offset >= 0) {
+        const string = self.valueOf(), encoding = self.binary_encoding;
+        if (encoding === utf8_encoding()) {
+          let char_limit = utf8_char_index(string, offset);
+          if (char_limit === -2) char_limit = string.length; // an offset past the end is its end
+          if (char_limit !== -1) {
+            let found = string.lastIndexOf(search, char_limit);
+            while (found !== -1 && !starts_a_character(string, found)) found = string.lastIndexOf(search, found - 1);
+            if (found !== -1) return utf8_byte_index(string, found);
+            return nil;
+          }
+        } else if (encoding === binary8_encoding()) {
+          const found = string.lastIndexOf(search, offset > string.length ? string.length : offset);
+          if (found !== -1) return found;
+          return nil;
+        }
+      }
+
       index = find_byte_index_of(self.valueOf(), search, search.$length(), offset, true);
       if (index === -1) return nil;
       return index;
@@ -968,17 +1085,27 @@ class ::String < `String`
     return each_char(&block) if block_given?
     %x{
       // Building the array here avoids the enumerator of each_char.to_a, and
-      // the encoding is resolved once for all of the pieces.
+      // the encoding is resolved once for all of the pieces. Array#push is a
+      // Ruby method, so the array is filled by index.
       const encoding = resolved_encoding(self);
       if (!encoding) return #{each_char.to_a};
-      const string = self.valueOf(), result = [];
+      const string = self.valueOf(), length = string.length, result = new Array(length);
+      let count = 0;
       if (!has_surrogates(string)) {
-        for (let i = 0, length = string.length; i < length; i++) {
-          result.push(box_string(string[i], encoding));
-        }
+        for (let i = 0; i < length; i++) result[count++] = box_string(string[i], encoding);
       } else {
-        for (const c of string) { result.push(box_string(c, encoding)); }
+        for (let i = 0; i < length; i++) {
+          let end = i + 1;
+          const code = string.charCodeAt(i);
+          if (code >= 0xD800 && code <= 0xDBFF) {
+            const next = string.charCodeAt(end);
+            if (next >= 0xDC00 && next <= 0xDFFF) end++;
+          }
+          result[count++] = box_string(string.slice(i, end), encoding);
+          i = end - 1;
+        }
       }
+      if (count !== length) result.length = count;
       return result;
     }
   end
@@ -1074,14 +1201,17 @@ class ::String < `String`
     # If a block is given, which is a deprecated form, works the same as each_codepoint.
     return each_codepoint(&block) if block_given?
     %x{
-      const string = self.valueOf();
-      if (string.encoding?.name === 'UTF-8' && !has_lone_surrogate(string)) {
-        const result = [];
-        for (let i = 0, length = string.length; i < length; i++) {
+      const string = self.valueOf(), length = string.length;
+      if (self.encoding === utf8_encoding() && string.isWellFormed()) {
+        // Array#push is a Ruby method, so the array is filled by index.
+        const result = new Array(length);
+        let count = 0;
+        for (let i = 0; i < length; i++) {
           let code = string.charCodeAt(i);
           if (code >= 0xD800 && code <= 0xDBFF) { code = string.codePointAt(i); i++; }
-          result.push(code);
+          result[count++] = code;
         }
+        if (count !== length) result.length = count;
         return result;
       }
       return #{each_codepoint.to_a};
@@ -1099,15 +1229,10 @@ class ::String < `String`
       if (char_class === null) return 0;
 
       // The character class is built above out of escaped characters, so it is
-      // already a valid JavaScript pattern. A character class always matches a
-      // whole character, so when the set has no astral character every match
-      // is one UTF-16 unit and the difference of the lengths is the number of
-      // matches; otherwise the matches are counted one by one.
+      // already a valid JavaScript pattern, and it always matches a whole
+      // character, so its matches are the characters of the sets.
       const string = self.valueOf();
       const regexp = new RegExp(char_class, 'gu');
-      if (!has_surrogates(char_class)) {
-        return string.length - string.replace(regexp, '').length;
-      }
       let count = 0;
       while (regexp.exec(string) !== null) { count++; }
       return count;
@@ -1125,7 +1250,15 @@ class ::String < `String`
       let char_class = char_class_from_char_sets(sets);
       if (char_class === null) return self;
 
-      return $str(self.valueOf().replace(new RegExp(char_class, 'gu'), ''), self.encoding);
+      // The pieces between the matches are joined, which costs less than
+      // letting the regular expression build the whole replaced string.
+      const string = self.valueOf(), regexp = new RegExp(char_class, 'gu');
+      let result = '', start = 0, match;
+      while ((match = regexp.exec(string)) !== null) {
+        result += string.slice(start, match.index);
+        start = match.index + match[0].length;
+      }
+      return box_string(result + string.slice(start), self.encoding);
     }
   end
 
@@ -1252,7 +1385,7 @@ class ::String < `String`
     return enum_for(:each_codepoint) { length } unless block_given?
     %x{
       const string = self.valueOf();
-      if (string.encoding?.name === 'UTF-8' && !has_lone_surrogate(string)) {
+      if (self.encoding === utf8_encoding() && string.isWellFormed()) {
         for (let i = 0, length = string.length; i < length; i++) {
           let code = string.charCodeAt(i);
           if (code >= 0xD800 && code <= 0xDBFF) { code = string.codePointAt(i); i++; }
@@ -1268,8 +1401,26 @@ class ::String < `String`
 
   def each_grapheme_cluster(&block)
     return enum_for(:each_grapheme_cluster) { length } unless block_given?
-    clusters = `grapheme_segmenter().segment(self)`
-    `for (const cluster of clusters) #{yield `$str(cluster.segment, self.encoding)`}`
+
+    %x{
+      const string = self.valueOf(), encoding = self.encoding;
+      if (string.isWellFormed() && !CLUSTER_JOINING.test(string)) {
+        // One cluster per character, with the CR LF pair kept together.
+        let i = 0;
+        const length = string.length;
+        while (i < length) {
+          let end = i + 1;
+          const code = string.charCodeAt(i);
+          if (code >= 0xD800 && code <= 0xDBFF) end++;
+          else if (code === 13 && string.charCodeAt(end) === 10) end++;
+          #{yield `box_string(string.slice(i, end), encoding)`};
+          i = end;
+        }
+        return self;
+      }
+      for (const cluster of grapheme_segmenter().segment(string)) #{yield `box_string(cluster.segment, encoding)`};
+    }
+
     self
   end
 
@@ -1397,7 +1548,12 @@ class ::String < `String`
   def grapheme_clusters(&block)
     return each_grapheme_cluster(&block) if block_given?
 
-    each_grapheme_cluster.to_a
+    %x{
+      const encoding = self.encoding, clusters = grapheme_clusters_of(self);
+      const result = new Array(clusters.length);
+      for (let i = 0, length = clusters.length; i < length; i++) result[i] = box_string(clusters[i], encoding);
+      return result;
+    }
   end
 
   def gsub(pattern, replacement = undefined, &block)
@@ -1634,8 +1790,30 @@ class ::String < `String`
   end
 
   def lines(separator = $/, chomp: false, &block)
-    e = each_line(separator, chomp: chomp, &block)
-    block ? self : e.to_a
+    return each_line(separator, chomp: chomp, &block) if block_given?
+
+    %x{
+      if (separator === nil) return [self];
+
+      separator = $coerce_to(separator, Opal.String, 'to_str');
+
+      const string = self.valueOf(), sep = separator.valueOf();
+
+      // The paragraph splitting and the surrogate edge cases stay with each_line.
+      if (sep.length === 0 || starts_with_low_surrogate(sep) || ends_with_high_surrogate(sep))
+        return #{each_line(`separator`, chomp: chomp).to_a};
+
+      const encoding = self.encoding, result = [];
+      let start = 0, index, value;
+      while ((index = string.indexOf(sep, start)) !== -1) {
+        value = string.slice(start, index + sep.length);
+        if (chomp) value = #{`value`.chomp(`separator`)};
+        result.push(box_string(value, encoding));
+        start = index + sep.length;
+      }
+      if (start < string.length) result.push(box_string(string.slice(start), encoding));
+      return result;
+    }
   end
 
   def ljust(width, padstr = ' ')
@@ -2070,19 +2248,26 @@ class ::String < `String`
       } else {
         pattern = $coerce_to(pattern, Opal.String, 'to_str');
 
-        // An ASCII-only pattern of an ASCII-compatible encoding is always
-        // valid, and valid_encoding? is a Ruby call.
-        var pattern_s = pattern.valueOf();
-        if ((pattern.encoding && pattern.encoding.ascii === false) || !/^[\x00-\x7F]*$/.test(pattern_s)) {
-          if (!pattern["$valid_encoding?"]()) #{raise ArgumentError, 'pattern has invalid encoding'};
-        }
         if (pattern === ' ') {
+          // The default separator is ASCII, so its encoding is always valid.
           pattern = /[\f\n\r\t\v\u0020\u00a0]+/gmu;
-          string = string.replace(/^[\f\n\r\t\v\u0020\u00a0]+/u, '');
-          if (string.length === 0) return [];
+          let lead = 0;
+          while (lead < string.length && is_whitespace(string.charCodeAt(lead))) lead++;
+          if (lead > 0) {
+            string = string.slice(lead);
+            if (string.length === 0) return [];
+          }
           split_whitespace = true;
-        } else if (pattern.length > 0 && (starts_with_low_surrogate(pattern) || ends_with_high_surrogate(pattern))) {
-          result = [string];
+        } else {
+          // An ASCII-only pattern of an ASCII-compatible encoding is always
+          // valid, and valid_encoding? is a Ruby call.
+          var pattern_s = pattern.valueOf();
+          if ((pattern.encoding && pattern.encoding.ascii === false) || !/^[\x00-\x7F]*$/.test(pattern_s)) {
+            if (!pattern["$valid_encoding?"]()) #{raise ArgumentError, 'pattern has invalid encoding'};
+          }
+          if (pattern.length > 0 && (starts_with_low_surrogate(pattern) || ends_with_high_surrogate(pattern))) {
+            result = [string];
+          }
         }
       }
 
@@ -2143,18 +2328,20 @@ class ::String < `String`
           }
         }
       }
-      // Box the pieces with the encoding resolved once instead of looking it
-      // up for every piece.
+      // Box the pieces in place, with the encoding resolved once instead of
+      // looking it up for every piece.
       var encoding = self.encoding;
       if (encoding && encoding.name && encoding.names) {
-        result = result.map((substr) => {
-          const str = new String(substr);
+        for (let i = 0, length = result.length; i < length; i++) {
+          const str = new String(result[i]);
           str.encoding = encoding;
           str.binary_encoding = encoding;
-          return str;
-        });
+          result[i] = str;
+        }
       } else {
-        result = result.map((substr) => $str(substr, encoding));
+        for (let i = 0, length = result.length; i < length; i++) {
+          result[i] = $str(result[i], encoding);
+        }
       }
       if (block && block !== nil) {
         for (const substr of result) {#{yield `substr`}}
@@ -2282,12 +2469,47 @@ class ::String < `String`
     %x{
       n = $coerce_to(n, Opal.Integer, 'to_int');
 
-      var result = 0,
-          length = self.length,
-          i = 0;
+      const string = self.valueOf(), length = string.length;
+      let result = 0, i = 0;
 
+      // The ASCII run, where the characters are the bytes of the string.
       for (; i < length; i++) {
-        result += self.charCodeAt(i);
+        const code = string.charCodeAt(i);
+        if (code > 0x7f) break;
+        result += code;
+      }
+
+      if (i < length) {
+        if (is_utf8_encoded(self)) {
+          // The UTF-8 bytes, summed without building the array of them.
+          let code_point;
+          for (; i < length; i++) {
+            code_point = string.charCodeAt(i);
+            if (code_point >= 0xD800 && code_point <= 0xDBFF) {
+              code_point = string.codePointAt(i);
+              if (code_point > 0xFFFF) i++;
+            }
+            if (code_point < 0x80) {
+              result += code_point;
+            } else if (code_point < 0x800) {
+              result += (code_point >> 0x6 | 0xC0) + (code_point & 0x3F | 0x80);
+            } else if (code_point < 0xD800) {
+              result += (code_point >> 0xC | 0xE0) + (code_point >> 0x6 & 0x3F | 0x80) + (code_point & 0x3F | 0x80);
+            } else if (code_point < 0xE000) {
+              result += 0xEF + 0xBF + 0xBD;
+            } else if (code_point < 0x10000) {
+              result += (code_point >> 0xC | 0xE0) + (code_point >> 0x6 & 0x3F | 0x80) + (code_point & 0x3F | 0x80);
+            } else {
+              result += (code_point >> 0x12 | 0xF0) + (code_point >> 0xC & 0x3F | 0x80) + (code_point >> 0x6 & 0x3F | 0x80) + (code_point & 0x3F | 0x80);
+            }
+          }
+        } else {
+          result = 0;
+          const bytes = #{binary_encoding.bytes(self)};
+          for (let j = 0, bytes_length = bytes.length; j < bytes_length; j++) {
+            result += bytes[j];
+          }
+        }
       }
 
       if (n <= 0) {
@@ -2305,12 +2527,40 @@ class ::String < `String`
           return $1 ? $0.toUpperCase() : $0.toLowerCase();
         });
       }
-      let str = "", cu;
-      for (const c of self) {
-          cu = c.toUpperCase();
-          str = str + ((cu == c) ? c.toLowerCase() : cu);
+      // The runs of ASCII letters are swapped at once. A run of other
+      // characters is kept when its case mapping is the identity, and only a
+      // run that changes is swapped character by character.
+      const string = self.valueOf();
+      let swapped = '', start = 0, i = 0, length = string.length, code;
+      while (i < length) {
+        code = string.charCodeAt(i);
+        if (code >= 0x61 && code <= 0x7a) {
+          do { i++; } while (i < length && (code = string.charCodeAt(i)) >= 0x61 && code <= 0x7a);
+          swapped += string.slice(start, i).toUpperCase();
+          start = i;
+        } else if (code >= 0x41 && code <= 0x5a) {
+          do { i++; } while (i < length && (code = string.charCodeAt(i)) >= 0x41 && code <= 0x5a);
+          swapped += string.slice(start, i).toLowerCase();
+          start = i;
+        } else if (code <= 0x7f) {
+          i++;
+        } else {
+          if (start < i) swapped += string.slice(start, i);
+          const run_start = i;
+          do { i++; } while (i < length && string.charCodeAt(i) > 0x7f);
+          const run = string.slice(run_start, i);
+          if (run.toUpperCase() === run && run.toLowerCase() === run) swapped += run;
+          else {
+            for (const c of run) {
+              const upper_cased = c.toUpperCase();
+              swapped += upper_cased === c ? c.toLowerCase() : upper_cased;
+            }
+          }
+          start = i;
+        }
       }
-      return $str(str, self.encoding);
+      if (start < length) swapped += string.slice(start);
+      return $str(swapped, self.encoding);
     }
   end
 
@@ -2498,8 +2748,8 @@ class ::String < `String`
 
       if (from.length == 0) return self;
 
-      var i, in_range, c, ch, start, end, length;
-      var subs = {};
+      var i, in_range, c, ch, start, end, length, size;
+      var subs = new Map();
       var from_chars = [...from];
       var from_length = from_chars.length;
       var to_chars = [...to];
@@ -2510,7 +2760,7 @@ class ::String < `String`
       if (from_chars[0] == '^' && from_chars.length > 1) {
         inverse = true;
         from_chars.shift();
-        global_sub = to_chars[to_length - 1]
+        global_sub = to_chars.at(-1)
         from_length -= 1;
       }
 
@@ -2519,7 +2769,7 @@ class ::String < `String`
 
       if (inverse) {
         for (i = 0; i < from_length; i++) {
-          subs[from_chars[i]] = true;
+          subs.set(from_chars[i].codePointAt(0), true);
         }
       } else {
         if (to_length > 0) {
@@ -2529,55 +2779,57 @@ class ::String < `String`
 
         var length_diff = from_length - to_length;
         if (length_diff > 0) {
-          var pad_char = (to_length > 0 ? to_chars[to_length - 1] : '');
+          var pad_char = (to_length > 0 ? to_chars.at(-1) : '');
           for (i = 0; i < length_diff; i++) {
             to_chars.push(pad_char);
           }
         }
 
         for (i = 0; i < from_length; i++) {
-          subs[from_chars[i]] = to_chars[i];
+          subs.set(from_chars[i].codePointAt(0), to_chars[i]);
         }
       }
 
       let new_str = '',
           sub;
 
-      if (is_tr_s) {
-        var last_substitute = null
-        for (const ch of self) {
-          sub = subs[ch]
-          if (inverse) {
-            if (sub == null) {
-              if (last_substitute == null) {
-                new_str = new_str + global_sub;
-                last_substitute = true;
-              }
-            } else {
-              new_str = new_str + ch;
-              last_substitute = null;
+      // The characters are read by index and looked up by code point, which
+      // costs less than iterating them and indexing an object by their strings.
+      // tr_s keeps the last substitute, which tr leaves null so that it always
+      // takes the substitutions.
+      const string = self.valueOf(),
+            string_length = string.length;
+      var last_substitute = null;
+
+      for (i = 0; i < string_length; i++) {
+        c = string.charCodeAt(i);
+        size = 1;
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < string_length &&
+            string.charCodeAt(i + 1) >= 0xDC00 && string.charCodeAt(i + 1) <= 0xDFFF) {
+          c = string.codePointAt(i);
+          size = 2;
+        }
+        sub = subs.get(c);
+        if (inverse) {
+          if (sub === undefined) {
+            if (last_substitute == null) {
+              new_str += global_sub;
+              last_substitute = is_tr_s ? true : null;
             }
           } else {
-            if (sub != null) {
-              if (last_substitute == null || last_substitute !== sub) {
-                new_str = new_str + sub;
-                last_substitute = sub;
-              }
-            } else {
-              new_str = new_str + ch;
-              last_substitute = null;
-            }
+            new_str += (size === 1 ? string[i] : string.slice(i, i + 2));
+            last_substitute = null;
           }
-        }
-      } else {
-        for (const ch of self) {
-          sub = subs[ch];
-          if (inverse) {
-            new_str = new_str + (sub == null ? global_sub : ch);
-          } else {
-            new_str = new_str + (sub != null ? sub : ch);
+        } else if (sub !== undefined) {
+          if (last_substitute == null || last_substitute !== sub) {
+            new_str += sub;
+            last_substitute = is_tr_s ? sub : null;
           }
+        } else {
+          new_str += (size === 1 ? string[i] : string.slice(i, i + 2));
+          last_substitute = null;
         }
+        i += size - 1;
       }
       return new_str;
     }
