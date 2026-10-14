@@ -13,7 +13,13 @@ module ::Opal
 
       if ($Kernel && $Kernel.$raise) {
         if (arguments.length > 2) {
-          $Kernel.$raise(klass.$new.apply(klass, $slice(arguments, 1)));
+          $Kernel.$raise(klass.$new(...$slice(arguments, 1)));
+        }
+        else if (message === undefined) {
+          // a prepared exception raised by itself: passing the (undefined)
+          // message slot through would make Kernel#raise run the
+          // #exception protocol and clone it with a nil message
+          $Kernel.$raise(klass);
         }
         else {
           $Kernel.$raise(klass, message);
@@ -52,10 +58,16 @@ module ::Opal
 
   def self.type_error(object, type, method, coerced)
     %x{
-      object = object.$$class;
+      // CRuby names nil/true/false by value, not class, in conversion
+      // messages ("no implicit conversion of nil into Integer")
+      if (object === nil) object = "nil";
+      else if (object === true || object === false) object = String(object);
+      else object = object.$$class;
 
-      if (coerced && method) {
-        coerced = coerced.$$class;
+      if (method && coerced !== undefined) {
+        if (coerced === nil) coerced = "nil";
+        else if (coerced === true || coerced === false) coerced = String(coerced);
+        else coerced = coerced.$$class;
         $raise(Opal.TypeError,
           "can't convert " + object + " into " + type +
           " (" + object + "#" + method + " gives " + coerced + ")"
@@ -74,8 +86,13 @@ module ::Opal
   # be a value, or an array of values.  Returns null if not found.
   def self.rescue(exception, candidates)
     %x{
-      for (var i = 0; i < candidates.length; i++) {
-        var candidate = candidates[i];
+      // A live throw jump (Kernel#throw with a matching catch on the stack)
+      // is control flow, not an exception: CRuby lets it unwind through every
+      // rescue clause, at any class, and only the enclosing catch takes it.
+      if (exception != null && exception.$$throw_flow) return null;
+
+      for (var candidate, i = 0; i < candidates.length; i++) {
+        candidate = candidates[i];
 
         if (candidate.$$is_array) {
           var result = Opal.rescue(exception, candidate);
@@ -116,7 +133,7 @@ module ::Opal
 
   def self.thrower(type)
     %x{
-      var thrower = {
+      return {
         $thrower_type: type,
         $throw: function(value, called_from_lambda) {
           if (value == null) value = nil;
@@ -128,7 +145,6 @@ module ::Opal
         },
         is_orphan: false
       }
-      return thrower;
     }
   end
 
