@@ -1,7 +1,7 @@
 # backtick_javascript: true
 # use_strict: true
 # opal_runtime_mode: true
-# helpers: prop, raise, uid, return_val
+# helpers: prop, raise, uid, return_val, pop_exception
 
 module ::Opal
   # Support for #freeze
@@ -26,6 +26,13 @@ module ::Opal
       // $$comparable is used internally and set multiple times
       // defining it before sealing ensures it can be modified later on
       if (!obj.hasOwnProperty('$$comparable')) { $prop(obj, '$$comparable', null); }
+
+      // a frozen Proc (a JS function) must stay callable: Proc#call writes
+      // $$p on it, and a sealed object rejects NEW properties - so give it
+      // the slot now (undefined behaves exactly like the absent one)
+      if (typeof obj === 'function' && !Object.hasOwn(obj, '$$p')) {
+        obj.$$p = undefined;
+      }
 
       // seal the Object
       Object.seal(obj);
@@ -62,8 +69,27 @@ module ::Opal
   # Helper that can be used from methods
   def self.deny_frozen_access(obj)
     %x{
-      if (obj.$$frozen)
-        $raise(Opal.FrozenError, "can't modify frozen " + (obj.$class()) + ": " + (obj), new Map([["receiver", obj]]));
+      // nil/true/false/Integer/Float are always frozen in CRuby, but a JS
+      // primitive carries no $$frozen flag, so name them here - without this a
+      // write to one dies with a bare JS TypeError ("Cannot create property...")
+      // that escapes every Ruby rescue.
+      if (obj.$$frozen || obj === nil || typeof obj === 'boolean' || typeof obj === 'number') {
+        var $cls = typeof obj === 'number' ? (Number.isInteger(obj) ? 'Integer' : 'Float') : obj.$class();
+        // CRuby names the class and renders the receiver with #inspect; when
+        // that raises or answers a non-String it writes "..." instead (the
+        // redefined-inspect spec pins this).
+        var $val;
+        try {
+          var $inspected = obj.$inspect();
+          $val = (typeof $inspected === 'string' || ($inspected && $inspected.$$is_string))
+            ? String($inspected)
+            : '...';
+        } catch ($err) {
+          $pop_exception($err);
+          $val = '...';
+        }
+        $raise(Opal.FrozenError, "can't modify frozen " + $cls + ": " + $val, new Map([["receiver", obj]]));
+      }
     }
   end
 end

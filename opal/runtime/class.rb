@@ -1,9 +1,20 @@
 # backtick_javascript: true
 # use_strict: true
 # opal_runtime_mode: true
-# helpers: raise, prop, Object, BasicObject, Class, Module, set_proto, allocate_class, const_get_name, const_set, has_own, ancestors, jsid
+# helpers: raise, prop, Object, BasicObject, Class, Module, set_proto, allocate_class, const_get_name, const_set, has_own, ancestors, jsid, invoke_tracers_for_class, type_error, const_loc_key
 
 module ::Opal
+  %x{
+    // CRuby names a non-Class superclass by its Ruby class for the
+    // "superclass must be an instance of Class (given an instance of X)"
+    // TypeError.
+    function $superclass_label(superclass) {
+      return (superclass.$$class && superclass.$$class.$$name) ||
+        (superclass.constructor && superclass.constructor.name) ||
+        typeof(superclass);
+    }
+  }
+
   def self.find_existing_class(scope, name)
     %x{
       // Try to find the class in the current scope
@@ -13,7 +24,11 @@ module ::Opal
       if (klass) {
         // Make sure the existing constant is a class, or raise error
         if (!klass.$$is_class) {
-          $raise(Opal.TypeError, name + " is not a class");
+          // CRuby appends the previous definition's site when it is known
+          var msg = name + " is not a class";
+          var loc = Opal.const_locations[$const_loc_key(scope, name)];
+          if (loc) msg += "\n" + loc[0] + ":" + loc[1] + ": previous definition of " + name + " was here";
+          $raise(Opal.TypeError, msg);
         }
 
         return klass;
@@ -29,7 +44,7 @@ module ::Opal
     }
   end
 
-  def self.klass(scope, superclass, name)
+  def self.klass(scope, superclass, name, loc)
     %x{
       var bridged;
 
@@ -37,24 +52,26 @@ module ::Opal
         // Global scope
         scope = $Object;
       } else if (!scope.$$is_class && !scope.$$is_module) {
-        // Scope is an object, use its class
-        scope = scope.$$class;
+        // CRuby refuses a constant path whose base is not a class/module
+        // (a plain object is not a cref; the old code silently re-scoped to
+        // its class, which CRuby never does)
+        $raise(Opal.TypeError, Opal.$inspect(scope) + " is not a class/module");
+      }
+
+      // CRuby refuses a metaclass as a superclass
+      if (superclass != null && superclass.$$is_class && superclass.$$is_singleton) {
+        $raise(Opal.TypeError, "can't make subclass of singleton class");
       }
 
       // If the superclass is not an Opal-generated class then we're bridging a native JS class
       if (
-        superclass != null && (!superclass.hasOwnProperty || (
-          superclass.hasOwnProperty && !superclass.hasOwnProperty('$$is_class')
-        ))
+        superclass != null && (!superclass.hasOwnProperty || !superclass.hasOwnProperty('$$is_class'))
       ) {
         if (superclass.constructor && superclass.constructor.name == "Function") {
           bridged = superclass;
           superclass = $Object;
         } else {
-          $raise(Opal.TypeError, "superclass must be a Class (" + (
-            (superclass.constructor && (superclass.constructor.name || superclass.constructor.$$name)) ||
-            typeof(superclass)
-          ) + " given)");
+          $raise(Opal.TypeError, "superclass must be an instance of Class (given an instance of " + $superclass_label(superclass) + ")");
         }
       }
 
@@ -76,7 +93,10 @@ module ::Opal
 
         // Create the class object (instance of Class)
         klass = $allocate_class(name, superclass);
-        $const_set(scope, name, klass);
+        // no_warn: CRuby's class keyword never warns over an existing
+        // (wrong-kind) constant, it raises with a "previous definition"
+        // note instead.
+        $const_set(scope, name, klass, loc == null ? null : loc[0], loc == null ? null : loc[1], true);
 
         // Call .inherited() hook with new class on the superclass
         if (superclass.$inherited) {
@@ -105,12 +125,11 @@ module ::Opal
   # @return [Object]
   def self.class_variables(mod)
     %x{
-      var ancestors = $ancestors(mod),
-          i, length = ancestors.length,
+      var ancestor, ancestors = $ancestors(mod), i, length = ancestors.length,
           result = {};
 
       for (i = length - 1; i >= 0; i--) {
-        var ancestor = ancestors[i];
+        ancestor = ancestors[i];
 
         for (var cvar in ancestor.$$cvars) {
           result[cvar] = ancestor.$$cvars[cvar];
@@ -129,11 +148,10 @@ module ::Opal
   # @param value [Object]
   def self.class_variable_set(mod, name, value)
     %x{
-      var ancestors = $ancestors(mod),
-          i, length = ancestors.length;
+      var ancestor, ancestors = $ancestors(mod), i, length = ancestors.length;
 
       for (i = length - 2; i >= 0; i--) {
-        var ancestor = ancestors[i];
+        ancestor = ancestors[i];
 
         if ($has_own(ancestor.$$cvars, name)) {
           ancestor.$$cvars[name] = value;
@@ -156,11 +174,10 @@ module ::Opal
       if ($has_own(mod.$$cvars, name))
         return mod.$$cvars[name];
 
-      var ancestors = $ancestors(mod),
-        i, length = ancestors.length;
+      var ancestor, ancestors = $ancestors(mod), i, length = ancestors.length;
 
       for (i = 0; i < length; i++) {
-        var ancestor = ancestors[i];
+        ancestor = ancestors[i];
 
         if ($has_own(ancestor.$$cvars, name)) {
           return ancestor.$$cvars[name];
@@ -193,17 +210,37 @@ module ::Opal
       if (object.$$is_number) {
         $raise(Opal.TypeError, "can't define singleton");
       }
+
+      // (a singleton class asked for outside an Opal.is_a chain walk is the
+      // object's real one: CRuby's ObjectSpace yields it, even when boot or an
+      // earlier walk had created it as hidden machinery)
+      var asked = !(Opal._hidden_meta_depth || 0);
+
       if (object.$$meta) {
+        if (asked) delete object.$$meta.$$hidden_meta;
         return object.$$meta;
       }
 
-      if (object.hasOwnProperty('$$is_class')) {
-        return Opal.build_class_singleton_class(object);
-      } else if (object.hasOwnProperty('$$is_module')) {
-        return Opal.build_module_singleton_class(object);
-      } else {
-        return Opal.build_object_singleton_class(object);
+      // (metaclasses materialized while Opal.is_a computes its chain are
+      // hidden machinery, not user-visible singleton classes, and so is the
+      // super-metaclass chain this call builds under a directly asked one:
+      // CRuby creates those lazily and never shows them to each_object)
+      Opal._hidden_meta_depth = (Opal._hidden_meta_depth || 0) + 1;
+      var meta;
+      try {
+        if (object.hasOwnProperty('$$is_class')) {
+          meta = Opal.build_class_singleton_class(object);
+        } else if (object.hasOwnProperty('$$is_module')) {
+          meta = Opal.build_module_singleton_class(object);
+        } else {
+          meta = Opal.build_object_singleton_class(object);
+        }
+      } finally {
+        Opal._hidden_meta_depth--;
       }
+
+      if (!asked) meta.$$hidden_meta = true;
+      return meta;
     }
   end
 
@@ -214,21 +251,37 @@ module ::Opal
   # updated `$nesting` array. The return value of the callback becomes the
   # value of the class expression; when no callback is given the expression
   # evaluates to `nil` (to match Ruby semantics for `class X; end`).
-  def self.klass_def(scope, superclass, name, body, parent_nesting)
+  def self.klass_def(scope, superclass, name, body, parent_nesting, file, line, qualified)
     %x{
-      var klass = Opal.klass(scope, superclass, name);
+      if (qualified) Opal.check_private_const(scope, name);
+      var klass = Opal.klass(scope, superclass, name, file == null ? null : [file, line]);
 
       if (body != null) {
         var ret;
-        if (body.length == 1) {
-          ret = body(klass);
+        // CRuby starts every class body with public visibility and leaves the
+        // previous definition's visibility untouched when the body ends - the
+        // visibility toggles are body-scope state, not permanent marks.
+        var vis_p = klass.$$private_toggle, vis_r = klass.$$protected_toggle,
+            vis_m = klass.$$module_function;
+        klass.$$private_toggle = false;
+        klass.$$protected_toggle = false;
+        klass.$$module_function = false;
+        try {
+          if (body.length == 1) {
+            ret = body(klass);
+          }
+          else {
+            ret = body(klass, [klass, ...parent_nesting]);
+          }
         }
-        else {
-          ret = body(klass, [klass].concat(parent_nesting));
+        finally {
+          klass.$$private_toggle = vis_p;
+          klass.$$protected_toggle = vis_r;
+          klass.$$module_function = vis_m;
         }
 
         if (Opal.trace_end) {
-          if (typeof Promise !== 'undefined' && ret && typeof ret.then === 'function') {
+          if (ret && typeof ret.then === 'function') {
             return ret.then(function(value){ Opal.invoke_tracers_for('end', klass); return value; });
           } else {
             Opal.invoke_tracers_for('end', klass);
@@ -338,8 +391,6 @@ module ::Opal
 
   def self.coerce_to(object, type, method, args)
     %x{
-      var body;
-
       if (method === 'to_int' && type === Opal.Integer && object.$$is_number)
         return object < 0 ? Math.ceil(object) : Math.floor(object);
 
@@ -350,13 +401,16 @@ module ::Opal
 
       // Fast path for the most common situation
       if ((object['$respond_to?'].$$pristine && object.$method_missing.$$pristine) || object['$respond_to?'].$$stub) {
-        body = object[$jsid(method)];
-        if (body == null || body.$$stub) Opal.type_error(object, type);
+        const body = object[$jsid(method)];
+        if (body == null || body.$$stub) $type_error(object, type);
         return body.apply(object, args);
       }
 
-      if (!object['$respond_to?'](method)) {
-        Opal.type_error(object, type);
+      // CRuby's conversion protocols #funcall the method regardless of
+      // visibility (probed: a private #to_ary is used by Array()/Array.new)
+      // - the search must include private/protected entries.
+      if (!object['$respond_to?'](method, true)) {
+        $type_error(object, type);
       }
 
       if (args == null) args = [];
@@ -364,13 +418,35 @@ module ::Opal
     }
   end
 
+  `const $coerce_to = Opal.coerce_to`
+
+  def self.coerce_to_or_raise(object, type, method, args)
+    coerced = `$coerce_to(object, type, method, args)`
+
+    return coerced if type === coerced
+
+    `Opal.Kernel.$raise($type_error(object, type, method, coerced))`
+  end
+
+  def self.coerce_to_or_nil(object, type, method, args)
+    # include_all: the conversion protocols reach private methods (CRuby
+    # probes the private #to_ary through Array()).
+    return if `object['$respond_to?'].$$stub` || !object.respond_to?(method, true)
+
+    coerced = `$coerce_to(object, type, method, args)`
+
+    return coerced if type === coerced || coerced.nil?
+
+    `Opal.Kernel.$raise($type_error(object, type, method, coerced))`
+  end
+
   def self.respond_to(obj, jsid, include_all)
     %x{
       if (obj == null || !obj.$$class) return false;
       include_all = !!include_all;
-      var body = obj[jsid];
 
       if (obj['$respond_to?'].$$pristine) {
+        const body = obj[jsid];
         if (typeof(body) === "function" && !body.$$stub) {
           return true;
         }
@@ -393,7 +469,15 @@ module ::Opal
         return (klass.$$is_integer_class) ? (object % 1) === 0 : true;
       }
 
-      var ancestors = $ancestors(object.$$is_class ? Opal.get_singleton_class(object) : (object.$$meta || object.$$class));
+      // (the chain below materializes virtual metaclasses for classes whose
+      // singleton was never asked for; get_singleton_class marks them as
+      // hidden machinery while this runs)
+      Opal._hidden_meta_depth = (Opal._hidden_meta_depth || 0) + 1;
+      try {
+        var ancestors = $ancestors(object.$$is_class ? Opal.get_singleton_class(object) : (object.$$meta || object.$$class));
+      } finally {
+        Opal._hidden_meta_depth--;
+      }
 
       return ancestors.indexOf(klass) !== -1;
     }

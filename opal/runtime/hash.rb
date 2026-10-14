@@ -15,30 +15,134 @@ module ::Opal
   # and at the same time provides the performance improvement of using .set
   # with a overall smaller overhead than creating arrays for each pair.
   # For primitive keys:
-  def self.hash_new
+  def self.hash_new(*args)
     %x{
       let h = new Map();
-      for (let i = 0; i < arguments.length; i += 2) {
-        h.set(arguments[i], arguments[i + 1]);
+      for (let i = 0; i < args.length; i += 2) {
+        h.set(args[i], args[i + 1]);
       }
       return h;
     }
   end
 
   # The same as above, except for complex keys:
-  def self.hash_new2
+  def self.hash_new2(*args)
     %x{
       let h = new Map();
-      for (let i = 0; i < arguments.length; i += 2) {
-        Opal.hash_put(h, arguments[i], arguments[i + 1]);
+      for (let i = 0; i < args.length; i += 2) {
+        Opal.hash_put(h, args[i], args[i + 1]);
       }
       return h;
     }
   end
 
-  def self.hash_init(_hash)
+  # Keyword-form call arguments (the compiler's KeywordHashNode sites) build
+  # their Hash through the flagged variants, so a def or block declaring
+  # `**nil` can tell `m(a: 1)` from the positional `m({a: 1})` and raise
+  # CRuby's "no keywords accepted" ArgumentError. The flag never rides on a
+  # user-owned Hash (mark_kwargs duplicates first), so a Hash the program
+  # passes positionally is never mistaken for keywords.
+  def self.hash_new_kw(*args)
     %x{
-      console.warn("DEPRECATION: Opal.hash_init is deprecated and is now a no-op.")
+      var h = Opal.hash_new.apply(null, arguments);
+      h.$$is_kwargs = true;
+      return h;
+    }
+  end
+
+  def self.hash_new2_kw(*args)
+    %x{
+      var h = Opal.hash_new2.apply(null, arguments);
+      h.$$is_kwargs = true;
+      return h;
+    }
+  end
+
+  # The **hash (kwsplat) call site: mark the callee's kwargs. to_hash answers
+  # the user's own Hash, so the flag goes on a copy - and an already flagged
+  # Hash is copied again (CRuby never hands one flagged Hash to two calls).
+  def self.mark_kwargs(hash)
+    %x{
+      if (hash != null && hash.$$is_hash)
+        return Opal.ruby2_keywords_copy(hash);
+      return hash;
+    }
+  end
+
+  # ** in a Hash literal or a call argument list: Ruby 3.4 expands any nil
+  # value (the **nil marker or a nil-valued expression) to nothing, before
+  # the to_hash conversion that every other non-Hash goes through.
+  def self.kwsplat(value)
+    %x{
+      if (value == null || value === Opal.nil) return new Map();
+      return Opal.to_hash(value);
+    }
+  end
+
+  # Copy a flag-marked Hash: the flag never rewrites the caller's own
+  # Hash - boundaries (the **kwsplat mark, a marked body's splat,
+  # Hash.ruby2_keywords_hash) pass a copy. The copy keeps the class, the
+  # instance variables, the default value/proc and the identity flag.
+  def self.ruby2_keywords_copy(hash)
+    %x{
+      var h = hash.$dup();
+      h['$copy_instance_variables'](hash);
+      h.$$is_kwargs = true;
+      return h;
+    }
+  end
+
+  # Whether a Method/Proc#parameters list is a keyword forwarder: an
+  # argument splat, no post-required parameters after it (Opal spells them
+  # req too) and no keyword parameters. The -A metadata answers undefined
+  # when absent, and then the shape goes unchecked.
+  def self.ruby2_keywords_shape(params)
+    %x{
+      if (params == null) return true;
+      var seenRest = false;
+      for (var i = 0; i < params.length; i++) {
+        var t = params[i][0];
+        if (t === 'rest') {
+          if (i > 0 && params[i - 1][0] === 'req') return false;
+          seenRest = true;
+        } else if (t === 'req' || t === 'opt' || t === 'key' || t === 'keyreq' || t === 'keyrest') {
+          if (t === 'req' || t === 'opt') {
+            // required/optional parameters bound after the splat are the
+            // post arguments CRuby refuses the flag for
+            if (seenRest) return false;
+          } else {
+            return false;
+          }
+        }
+      }
+      return seenRest;
+    }
+  end
+
+  # A *splat call argument list (the compiler emits this for SplatNode):
+  # CRuby copies a flagged trailing Hash as it leaves one call through the
+  # splat and UNFLAGS the copy: the flag marks "came from a kwargs call
+  # site", and it does not survive a delegation through an unmarked *args.
+  # The caller's own flagged Hash is never rewritten.
+  def self.to_a_r2k(value)
+    %x{
+      var arr = Opal.to_a(value);
+      if (arr != null) {
+        var last = arr[arr.length - 1];
+        if (last != null && last.$$is_hash && last.$$is_kwargs)
+          arr[arr.length - 1] = Opal.hash2_copy_unflagged(last);
+      }
+      return arr;
+    }
+  end
+
+  # The plain (unflagged) Hash copy the splat crossing hands out: the
+  # caller's flagged Hash is never rewritten.
+  def self.hash2_copy_unflagged(hash)
+    %x{
+      var h = hash.$dup();
+      h['$copy_instance_variables'](hash);
+      return h;
     }
   end
 
@@ -46,17 +150,22 @@ module ::Opal
     %x{
       to_hash.$$none = from_hash.$$none;
       to_hash.$$proc = from_hash.$$proc;
+      // (CRuby's dup/clone/to_h carry the compare_by_identity flag over -
+      // set it before the pairs are put, hash_put reads it)
+      if (from_hash.$$by_identity === true)
+        to_hash.$$by_identity = true;
 
-      return Opal.hash_each(from_hash, to_hash, function(key, value) {
-        Opal.hash_put(to_hash, key, value);
-        return [false, to_hash];
-      });
+      for (let entry of from_hash) {
+        Opal.hash_put(to_hash, entry[0], entry[1]);
+      }
+
+      return to_hash;
     }
   end
 
   def self.hash_put(hash, key, value)
     %x{
-      var type = typeof key;
+      let type = typeof key;
       if (type === "string" || type === "symbol" || type === "number" || type === "boolean" || type === "bigint") {
         hash.set(key, value)
       } else if (key.$$is_string) {
@@ -65,7 +174,7 @@ module ::Opal
         if (!hash.$$keys)
           hash.$$keys = new Map();
 
-        var key_hash = key.$$is_string ? key.valueOf() : (hash.$$by_identity ? Opal.id(key) : key.$hash()),
+        let key_hash = key.$$is_string ? key.valueOf() : (hash.$$by_identity ? Opal.id(key) : key.$hash()),
             keys = hash.$$keys;
 
         if (!keys.has(key_hash)) {
@@ -74,11 +183,9 @@ module ::Opal
           return;
         }
 
-        var objects = keys.get(key_hash),
-            object;
+        let objects = keys.get(key_hash);
 
-        for (var i=0; i<objects.length; i++) {
-          object = objects[i];
+        for (let object of objects) {
           if (key === object || key['$eql?'](object)) {
             hash.set(object, value);
             return;
@@ -93,17 +200,15 @@ module ::Opal
 
   def self.hash_get(hash, key)
     %x{
-      var type = typeof key;
+      let type = typeof key;
       if (type === "string" || type === "symbol" || type === "number" || type === "boolean" || type === "bigint") {
         return hash.get(key)
       } else if (hash.$$keys) {
-        var key_hash = key.$$is_string ? key.valueOf() : (hash.$$by_identity ? Opal.id(key) : key.$hash()),
-            objects = hash.$$keys.get(key_hash),
-            object;
+        let key_hash = key.$$is_string ? key.valueOf() : (hash.$$by_identity ? Opal.id(key) : key.$hash()),
+            objects = hash.$$keys.get(key_hash);
 
         if (objects !== undefined) {
-          for (var i=0; i<objects.length; i++) {
-            object = objects[i];
+          for (let object of objects) {
             if (key === object || key['$eql?'](object))
               return hash.get(object);
           }
@@ -116,126 +221,131 @@ module ::Opal
     }
   end
 
-  def self.hash_delete_stage2(hash, key)
-    %x{
-      var value = hash.get(key);
-      hash.delete(key);
-      return value;
-    }
-  end
-
   def self.hash_delete(hash, key)
     %x{
-      var type = typeof key
+      let type = typeof key, value;
       if (type === "string" || type === "symbol" || type === "number" || type === "boolean" || type === "bigint") {
-        return Opal.hash_delete_stage2(hash, key);
+        value = hash.get(key);
+        hash.delete(key);
+        return value;
       } else if (hash.$$keys) {
-        var key_hash = key.$$is_string ? key.valueOf() : (hash.$$by_identity ? Opal.id(key) : key.$hash()),
-            objects = hash.$$keys.get(key_hash),
-            object;
+        let key_hash = key.$$is_string ? key.valueOf() : (hash.$$by_identity ? Opal.id(key) : key.$hash()),
+            objects = hash.$$keys.get(key_hash);
 
         if (objects !== undefined) {
-          for (var i=0; i<objects.length; i++) {
-            object = objects[i];
+          for (let i = 0; i < objects.length; i++) {
+            let object = objects[i];
             if (key === object || key['$eql?'](object)) {
               objects.splice(i, 1);
               if (objects.length === 0)
                 hash.$$keys.delete(key_hash);
-              return Opal.hash_delete_stage2(hash, object);
+              value = hash.get(object);
+              hash.delete(object);
+              return value;
             }
           }
         } else if (key.$$is_string) {
-          return Opal.hash_delete_stage2(hash, key_hash);
+          value = hash.get(key_hash);
+          hash.delete(key_hash);
+          return value;
         }
       } else if (key.$$is_string) {
-        return Opal.hash_delete_stage2(hash, key.valueOf());
+        value = hash.get(key.valueOf());
+        hash.delete(key.valueOf());
+        return value;
       }
     }
   end
 
   def self.hash_rehash(hash)
     %x{
-      var keys = hash.$$keys;
+      let keys = hash.$$keys;
 
-      if (keys)
-        keys.clear();
+      // CRuby rebuilds the table by walking the entries in insertion
+      // order and re-inserting them: on a Ruby-level collision the FIRST
+      // key object survives and the LAST value wins (this used to drop
+      // the old key and keep the new one, which flipped the surviving
+      // key of a collided group).
+      keys = hash.$$keys = keys || new Map();
+      keys.clear();
 
-      Opal.hash_each(hash, false, function(key, value) {
-        var type = typeof key;
+      let entries = Array.from(hash);
+
+      for (let entry of entries) {
+        let key = entry[0],
+            type = typeof key;
+
         if (type === "string" || type === "symbol" || type === "number" || type === "boolean" || type === "bigint")
-          return [false, false]; // nothing to rehash
+          continue; // nothing to rehash
 
-        var key_hash = key.$$is_string ? key.valueOf() : (hash.$$by_identity ? Opal.id(key) : key.$hash());
-
-        if (!keys)
-          hash.$$keys = keys = new Map();
+        let key_hash = key.$$is_string ? key.valueOf() : (hash.$$by_identity ? Opal.id(key) : key.$hash());
 
         if (!keys.has(key_hash)) {
           keys.set(key_hash, [key]);
-          return [false, false];
+          continue;
         }
 
-        var objects = keys.get(key_hash),
-            objects_copy = (objects.length === 1) ? objects : $slice(objects),
-            object;
+        let objects = keys.get(key_hash),
+            collided = false;
 
-        for (var i=0; i<objects_copy.length; i++) {
-          object = objects_copy[i];
+        for (let object of objects) {
           if (key === object || key['$eql?'](object)) {
-            // got a duplicate, remove it
-            objects.splice(objects.indexOf(object), 1);
-            hash.delete(object);
+            // fold this entry's value into the survivor (Map.set keeps
+            // the survivor's slot and position) and drop this key
+            if (key !== object) {
+              hash.set(object, entry[1]);
+              hash.delete(key);
+            }
+            collided = true;
+            break;
           }
         }
 
-        objects.push(key);
-
-        return [false, false]
-      });
+        if (!collided)
+          objects.push(key);
+      }
 
       return hash;
     }
   end
 
-  def self.hash
+  def self.hash(*args)
     %x{
-      var arguments_length = arguments.length,
-        args,
+      let args_length = args.length,
         hash,
         i,
         length,
         key,
         value;
 
-      if (arguments_length === 1 && arguments[0].$$is_hash) {
-        return arguments[0];
+      if (args_length === 1 && args[0].$$is_hash) {
+        return args[0];
       }
 
       hash = new Map();
 
-      if (arguments_length === 1) {
-        args = arguments[0];
+      if (args_length === 1) {
+        let arg = args[0];
 
-        if (arguments[0].$$is_array) {
-          length = args.length;
+        if (arg.$$is_array) {
+          length = arg.length;
 
           for (i = 0; i < length; i++) {
-            if (args[i].length !== 2) {
-              $raise(Opal.ArgumentError, 'value not of length 2: ' + args[i].$inspect());
+            if (arg[i].length !== 2) {
+              $raise(Opal.ArgumentError, 'value not of length 2: ' + arg[i].$inspect());
             }
 
-            key = args[i][0];
-            value = args[i][1];
+            key = arg[i][0];
+            value = arg[i][1];
 
             Opal.hash_put(hash, key, value);
           }
 
           return hash;
         } else {
-          args = arguments[0];
-          for (key in args) {
-            if ($has_own(args, key)) {
-              value = args[key];
+          for (key in arg) {
+            if ($has_own(arg, key)) {
+              value = arg[key];
 
               Opal.hash_put(hash, key, value);
             }
@@ -245,51 +355,18 @@ module ::Opal
         }
       }
 
-      if (arguments_length % 2 !== 0) {
+      if (args_length % 2 !== 0) {
         $raise(Opal.ArgumentError, 'odd number of arguments for Hash');
       }
 
-      for (i = 0; i < arguments_length; i += 2) {
-        key = arguments[i];
-        value = arguments[i + 1];
+      for (i = 0; i < args_length; i += 2) {
+        key = args[i];
+        value = args[i + 1];
 
         Opal.hash_put(hash, key, value);
       }
 
       return hash;
-    }
-  end
-
-  # A faster Hash creator for hashes that just use symbols and
-  # strings as keys. The map and keys array can be constructed at
-  # compile time, so they are just added here by the constructor
-  # function.
-
-  def self.hash2(keys, smap)
-    %x{
-      console.warn("DEPRECATION: `Opal.hash2` is deprecated and will be removed in Opal 2.0. Use $hash_new for primitive keys or $hash_new2 for complex keys instead.");
-
-      var hash = new Map();
-      for (var i = 0, max = keys.length; i < max; i++) {
-        hash.set(keys[i], smap[keys[i]]);
-      }
-      return hash;
-    }
-  end
-
-  def self.hash_each(hash, dres, fun)
-    %x{
-      // dres = default result, returned if hash is empty
-      // fun is called as fun(key, value) and must return a array with [break, result]
-      // if break is true, iteration stops and result is returned
-      // if break is false, iteration continues and eventually the last result is returned
-      var res;
-      for (var i = 0, entry, entries = Array.from(hash.entries()), l = entries.length; i < l; i++) {
-        entry = entries[i];
-        res = fun(entry[0], entry[1]);
-        if (res[0]) return res[1];
-      }
-      return res ? res[1] : dres;
     }
   end
 
@@ -306,9 +383,40 @@ module ::Opal
     }
   end
 
+  # The block (iter) shape: a positional argument can land in the inlined
+  # kwargs slot (the block dispatch helpers apply argument lists whole), and
+  # CRuby ignores it - keywords arrive only flagged. Never raise here.
+  def self.ensure_kwargs_soft(kwargs)
+    %x{
+      if (kwargs != null && kwargs.$$is_hash && kwargs.$$is_kwargs) {
+        return kwargs;
+      }
+      return new Map();
+    }
+  end
+
+  # CRuby names ALL missing required keywords in one ArgumentError, with the
+  # symbol spelling, before any kwarg is read: 'missing keyword: :a' for one,
+  # 'missing keywords: :a, :b' for more, in definition order.
+  def self.check_kwargs(kwargs, names)
+    %x{
+      var missing = [];
+      for (var i = 0; i < names.length; i++) {
+        if (Opal.hash_get(kwargs, names[i]) === undefined) {
+          missing.push(':' + names[i]);
+        }
+      }
+      if (missing.length === 1) {
+        $raise(Opal.ArgumentError, 'missing keyword: ' + missing[0]);
+      } else if (missing.length > 1) {
+        $raise(Opal.ArgumentError, 'missing keywords: ' + missing.join(', '));
+      }
+    }
+  end
+
   def self.get_kwarg(kwargs, key)
     %x{
-      var kwarg = Opal.hash_get(kwargs, key);
+      let kwarg = Opal.hash_get(kwargs, key);
       if (kwarg === undefined) {
         $raise(Opal.ArgumentError, 'missing keyword: '+key);
       }
@@ -324,8 +432,22 @@ module ::Opal
 
   def self.extract_kwargs(parameters)
     %x{
-      var kwargs = parameters[parameters.length - 1];
+      let kwargs = parameters.at(-1);
       if (kwargs != null && Opal.respond_to(kwargs, '$to_hash', true)) {
+        $splice(parameters, parameters.length - 1);
+        return kwargs;
+      }
+    }
+  end
+
+  # The block (iter) shape of the above: CRuby never converts a yielded
+  # positional Hash into keywords, so only the flagged keyword-form Hashes
+  # ($hash_new_kw / $mark_kwargs answers) may leave the argument list for
+  # the kwargs slot. An unflagged tail stays a positional value.
+  def self.extract_kwargs_soft(parameters)
+    %x{
+      let kwargs = parameters.at(-1);
+      if (kwargs != null && kwargs.$$is_kwargs) {
         $splice(parameters, parameters.length - 1);
         return kwargs;
       }
@@ -345,14 +467,13 @@ module ::Opal
 
   def self.kwrestargs(given_args, used_args)
     %x{
-      var map = new Map();
+      let map = new Map();
 
-      Opal.hash_each(given_args, false, function(key, value) {
-        if (!used_args[key]) {
-          Opal.hash_put(map, key, value);
+      for (let entry of given_args) {
+        if (!used_args[entry[0]]) {
+          Opal.hash_put(map, entry[0], entry[1]);
         }
-        return [false, false];
-      });
+      }
 
       return map;
     }
@@ -366,7 +487,7 @@ module ::Opal
         return value;
       }
       else if (value['$respond_to?']('to_hash', true)) {
-        var hash = value.$to_hash();
+        let hash = value.$to_hash();
         if (hash.$$is_hash) {
           return hash;
         }
@@ -385,6 +506,17 @@ module ::Opal
   # -----------------------------------
 
   def self.opal32_init = 0x4f70616c
+
+  # The chain of structures being hashed by #hash, shared by Array, Hash and
+  # Struct so that a cycle is seen whichever type closes it. Empty between
+  # calls; corelib binds it with `# helpers: hash_ids`.
+  %x{
+    Opal.hash_ids = [];
+    // The hash of a structure that contains a cycle, shared so that a cyclic
+    // array and a cyclic hash holding it agree. A property, not a method:
+    // corelib binds it with `# helpers: cyclic_hash`.
+    Opal.cyclic_hash = 0x01010101;
+  }
 
   %x{
     function $opal32_ror(n, d) {
