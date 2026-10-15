@@ -28,6 +28,27 @@ require 'corelib/string/encoding/tables/sjis_inverted'
     if (!enc.validating_decoder) enc.validating_decoder = new TextDecoder(label, { fatal: true });
     return enc.validating_decoder;
   }
+
+  function encoding_chr_invalid(enc, value) {
+    Opal.raise(Opal.RangeError, 'invalid codepoint 0x' + value.toString(16) + ' in ' + enc.name);
+  };
+
+  function chr_bytes(enc, value) {
+    const bytes = [];
+    for (let rest = value; ; rest = Math.floor(rest / 256)) {
+      bytes.unshift(rest % 256);
+      if (rest < 256) break;
+    }
+    let result;
+    try {
+      result = validating_decoder(enc, enc.name.toLowerCase()).decode(new Uint8Array(bytes));
+    }
+    catch {
+      encoding_chr_invalid(enc, value);
+    }
+    if (Array.from(result).length !== 1) encoding_chr_invalid(enc, value);
+    return $str(result, enc);
+  }
 }
 
 ::Encoding.register 'Shift_JIS', aliases: %w[SHIFT_JIS SJIS], ascii: true do
@@ -184,6 +205,63 @@ require 'corelib/string/encoding/tables/sjis_inverted'
       try { validating_decoder(self, 'sjis').decode(new Uint8Array(self.$bytes(str))); }
       catch { return false; }
       return true;
+    }
+  end
+
+  def byte_at(str, index)
+    %x{
+      const bytes = self.$bytes(str);
+      if (index < 0) index += bytes.length;
+      if (index < 0 || index >= bytes.length) return nil;
+      return bytes[index];
+    }
+  end
+
+  def bytes_sum(str)
+    %x{
+      const bytes = self.$bytes(str);
+      let sum = 0;
+      for (let i = 0, length = bytes.length; i < length; i++) sum += bytes[i];
+      return sum;
+    }
+  end
+
+  def byte_index(str, char_index)
+    %x{
+      // The bytes of the characters before the UTF-16 index.
+      let bytes = 0, index = 0;
+      for (const c of str) {
+        if (index >= char_index) break;
+        index += c.length;
+        bytes += self.$bytes(c).length;
+      }
+      return bytes;
+    }
+  end
+
+  def char_index(str, byte_offset)
+    %x{
+      let bytes = 0, index = 0;
+      for (const c of str) {
+        if (bytes >= byte_offset) break;
+        bytes += self.$bytes(c).length;
+        index += c.length;
+      }
+      if (bytes < byte_offset) return -2;
+      return bytes === byte_offset ? index : -1;
+    }
+  end
+
+  def dump_byte_escape?(code_point)
+    # The characters String#dump escapes as \xNN, the others as \uXXXX.
+    code_point <= 0xff
+  end
+
+  def chr(value)
+    %x{
+      // The ASCII bytes are not remapped by the WHATWG decoder.
+      if (value <= 0x7f) return $str(String.fromCharCode(value), self);
+      return chr_bytes(self, value);
     }
   end
 end

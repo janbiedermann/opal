@@ -91,6 +91,18 @@ class ::Encoding
       `Opal.find_encoding(name)`
     end
 
+    def chr(value)
+      if value <= 127
+        ::Encoding::US_ASCII.chr(value)
+      elsif value <= 255
+        ::Encoding::ASCII_8BIT.chr(value)
+      elsif default_internal
+        default_internal.chr(value)
+      else
+        raise RangeError, "#{value} out of char range"
+      end
+    end
+
     def list
       constants.map! { |e| const_get(e) }.uniq!.select! { |e| e.is_a?(::Encoding) }
     end
@@ -130,6 +142,10 @@ class ::Encoding
   end
 
   # methods to implement per encoding
+  def chr(value)
+    __not_implemented__
+  end
+
   def bytes(str)
     __not_implemented__
   end
@@ -170,6 +186,33 @@ class ::Encoding
     __not_implemented__
   end
 
+  # The byte at the byte index of the binary representation of str, nil when
+  # the string has no such byte. This is what String#getbyte asks for.
+  def byte_at(str, index)
+    __not_implemented__
+  end
+
+  # The sum of the bytes of str, which is what String#sum adds up.
+  def bytes_sum(str)
+    __not_implemented__
+  end
+
+  # The byte offset of the character at the UTF-16 index char_index of str.
+  def byte_index(str, char_index)
+    __not_implemented__
+  end
+
+  # The UTF-16 index of the character a byte offset lands on, -1 when the
+  # offset is inside a character and -2 when it is past the string.
+  def char_index(str, byte_offset)
+    __not_implemented__
+  end
+
+  # Whether String#dump escapes a character with a \x byte escape.
+  def dump_byte_escape?(code_point)
+    __not_implemented__
+  end
+
   class ::EncodingError < ::StandardError; end
   class ::CompatibilityError < ::EncodingError; end
   class InvalidByteSequenceError < ::EncodingError; end
@@ -181,17 +224,56 @@ end
   const SFCC = String.fromCharCode;
 
   function scrubbing_decoder(enc, label) {
-    if (!enc.scrubbing_decoder) enc.scrubbing_decoder = new TextDecoder(label, { fatal: false });
-    return enc.scrubbing_decoder;
+    return enc.scrubbing_decoder ??= new TextDecoder(label, { fatal: false });
   }
 
   function validating_decoder(enc, label) {
-    if (!enc.validating_decoder) enc.validating_decoder = new TextDecoder(label, { fatal: true });
-    return enc.validating_decoder;
+    return enc.validating_decoder ??= new TextDecoder(label, { fatal: true });
   }
+
+  function encoding_chr_invalid(enc, value) {
+    Opal.raise(Opal.RangeError, 'invalid codepoint 0x' + value.toString(16) + ' in ' + enc.name);
+  };
+
+  function encoding_chr_codepoint(enc, value) {
+    if (value > 0x10ffff) Opal.raise(Opal.RangeError, value + ' out of char range');
+    if (value >= 0xd800 && value <= 0xdfff) encoding_chr_invalid(enc, value);
+    return $str(String.fromCodePoint(value), enc);
+  };
 }
 
 ::Encoding.register 'UTF-8', aliases: ['CP65001'], ascii: true do
+  %x{
+    // The number of UTF-8 bytes of a code point. A lone surrogate encodes to
+    // the 3 bytes of the replacement character.
+    function utf8_size(code_point) {
+      if (code_point < 0x80) return 1;
+      if (code_point < 0x800) return 2;
+      if (code_point < 0x10000) return 3;
+      return 4;
+    }
+
+    // The byte at the byte_index offset of the UTF-8 encoding of code_point.
+    function utf8_byte_at(code_point, byte_index) {
+      if (code_point < 0x80) return code_point;
+      if (code_point < 0x800) {
+        return byte_index === 0 ? code_point >> 0x6 | 0xC0 : code_point & 0x3F | 0x80;
+      }
+      if (code_point >= 0xD800 && code_point <= 0xDFFF) {
+        return byte_index === 0 ? 0xEF : byte_index === 1 ? 0xBF : 0xBD;
+      }
+      if (code_point < 0x10000) {
+        return byte_index === 0 ? code_point >> 0xC | 0xE0
+          : byte_index === 1 ? code_point >> 0x6 & 0x3F | 0x80
+          : code_point & 0x3F | 0x80;
+      }
+      return byte_index === 0 ? code_point >> 0x12 | 0xF0
+        : byte_index === 1 ? code_point >> 0xC & 0x3F | 0x80
+        : byte_index === 2 ? code_point >> 0x6 & 0x3F | 0x80
+        : code_point & 0x3F | 0x80;
+    }
+  }
+
   def bytes(str)
     %x{
       const string = str.valueOf(), length = string.length;
@@ -238,21 +320,115 @@ end
     }
   end
 
-  def bytesize(str, index)
+  def bytesize(str, index = undefined)
     %x{
-      let code_point, size = 0;
-      for (const c of str) {
-        code_point = c.codePointAt(0);
-        if (code_point < 0x80) size++; // char is one byte long in UTF-8
-        else if (code_point < 0x800) size += 2; // char is two bytes long
-        // else if (code_point < 0xD800) size += 3; // char is three bytes long
-        // else if (code_point < 0xE000) size += 3; // for lone surrogates the 0xBD 0xBF 0xEF, 3 bytes, get inserted
-        else if (code_point < 0x10000) size += 3; // char is three bytes long
-        else if (code_point <= 0x110000) size += 4; // char is four bytes long
-        if (index-- <= 0) break;
+      const string = str.valueOf(), length = string.length;
+      if (index === undefined) index = length - 1;
+      let size = 0;
+      for (let i = 0; i < length && index >= 0; i++, index--) {
+        const code_point = string.codePointAt(i);
+        size += utf8_size(code_point);
+        if (code_point > 0xFFFF) i++;
       }
       return size;
     }
+  end
+
+  # The byte at the byte index of the string, walking its code points.
+  def byte_at(str, index)
+    %x{
+      const string = str.valueOf();
+      let code_point, size, bytes_at = 0;
+      if (index >= 0) {
+        for (let i = 0, length = string.length; i < length; i++) {
+          code_point = string.codePointAt(i);
+          size = utf8_size(code_point);
+          if (code_point > 0xFFFF) i++;
+          if (bytes_at + size > index) return utf8_byte_at(code_point, index - bytes_at);
+          bytes_at += size;
+        }
+      } else {
+        for (let i = string.length - 1; i >= 0; i--) {
+          code_point = string.codePointAt(i);
+          if (code_point >= 0xDC00 && code_point <= 0xDFFF && i > 0 &&
+              string.charCodeAt(i - 1) >= 0xD800 && string.charCodeAt(i - 1) <= 0xDBFF) {
+            // the low surrogate of a pair, taken with its high surrogate
+            i--;
+            code_point = string.codePointAt(i);
+          }
+          size = utf8_size(code_point);
+          if (index >= -(bytes_at + size)) return utf8_byte_at(code_point, index + bytes_at + size);
+          bytes_at += size;
+        }
+      }
+      return nil;
+    }
+  end
+
+  def bytes_sum(str)
+    %x{
+      const string = str.valueOf(), length = string.length;
+      let sum = 0, i = 0, code_point;
+      // The ASCII run, where every character is one byte.
+      for (; i < length; i++) {
+        code_point = string.charCodeAt(i);
+        if (code_point > 0x7f) break;
+        sum += code_point;
+      }
+      for (; i < length; i++) {
+        code_point = string.charCodeAt(i);
+        if (code_point >= 0xD800 && code_point <= 0xDBFF) {
+          code_point = string.codePointAt(i);
+          if (code_point > 0xFFFF) i++;
+        }
+        if (code_point < 0x80) {
+          sum += code_point;
+        } else if (code_point < 0x800) {
+          sum += (code_point >> 0x6 | 0xC0) + (code_point & 0x3F | 0x80);
+        } else if (code_point < 0xD800) {
+          sum += (code_point >> 0xC | 0xE0) + (code_point >> 0x6 & 0x3F | 0x80) + (code_point & 0x3F | 0x80);
+        } else if (code_point < 0xE000) {
+          sum += 0xEF + 0xBF + 0xBD;
+        } else if (code_point < 0x10000) {
+          sum += (code_point >> 0xC | 0xE0) + (code_point >> 0x6 & 0x3F | 0x80) + (code_point & 0x3F | 0x80);
+        } else {
+          sum += (code_point >> 0x12 | 0xF0) + (code_point >> 0xC & 0x3F | 0x80) + (code_point >> 0x6 & 0x3F | 0x80) + (code_point & 0x3F | 0x80);
+        }
+      }
+      return sum;
+    }
+  end
+
+  def byte_index(str, char_index)
+    %x{
+      const string = str.valueOf();
+      let bytes = 0;
+      for (let i = 0; i < char_index; i++) {
+        const code_point = string.codePointAt(i);
+        bytes += utf8_size(code_point);
+        if (code_point > 0xFFFF) i++;
+      }
+      return bytes;
+    }
+  end
+
+  def char_index(str, byte_offset)
+    %x{
+      const string = str.valueOf(), length = string.length;
+      let bytes = 0, i = 0, code_point;
+      while (bytes < byte_offset && i < length) {
+        code_point = string.codePointAt(i);
+        bytes += utf8_size(code_point);
+        i += code_point > 0xFFFF ? 2 : 1;
+      }
+      if (bytes < byte_offset) return -2;
+      return bytes === byte_offset ? i : -1;
+    }
+  end
+
+  def dump_byte_escape?(code_point)
+    # Only the characters below 0x80 are a single byte of UTF-8.
+    code_point < 0x80
   end
 
   def byteslice(str, index, length)
@@ -263,54 +439,41 @@ end
       let result = "", code_point, idx, max;
       if (index < 0) {
         // negative index, walk from the end of the string,
-        let i = str.length - 1,
-            bad_cp = -1; // -1 = no, string ok, 0 or larger = the code point
+        const string = str.valueOf();
+        let i = string.length - 1;
         idx = -1;
         if (length < 0) max = length; // a negative index
         else if (length === 0) max = index;
         else if ((index + length) >= 0) max = -1; // from end of string
         else max = index + length - 1;
+        let broken = false;
         for (; i >= 0; i--) {
-          code_point = str.codePointAt(i);
-          if (code_point >= 0xD800 && code_point <= 0xDFFF) {
-            // low surrogate, get the full code_point next
+          code_point = string.codePointAt(i);
+          if (code_point >= 0xDC00 && code_point <= 0xDFFF && i > 0 &&
+              string.charCodeAt(i - 1) >= 0xD800 && string.charCodeAt(i - 1) <= 0xDBFF) {
+            // the low surrogate of a pair, walked by its high surrogate
             continue;
           }
+          // a lone surrogate encodes to the 3 bytes of the replacement char
+          const size = utf8_size(code_point);
           if (length >= 0 || length === -1 || (length < 0 && idx <= length)) {
-            if (code_point < 0x80) {
-              if (idx >= index && idx <= max) result = SFCP(code_point) + result;
-              idx--;
-              // always landing on character boundary, no need to check
-            } else if (code_point < 0x800) {
-              // 2 byte surrogates
-              if (idx >= index && idx <= max) result = SFCP(code_point) + result;
-              idx -= 2;
-              // check for broken character boundary, raise if so
-            // } else if (code_point < 0xD800) {
-            //  // 3 byte surrogates
-            //  if (idx >= index && idx <= max) result = SFCP(code_point) + result;
-            //  idx -= 3;
-            } else if (code_point < 0x10000) {
-              // 3 byte surrogates
-              if (idx >= index && idx <= max) result = SFCP(code_point) + result;
-              idx -= 3;
-            } else if (code_point < 0x110000) {
-              // 4 byte surrogates
-              if (idx >= index && idx <= max) result = SFCP(code_point) + result;
-              idx -= 3;
-            }
+            if (idx >= index && idx <= max) result = SFCP(code_point) + result;
+            idx -= size;
           }
-          if (idx < index) break;
+          if (idx < index) { broken = true; break; }
         }
-        if (idx > index || result.length === 0) return nil;
+        if (idx > index || (result.length === 0 &&
+            (length !== 0 || (!broken && index < idx + 1)))) return nil;
       } else {
         // 0 or positive index, walk from beginning
         idx = 0;
         if (length < 0) max = Infinity; // to end of string
         else if (length === 0) max = index + 1;
         else max = index + length;
-        for (const c of str) {
-          code_point = c.codePointAt(0);
+        const string = str.valueOf(), slen = string.length;
+        for (let ci = 0; ci < slen; ci++) {
+          code_point = string.codePointAt(ci);
+          if (code_point > 0xFFFF) ci++;
           if (code_point < 0x80) {
             if (idx >= index && idx <= max) result += SFCP(code_point);
             idx++;
@@ -473,8 +636,8 @@ end
       let result = scrubbing_decoder(self, 'utf-8').decode(new Uint8Array(self.$bytes(str)));
       if (block !== nil) {
         // dont know the bytes anymore ... ¯\_(ツ)_/¯
-        result = result.replace(/�/g, (byte)=>{ return #{yield `byte`}; });
-      } else if (replacement && replacement !== nil) {
+        result = result.replace(/�/g, (byte) => #{yield `byte`});
+      } else if (replacement !== nil && replacement !== undefined) {
         // this may replace valid � that have existed in the string before,
         // but there currently is no way to specify a other replacement character for TextDecoder
         result = result.replace(/�/g, replacement);
@@ -494,6 +657,10 @@ end
       return true;
     }
   end
+
+  def chr(value)
+    `encoding_chr_codepoint(self, value)`
+  end
 end
 
 ::Encoding.register 'UTF-16LE', aliases: ['UTF-16'] do
@@ -509,11 +676,48 @@ end
     res
   end
 
-  def bytesize(str, index)
+  def bytesize(str, index = undefined)
     %x{
       if (index < str.length) return (index + 1) * 2;
       return str.length * 2;
     }
+  end
+
+  def byte_at(str, index)
+    %x{
+      const length = str.length * 2;
+      if (index < 0) index += length;
+      if (index < 0 || index >= length) return nil;
+      const code = str.charCodeAt(index >> 1);
+      return (index & 1) ? code >> 8 : code & 0xff;
+    }
+  end
+
+  def bytes_sum(str)
+    %x{
+      let sum = 0;
+      for (let i = 0, length = str.length; i < length; i++) {
+        const code = str.charCodeAt(i);
+        sum += (code & 0xff) + (code >> 8);
+      }
+      return sum;
+    }
+  end
+
+  def byte_index(str, char_index)
+    `char_index * 2`
+  end
+
+  def char_index(str, byte_offset)
+    %x{
+      if (byte_offset > str.length * 2) return -2;
+      return (byte_offset & 1) ? -1 : byte_offset >> 1;
+    }
+  end
+
+  def dump_byte_escape?(code_point)
+    # The characters String#dump escapes as \xNN, the others as \uXXXX.
+    code_point <= 0xff
   end
 
   def byteslice(str, index, length)
@@ -527,7 +731,7 @@ end
         else if (length === 0) max = index;
         else if ((index + length) >= 0) max = -1; // from end of string
         else max = index + length - 1;
-        for (i = str.length; i > 0; i--) {
+        for (i = str.length - 1; i >= 0; i--) {
           char_code = str.charCodeAt(i);
           if (length >= 0 || length === -1 || (length < 0 && idx <= length)) {
             if (idx >= index && idx <= max) result = SFCC(char_code) + result;
@@ -535,7 +739,7 @@ end
           idx -= 2;
           if (idx < index) break;
         }
-        if (idx > index || result.length === 0) return nil;
+        if (idx > index || (result.length === 0 && (length !== 0 || index < -str.length * 2))) return nil;
       } else {
         // 0 or positive index, walk from beginning
         idx = 0;
@@ -619,8 +823,8 @@ end
       let result = scrubbing_decoder(self, 'utf-16le').decode(new Uint8Array(self.$bytes(str)));
       if (block !== nil) {
         // dont know the bytes anymore ... ¯\_(ツ)_/¯
-        result = result.replace(/�/g, (byte)=>{ return #{yield `byte`}; });
-      } else if (replacement && replacement !== nil) {
+        result = result.replace(/�/g, (byte) => #{yield `byte`});
+      } else if (replacement !== nil && replacement !== undefined) {
         // this may replace valid � that have existed in the string before,
         // but there currently is no way to specify a other replacement character for TextDecoder
         result = result.replace(/�/g, replacement);
@@ -631,10 +835,14 @@ end
 
   def valid_encoding?(str)
     %x{
-      try { validating_decoder(self, 'utf-16').decode(new Uint8Array(self.$bytes(str))); }
+      try { validating_decoder(self, 'utf-16le').decode(new Uint8Array(self.$bytes(str))); }
       catch { return false; }
       return true;
     }
+  end
+
+  def chr(value)
+    `encoding_chr_codepoint(self, value)`
   end
 end
 
@@ -649,6 +857,16 @@ end
       }
     }
     res
+  end
+
+  def byte_at(str, index)
+    %x{
+      const length = str.length * 2;
+      if (index < 0) index += length;
+      if (index < 0 || index >= length) return nil;
+      const code = str.charCodeAt(index >> 1);
+      return (index & 1) ? code & 0xff : code >> 8;
+    }
   end
 
   def decode(io_buffer)
@@ -667,8 +885,8 @@ end
 
   def each_byte(str)
     %x{
-      for (var i = 0, length = str.length; i < length; i++) {
-        var char_code = str.charCodeAt(i);
+      for (let i = 0, length = str.length; i < length; i++) {
+        const char_code = str.charCodeAt(i);
         #{yield `char_code >> 8`};
         #{yield `char_code & 0xff`};
       }
@@ -706,8 +924,8 @@ end
       let result = scrubbing_decoder(self, 'utf-16be').decode(new Uint8Array(self.$bytes(str)));
       if (block !== nil) {
         // dont know the bytes anymore ... ¯\_(ツ)_/¯
-        result = result.replace(/�/g, (byte)=>{ return #{yield `byte`}; });
-      } else if (replacement && replacement !== nil) {
+        result = result.replace(/�/g, (byte) => #{yield `byte`});
+      } else if (replacement !== nil && replacement !== undefined) {
         // this may replace valid � that have existed in the string before,
         // but there currently is no way to specify a other replacement character for TextDecoder
         result = result.replace(/�/g, replacement);
@@ -740,11 +958,50 @@ end
     res
   end
 
-  def bytesize(str, index)
+  def bytesize(str, index = undefined)
     %x{
       if (index < str.length) return (index + 1) * 4;
       return str.length * 4;
     }
+  end
+
+  def byte_at(str, index)
+    %x{
+      const length = str.length * 4;
+      if (index < 0) index += length;
+      if (index < 0 || index >= length) return nil;
+      const code = str.charCodeAt(index >> 2), at = index & 3;
+      if (at === 0) return code & 0xff;
+      if (at === 1) return code >> 8;
+      return 0;
+    }
+  end
+
+  def bytes_sum(str)
+    %x{
+      let sum = 0;
+      for (let i = 0, length = str.length; i < length; i++) {
+        const code = str.charCodeAt(i);
+        sum += (code & 0xff) + (code >> 8);
+      }
+      return sum;
+    }
+  end
+
+  def byte_index(str, char_index)
+    `char_index * 4`
+  end
+
+  def char_index(str, byte_offset)
+    %x{
+      if (byte_offset > str.length * 4) return -2;
+      return (byte_offset & 3) === 0 ? byte_offset >> 2 : -1;
+    }
+  end
+
+  def dump_byte_escape?(code_point)
+    # The characters String#dump escapes as \xNN, the others as \uXXXX.
+    code_point <= 0xff
   end
 
   def byteslice(str, index, length)
@@ -758,7 +1015,7 @@ end
         else if (length === 0) max = index;
         else if ((index + length) >= 0) max = -1; // from end of string
         else max = index + length - 1;
-        for (i = str.length; i > 0; i--) {
+        for (i = str.length - 1; i >= 0; i--) {
           char_code = str.charCodeAt(i);
           if (length > 0 || length === -1 || (length < 0 && idx <= length)) {
             if (idx >= index && idx <= max) result = SFCC(char_code) + result;
@@ -766,7 +1023,7 @@ end
           idx -= 4;
           if (idx < index) break;
         }
-        if (idx > index || result.length === 0) return nil;
+        if (idx > index || (result.length === 0 && (length !== 0 || index < -str.length * 4))) return nil;
       } else {
         // 0 or positive index, walk from beginning
         idx = 0;
@@ -821,15 +1078,15 @@ end
         if (i < io_dv_bl) data_view.setUint8(o++, io_dv.getUint8(i++));
         i += 2;
       }
-      let result = validating_decoder(self, 'utf-16').decode(io_buffer.data_view);
+      let result = validating_decoder(self, 'utf-16').decode(data_view);
       return $str(result, self);
     }
   end
 
   def each_byte(str)
     %x{
-      for (var i = 0, length = str.length; i < length; i++) {
-        var char_code = str.charCodeAt(i);
+      for (let i = 0, length = str.length; i < length; i++) {
+        const char_code = str.charCodeAt(i);
 
         #{yield `char_code & 0xff`};
         #{yield `char_code >> 8`};
@@ -874,6 +1131,10 @@ end
   def valid_encoding?(str)
     true
   end
+
+  def chr(value)
+    `encoding_chr_codepoint(self, value)`
+  end
 end
 
 ::Encoding.register 'UTF-32BE', inherits: ::Encoding::UTF_32LE do
@@ -891,6 +1152,18 @@ end
     res
   end
 
+  def byte_at(str, index)
+    %x{
+      const length = str.length * 4;
+      if (index < 0) index += length;
+      if (index < 0 || index >= length) return nil;
+      const code = str.charCodeAt(index >> 2), at = index & 3;
+      if (at === 2) return code >> 8;
+      if (at === 3) return code & 0xff;
+      return 0;
+    }
+  end
+
   def decode(io_buffer)
     %x{
       let i = 0, o = 0,
@@ -902,7 +1175,7 @@ end
         if (i < io_dv_bl) data_view.setUint8(o++, io_dv.getUint8(i++));
         if (i < io_dv_bl) data_view.setUint8(o++, io_dv.getUint8(i++));
       }
-      let result = scrubbing_decoder(self, 'utf-16').decode(data_view);
+      let result = scrubbing_decoder(self, 'utf-16be').decode(data_view);
       return $str(result, self);
     }
   end
@@ -918,15 +1191,15 @@ end
         if (i < io_dv_bl) data_view.setUint8(o++, io_dv.getUint8(i++));
         if (i < io_dv_bl) data_view.setUint8(o++, io_dv.getUint8(i++));
       }
-      let result = validating_decoder(self, 'utf-16').decode(io_buffer.data_view);
+      let result = validating_decoder(self, 'utf-16be').decode(data_view);
       return $str(result, self);
     }
   end
 
   def each_byte(str)
     %x{
-      for (var i = 0, length = str.length; i < length; i++) {
-        var char_code = str.charCodeAt(i);
+      for (let i = 0, length = str.length; i < length; i++) {
+        const char_code = str.charCodeAt(i);
         #{yield 0};
         #{yield 0};
         #{yield `char_code >> 8`};
@@ -986,25 +1259,116 @@ end
     }
   end
 
-  def bytesize(str, index)
+  def bytesize(str, index = undefined)
     %x{
-      if (index < str.size) return index + 1;
-      return str.length;
+      const string = str.valueOf(), length = string.length;
+      if (index === undefined) index = length;
+      if (index >= length) return self.$bytes_sum(str);
+      if (!/[\u0100-\uFFFF]/.test(string)) return index + 1;
+      // A character above 0xff is written as two bytes.
+      let bytes = 0;
+      for (let i = 0; i <= index; i++) {
+        if (string.charCodeAt(i) > 0xff) bytes++;
+        bytes++;
+      }
+      return bytes;
     }
+  end
+
+  def byte_at(str, index)
+    %x{
+      const string = str.valueOf(), length = string.length;
+      if (!/[\u0100-\uFFFF]/.test(string)) {
+        // Every character of the string is one byte.
+        if (index < 0) index += length;
+        if (index < 0 || index >= length) return nil;
+        return string.charCodeAt(index);
+      }
+      // A character above 0xff is written as two bytes, so the bytes are
+      // built and walked.
+      const bytes = self.$bytes(str);
+      if (index < 0) index += bytes.length;
+      if (index < 0 || index >= bytes.length) return nil;
+      return bytes[index];
+    }
+  end
+
+  def bytes_sum(str)
+    %x{
+      const string = str.valueOf();
+      let sum = 0, code;
+      for (let i = 0, length = string.length; i < length; i++) {
+        code = string.charCodeAt(i);
+        if (code > 0xff) sum += code >> 8;
+        sum += code & 0xff;
+      }
+      return sum;
+    }
+  end
+
+  def byte_index(str, char_index)
+    %x{
+      const string = str.valueOf();
+      if (!/[\u0100-\uFFFF]/.test(string)) return char_index;
+      // A character above 0xff is written as two bytes.
+      let bytes = 0;
+      for (let i = 0; i < char_index; i++) {
+        if (string.charCodeAt(i) > 0xff) bytes++;
+        bytes++;
+      }
+      return bytes;
+    }
+  end
+
+  def char_index(str, byte_offset)
+    %x{
+      const string = str.valueOf(), length = string.length;
+      if (!/[\u0100-\uFFFF]/.test(string)) {
+        if (byte_offset > length) return -2;
+        return byte_offset;
+      }
+      let bytes = 0, index = 0;
+      for (let i = 0; i < length; i++) {
+        if (bytes >= byte_offset) break;
+        if (string.charCodeAt(i) > 0xff) bytes++;
+        bytes++; index++;
+      }
+      if (bytes < byte_offset) return -2;
+      return bytes === byte_offset ? index : -1;
+    }
+  end
+
+  def dump_byte_escape?(code_point)
+    # Every character up to 0xff is a whole byte of the encoding, and String#dump
+    # escapes it as \xNN.
+    code_point <= 0xff
   end
 
   def byteslice(str, index, length)
     # Must handle negative index and length, with length being negative indicating a negative range end.
     %x{
-      let result = "", char_code, i;
-      if (index < 0) index = str.length + index;
+      const string = str.valueOf();
+      let i;
+      if (/[\u0100-\uFFFF]/.test(string)) {
+        // A character above 0xff is written as two bytes, so the bytes are
+        // built and sliced.
+        const bytes = self.$bytes(str);
+        if (index < 0) index += bytes.length;
+        if (index < 0) return nil;
+        if (length < 0) length = (bytes.length + length) - index;
+        if (length < 0) return nil;
+        let sliced = '';
+        for (i = 0; i < length && index + i < bytes.length; i++) sliced += SFCC(bytes[index + i]);
+        return sliced.length === 0 ? nil : sliced;
+      }
+      if (index < 0) index = string.length + index;
       if (index < 0) return nil;
-      if (length < 0) length = (str.length + length) - index;
+      if (length < 0) length = (string.length + length) - index;
       if (length < 0) return nil;
       // must produce the same result as each_byte, so we cannot simply use slice()
-      for (i = 0; i < length && (index + i) <= str.length; i++) {
-        char_code = str.charCodeAt(index + i);
-        result = SFCC(char_code & 0xff) + result;
+      let result = '';
+      for (i = 0; i < length && (index + i) <= string.length; i++) {
+        result += SFCC(string.charCodeAt(index + i) & 0xff);
       }
       if (result.length === 0) return nil;
       return result;
@@ -1017,7 +1381,7 @@ end
       // so bytes 0x80..0xFF must be mapped to the same code points here.
       let bytes = new Uint8Array(io_buffer.data_view.buffer, io_buffer.data_view.byteOffset, io_buffer.data_view.byteLength), result = '';
       for (let i = 0, length = bytes.length; i < length; i += 8192)
-        result += SFCC.apply(null, bytes.subarray(i, Math.min(i + 8192, length)));
+        result += SFCC(...bytes.subarray(i, Math.min(i + 8192, length)));
       return $str(result, self);
     }
   end
@@ -1026,7 +1390,7 @@ end
     %x{
       let bytes = new Uint8Array(io_buffer.data_view.buffer, io_buffer.data_view.byteOffset, io_buffer.data_view.byteLength), result = '';
       for (let i = 0, length = bytes.length; i < length; i += 8192)
-        result += SFCC.apply(null, bytes.subarray(i, Math.min(i + 8192, length)));
+        result += SFCC(...bytes.subarray(i, Math.min(i + 8192, length)));
       return $str(result, self);
     }
   end
@@ -1068,33 +1432,63 @@ end
   end
 
   def scrub(str, replacement, &block)
+    # Every byte of a binary string is valid, there is nothing to replace.
+    str
+  end
+
+  def valid_encoding?(str)
+    # Every byte of a binary string is valid.
+    true
+  end
+
+  def chr(value)
     %x{
-      let result = scrubbing_decoder(self, 'ascii').decode(new Uint8Array(self.$bytes(str)));
-      if (block !== nil) {
-        // dont know all the bytes anymore ... ¯\_(ツ)_/¯
-        result = result.replace(/[�\x80-\xff]/g, (byte)=>{ return #{yield `byte`}; });
-      } else if (replacement && replacement !== nil) {
-        // this may replace valid � that have existed in the string before,
-        // but there currently is no way to specify a other replacement character for TextDecoder
-        result = result.replace(/[�\x80-\xff]/g, replacement);
-      } else {
-        result = result.replace(/[�\x80-\xff]/g, '?');
+      if (value > 0xff) Opal.raise(Opal.RangeError, value + ' out of char range');
+      return $str(String.fromCharCode(value), self);
+    }
+  end
+end
+
+::Encoding.register 'ISO-8859-1', aliases: ['ISO8859-1'], ascii: true, inherits: ::Encoding::ASCII_8BIT
+
+::Encoding.register 'US-ASCII', aliases: ['ASCII'], ascii: true, inherits: ::Encoding::ASCII_8BIT do
+  def scrub(str, replacement, &block)
+    %x{
+      const string = str.valueOf();
+      let result = null, char_code;
+      for (let i = 0, length = string.length; i < length; i++) {
+        char_code = string.charCodeAt(i);
+        if (char_code > 0x7f) {
+          if (result === null) result = string.slice(0, i);
+          if (block !== nil) result += String(#{yield `char_code`});
+          else if (replacement !== nil && replacement !== undefined) result += String(replacement);
+          else result += '?';
+        } else if (result !== null) {
+          result += string[i];
+        }
       }
+      if (result === null) return $str(string, self);
       return $str(result, self);
     }
   end
 
   def valid_encoding?(str)
     %x{
-      try { validating_decoder(self, 'ascii').decode(new Uint8Array(self.$bytes(str))); }
-      catch { return false; }
+      const string = str.valueOf();
+      for (let i = 0, length = string.length; i < length; i++)
+        if (string.charCodeAt(i) > 0x7f) return false;
       return true;
     }
   end
-end
 
-::Encoding.register 'ISO-8859-1', aliases: ['ISO8859-1'], ascii: true, inherits: ::Encoding::ASCII_8BIT
-::Encoding.register 'US-ASCII', aliases: ['ASCII'], ascii: true, inherits: ::Encoding::ASCII_8BIT
+  def chr(value)
+    %x{
+      if (value > 0xff) Opal.raise(Opal.RangeError, value + ' out of char range');
+      if (value > 0x7f) encoding_chr_invalid(self, value);
+      return $str(String.fromCharCode(value), self);
+    }
+  end
+end
 
 ::Encoding.default_external = __ENCODING__
 
