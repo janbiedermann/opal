@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { Compiler, OpalSyntaxError } from "../../../lib/opal/compiler/index.mjs";
+import { Directive } from "../../../lib/opal/compiler/fragment.mjs";
 
 const HERE = fileURLToPath(import.meta.url);
 
@@ -421,5 +422,35 @@ describe("require resolution", () => {
 
   test("ignores a dynamic require with severity ignore (the default)", () => {
     assert.deepEqual(compile("require self"), { requires: [], warnings: [] });
+  });
+});
+
+describe("the DCE post-processor directives", () => {
+  const directivesOf = (options) => compilerFor("class Foo\n  def bar; 1; end\nend\n", options).fragments.filter((f) => f instanceof Directive);
+
+  test("are emitted for a compile DCE will read", () => {
+    assert.ok(directivesOf({ dce: ["method"] }).some((d) => d.name === "dce_def_begin"));
+  });
+
+  test("are absent, not placeholders, when DCE will not read them", () => {
+    assert.deepEqual(directivesOf({}), []);
+  });
+
+  // A directive emits no code, so turning DCE on or off must not change the
+  // output. This is what catches a guard placed around compileDefault() rather
+  // than around the pushes: the call being compiled disappears with it.
+  test("compiles the same with DCE on and off", () => {
+    const samples = [
+      "class Foo\n  attr_accessor :bar\nend\n",
+      "class Foo\n  def bar; end\n  alias_method :baz, :bar\nend\n",
+      "Array === []\n",
+      "autoload :Foo, 'foo'\n",
+      "class Foo\n  def bar; end\n  undef bar\nend\n",
+      "module M\n  X = 1\nend\n",
+      "class C < Object\nend\n",
+    ];
+    for (const src of samples) {
+      assert.equal(compiled(src, { dce: ["method", "const", "*"] }), compiled(src, {}), src);
+    }
   });
 });
