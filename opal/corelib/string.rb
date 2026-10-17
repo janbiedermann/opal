@@ -1232,7 +1232,7 @@ class ::String < `String`
 
       if (length <= 1) {
         result = "";
-      } else if (s.charAt(length - 1) === "\n" && s.charAt(length - 2) === "\r") {
+      } else if (s[length - 1] === "\n" && s[length - 2] === "\r") {
         result = s.substring(0, length - 2);
       } else {
         let cut = s.codePointAt(length - 2) > 0xFFFF ? 2 : 1;
@@ -1267,7 +1267,7 @@ class ::String < `String`
           copy.initialize_clone(self, freeze: freeze)
 
           if freeze == true
-            `if (!copy.$$frozen) copy.$$frozen = true;`
+            `copy.$$frozen = true`
           elsif freeze.nil?
             `if (typeof self === "string" || self.$$frozen) copy.$$frozen = true;`
           end
@@ -1728,7 +1728,7 @@ class ::String < `String`
             case "'": return slashes.slice(1) + s.slice(match.index + match[0].length);
             default:  return slashes.slice(1) + (match[command] || '');
             }
-          }).replace(/\\\\/g, '\\');
+          }).replaceAll('\\\\', '\\');
         }
 
         if (pattern.lastIndex === match.index) {
@@ -2061,12 +2061,12 @@ class ::String < `String`
       }
 
       string = string.replace(number_prefix_i, function (original, head, flag, tail) {
-        switch (tail.charAt(0)) {
+        switch (tail[0]) {
         case '+':
         case '-':
           return original;
         case '0':
-          if (tail.charAt(1) === 'x' && flag === '0x') {
+          if (tail[1] === 'x' && flag === '0x') {
             return original;
           }
         }
@@ -2572,7 +2572,7 @@ class ::String < `String`
               case "'": return slashes.slice(1) + s.slice(match.index + match[0].length);
               default:  return slashes.slice(1) + (match[command] || '');
               }
-            }).replace(/\\\\/g, '\\');
+            }).replaceAll('\\\\', '\\');
 
             result = s.slice(0, match.index) + replacement + s.slice(match.index + match[0].length);
           }
@@ -2666,11 +2666,11 @@ class ::String < `String`
   def to_f
     %x{
       let s = self.valueOf();
-      if (s.charAt(0) === '_') {
+      if (s[0] === '_') {
         return 0;
       }
 
-      var result = parseFloat(s.replace(/_/g, ''));
+      var result = parseFloat(s.replaceAll('_', ''));
 
       if (isNaN(result) || result == Infinity || result == -Infinity) {
         return 0;
@@ -2704,12 +2704,12 @@ class ::String < `String`
       }
 
       string = string.replace(number_prefix, function (original, head, flag, tail) {
-        switch (tail.charAt(0)) {
+        switch (tail[0]) {
         case '+':
         case '-':
           return original;
         case '0':
-          if (tail.charAt(1) === 'x' && flag === '0x' && (radix === 0 || radix === 16)) {
+          if (tail[1] === 'x' && flag === '0x' && (radix === 0 || radix === 16)) {
             return original;
           }
         }
@@ -2760,7 +2760,7 @@ class ::String < `String`
 
         var recv = args[0];
 
-        if (recv == null) recv = nil;
+        recv ??= nil;
 
         var body = recv[jsid];
 
