@@ -14,7 +14,7 @@ module ::Math
         return NaN;
       }
 
-      var result = Math[method].apply(null, args);
+      var result = Math[method](...args);
 
       if (isNaN(result)) {
         #{::Kernel.raise DomainError, "Numerical argument is out of domain - \"#{method}\""};
@@ -134,7 +134,10 @@ module ::Math
 
       var G = 4.7421875;
 
-      /* eslint no-loss-of-precision: "warn" */
+      // the Lanczos coefficients below keep CRuby's exact digits, so the
+      // precision loss is deliberate and fully disabled here (a "warn"
+      // setting still lands in the lint report)
+      /* eslint-disable no-loss-of-precision */
       var P = [
          0.99999999999999709182,
          57.156235665862923517,
@@ -152,6 +155,7 @@ module ::Math
         -0.26190838401581408670e-4,
          0.36899182659531622704e-5
       ];
+      /* eslint-enable no-loss-of-precision */
 
       if (isNaN(n)) {
         return NaN;
@@ -247,44 +251,91 @@ module ::Math
   end
 
   def log(x, base = undefined)
-    if ::String === x
-      ::Kernel.raise `$type_error(x, #{::Float})`
-    end
+    %x{
+      if (x.$$is_string) {
+        #{::Kernel.raise `$type_error(x, #{::Float})`}
+      }
 
-    if `base == null`
-      ::Math.checked :log, ::Math.float!(x)
-    else
-      if ::String === base
-        ::Kernel.raise `$type_error(base, #{::Float})`
-      end
+      if (base == null) {
+        return #{::Math}.$checked('log', #{::Math}['$float!'](x))
+      }
 
-      ::Math.checked(:log, ::Math.float!(x)) / ::Math.checked(:log, ::Math.float!(base))
-    end
+      if (base.$$is_string) {
+        #{::Kernel.raise `$type_error(base, #{::Float})`}
+      }
+
+      return #{::Math}.$checked('log', #{::Math}['$float!'](x)) /
+        #{::Math}.$checked('log', #{::Math}['$float!'](base))
+    }
   end
 
   def log10(x)
-    if ::String === x
-      ::Kernel.raise `$type_error(x, #{::Float})`
-    end
-
-    ::Math.checked :log10, ::Math.float!(x)
+    %x{
+      if (x.$$is_string) {
+        #{::Kernel.raise `$type_error(x, #{::Float})`}
+      }
+      return #{::Math}.$checked('log10', #{::Math}['$float!'](x))
+    }
   end
 
   def log2(x)
-    if ::String === x
-      ::Kernel.raise `$type_error(x, #{::Float})`
-    end
+    %x{
+      if (x.$$is_string) {
+        #{::Kernel.raise `$type_error(x, #{::Float})`}
+      }
+      return #{::Math}.$checked('log2', #{::Math}['$float!'](x))
+    }
+  end
 
-    ::Math.checked :log2, ::Math.float!(x)
+  # CRuby 4.0's Kernel.Float message is "can't convert String into Float",
+  # not the implicit-conversion one, so the guard raises it itself; its
+  # DomainError message names the method unquoted, so log1p cannot share
+  # checked()'s wording either, and the arity check is manual (Opal does
+  # not arity-check by default).
+  def expm1(x)
+    %x{
+      if (arguments.length > 1) {
+        #{::Kernel.raise ::ArgumentError, "wrong number of arguments (given #{`arguments.length`}, expected 1)"};
+      }
+      if (x.$$is_string) {
+        #{::Kernel.raise ::TypeError, "can't convert String into Float"}
+      }
+      return #{::Math}.$checked('expm1', #{::Math}['$float!'](x))
+    }
+  end
+
+  def log1p(x)
+    %x{
+      if (arguments.length > 1) {
+        #{::Kernel.raise ::ArgumentError, "wrong number of arguments (given #{`arguments.length`}, expected 1)"};
+      }
+      if (x.$$is_string) {
+        #{::Kernel.raise ::TypeError, "can't convert String into Float"}
+      }
+
+      var arg = #{::Math}['$float!'](x);
+
+      if (isNaN(arg)) {
+        return NaN;
+      }
+
+      var result = Math.log1p(arg);
+
+      if (isNaN(result)) {
+        #{::Kernel.raise DomainError, 'Numerical argument is out of domain - log1p'};
+      }
+
+      return result;
+    }
   end
 
   def tan(x)
-    x = ::Math.float!(x)
+    %x{
+      x = #{::Math}['$float!'](x);
 
-    if x.infinite?
-      return ::Float::NAN
-    end
+      if (x === Infinity || x === -Infinity) return NaN;
 
-    ::Math.checked :tan, ::Math.float!(x)
+      return #{::Math}.$checked('tan', x)
+    }
   end
 end

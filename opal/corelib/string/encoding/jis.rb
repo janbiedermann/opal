@@ -30,9 +30,108 @@ require 'corelib/string/encoding/tables/jis_ext_inverted'
     if (!enc.validating_decoder) enc.validating_decoder = new TextDecoder(label, { fatal: true });
     return enc.validating_decoder;
   }
+
+  function encoding_chr_invalid(enc, value) {
+    Opal.raise(Opal.RangeError, 'invalid codepoint 0x' + value.toString(16) + ' in ' + enc.name);
+  };
+
+  function chr_bytes(enc, value) {
+    const bytes = [];
+    for (let rest = value; ; rest = Math.floor(rest / 256)) {
+      bytes.unshift(rest % 256);
+      if (rest < 256) break;
+    }
+    let result;
+    try {
+      result = validating_decoder(enc, enc.name.toLowerCase()).decode(new Uint8Array(bytes));
+    }
+    catch {
+      encoding_chr_invalid(enc, value);
+    }
+    if (Array.from(result).length !== 1) encoding_chr_invalid(enc, value);
+    return $str(result, enc);
+  }
 }
 
-::Encoding.register 'ISO-2022-JP', aliases: ['JIS'] do
+::Encoding.register 'ISO-2022-JP', aliases: ['JIS'], ascii: true, dummy: true do
+  def bytes(str)
+    res = []
+    %x{
+      let sequence = 0, unicode;
+      for( const c of str ) {
+        unicode = c.codePointAt(0);
+        // ASCII
+        if( unicode < 0x80 ) {
+          if( sequence !== 0 ) {
+            sequence = 0;
+            res.push(0x1B);
+            res.push(0x28);
+            res.push(0x42);
+          }
+          res.push(unicode);
+        }
+        // HALFWIDTH_KATAKANA
+        else if( 0xFF61 <= unicode && unicode <= 0xFF9F ) {
+          if( sequence !== 1 ) {
+            sequence = 1;
+            res.push(0x1B);
+            res.push(0x28);
+            res.push(0x49);
+          }
+          res.push(unicode - 0xFF40);
+        }
+        else {
+          var code = JISInverted[ unicode ];
+          if( code ) {
+            // KANJI
+            if( sequence !== 2 ) {
+              sequence = 2;
+              res.push(0x1B);
+              res.push(0x24);
+              res.push(0x42);
+            }
+            res.push(code >> 8);
+            res.push(code & 0xFF);
+          }
+          else {
+            var ext = JISEXTInverted[ unicode ];
+            if( ext ) {
+              // EXTENSION
+              if( sequence !== 3 ) {
+                sequence = 3;
+                res.push(0x1B);
+                res.push(0x24);
+                res.push(0x28);
+                res.push(0x44);
+              }
+              res.push(ext >> 8);
+              res.push(ext & 0xFF);
+            }
+            else {
+              // UNKNOWN
+              if( sequence !== 2 ) {
+                sequence = 2;
+                res.push(0x1B);
+                res.push(0x24);
+                res.push(0x42);
+              }
+              res.push(unknownJis >> 8);
+              res.push(unknownJis & 0xFF);
+            }
+          }
+        }
+      }
+      // Add ASCII ESC
+      if( sequence !== 0 ) {
+        sequence = 0;
+        res.push(0x1B);
+        res.push(0x28);
+        res.push(0x42);
+      }
+    }
+    res
+  end
+
   def bytesize(str, index)
     %x{
       let sequence = 0, size = 0, unicode;
@@ -102,7 +201,7 @@ require 'corelib/string/encoding/tables/jis_ext_inverted'
       if (index < 0) return nil;
       if (length < 0) length = (str.length + length) - index;
       if (length < 0) return nil;
-      let bytes_ary = str.$bytes();
+      let bytes_ary = self.$bytes(str);
       bytes_ary = bytes_ary.slice(index, index + length);
       let result = scrubbing_decoder(self, 'iso-2022-jp').decode(new Uint8Array(bytes_ary));
       if (result.length === 0) return nil;
@@ -287,18 +386,19 @@ require 'corelib/string/encoding/tables/jis_ext_inverted'
         set_byte(0x42);
       }
     }
+    str
   end
 
   def scrub(str, replacement, &block)
     %x{
-      let result = scrubbing_decoder(self, 'iso-2022-jp').decode(new Uint8Array(str.$bytes()));
+      let result = scrubbing_decoder(self, 'iso-2022-jp').decode(new Uint8Array(self.$bytes(str)));
       if (block !== nil) {
         // dont know the bytes anymore ... ¯\_(ツ)_/¯
-        result = result.replace(/�/g, (byte)=>{ return #{yield `byte`}; });
+        result = result.replaceAll('\uFFFD', (byte)=>{ return #{yield `byte`}; });
       } else if (replacement && replacement !== nil) {
         // this may replace valid � that have existed in the string before,
         // but there currently is no way to specify a other replacement character for TextDecoder
-        result = result.replace(/�/g, replacement);
+        result = result.replaceAll('\uFFFD', replacement);
       }
       return $str(result, self);
     }
@@ -306,9 +406,66 @@ require 'corelib/string/encoding/tables/jis_ext_inverted'
 
   def valid_encoding?(str)
     %x{
-      try { validating_decoder(self, 'iso-2022-jp').decode(new Uint8Array(str.$bytes())); }
+      try { validating_decoder(self, 'iso-2022-jp').decode(new Uint8Array(self.$bytes(str))); }
       catch { return false; }
       return true;
+    }
+  end
+
+  def byte_at(str, index)
+    %x{
+      const bytes = self.$bytes(str);
+      if (index < 0) index += bytes.length;
+      if (index < 0 || index >= bytes.length) return nil;
+      return bytes[index];
+    }
+  end
+
+  def bytes_sum(str)
+    %x{
+      const bytes = self.$bytes(str);
+      let sum = 0;
+      for (let i = 0, length = bytes.length; i < length; i++) sum += bytes[i];
+      return sum;
+    }
+  end
+
+  def byte_index(str, char_index)
+    %x{
+      // The bytes of the characters before the UTF-16 index.
+      let bytes = 0, index = 0;
+      for (const c of str) {
+        if (index >= char_index) break;
+        index += c.length;
+        bytes += self.$bytes(c).length;
+      }
+      return bytes;
+    }
+  end
+
+  def char_index(str, byte_offset)
+    %x{
+      let bytes = 0, index = 0;
+      for (const c of str) {
+        if (bytes >= byte_offset) break;
+        bytes += self.$bytes(c).length;
+        index += c.length;
+      }
+      if (bytes < byte_offset) return -2;
+      return bytes === byte_offset ? index : -1;
+    }
+  end
+
+  def dump_byte_escape?(code_point)
+    # The characters String#dump escapes as \xNN, the others as \uXXXX.
+    code_point <= 0xff
+  end
+
+  def chr(value)
+    %x{
+      // The ASCII bytes are not remapped by the WHATWG decoder.
+      if (value <= 0x7f) return $str(String.fromCharCode(value), self);
+      return chr_bytes(self, value);
     }
   end
 end

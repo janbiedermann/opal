@@ -1,12 +1,42 @@
 # backtick_javascript: true
+# helpers: str
 
-require 'base64'
 require 'corelib/pack_unpack/format_string_parser'
 
 class ::String
   %x{
     // Format Parser
     var eachDirectiveAndCount = Opal.PackUnpack.eachDirectiveAndCount;
+
+    // The format of unpack, without its comments, its whitespace and its
+    // NUL bytes. Formats are short, so scanning one costs less than the
+    // regular expressions that would remove those parts.
+    function clean_unpack_format(format, strip_comments) {
+      var i = 0, length = format.length, code, out = null;
+
+      for (; i < length; i++) {
+        code = format.charCodeAt(i);
+        if (code === 0 || code === 32 || (code >= 9 && code <= 13) || (strip_comments && code === 35)) {
+          out = format.slice(0, i);
+          break;
+        }
+      }
+
+      if (out === null) return format;
+
+      for (; i < length; i++) {
+        code = format.charCodeAt(i);
+        if (strip_comments && code === 35) {
+          // A comment ends before the next line break, which is whitespace.
+          while (i < length && format.charCodeAt(i) !== 10) i++;
+          i--;
+        } else if (code !== 0 && code !== 32 && (code < 9 || code > 13)) {
+          out += format[i];
+        }
+      }
+
+      return out;
+    }
 
     function flattenArray(callback) {
       return function(data) {
@@ -15,12 +45,25 @@ class ::String
       }
     }
 
-    function mapChunksToWords(callback) {
+    function mapChunksToWords(callback, signed) {
       return function(data) {
         var chunks = callback(data);
 
         return chunks.map(function(chunk) {
-          return chunk.reverse().reduce(function(result, singleByte) {
+          chunk = chunk.reverse();
+
+          // Eight-byte chunks combine as two exact 32-bit halves: the
+          // iterative mul-add would round every intermediate, and beyond
+          // 2^53 the answer lands on another double than the integer
+          // literal of the same value rounds to.
+          if (chunk.length === 8) {
+            var hi = chunk[0] * 16777216 + chunk[1] * 65536 + chunk[2] * 256 + chunk[3],
+                lo = chunk[4] * 16777216 + chunk[5] * 65536 + chunk[6] * 256 + chunk[7];
+            if (signed && hi >= 2147483648) hi -= 4294967296;
+            return hi * 4294967296 + lo;
+          }
+
+          return chunk.reduce(function(result, singleByte) {
             return result * 256 + singleByte;
           }, 0);
         });
@@ -57,6 +100,22 @@ class ::String
 
           return n;
         });
+      }
+    }
+
+    // The decoded string directives yield binary (raw byte) strings, like
+    // CRuby's String#unpack; the joined chars are the bytes themselves.
+    function asBinary(callback) {
+      return function(data) {
+        return $str(callback(data), 'BINARY');
+      }
+    }
+
+    // B/b/H/h answer bit and nibble characters, all 7-bit: CRuby tags
+    // those results US-ASCII.
+    function asAscii(callback) {
+      return function(data) {
+        return $str(callback(data), 'US-ASCII');
       }
     }
 
@@ -226,8 +285,40 @@ class ::String
     }
 
     function base64Decode(callback) {
-      return function(data) {
-        return #{Base64.decode64(`callback(data)`)};
+      return function(data, count) {
+        var source = callback(data);
+        if (count === 0) {
+          // m0 is the strict form: four-character groups of the base64
+          // alphabet, at most two '=' at the tail, no whitespace, and
+          // (like pack.c) no padding over bits a final data character
+          // failed to zero out ('+/==' raises, 'MQ==' answers a byte).
+          if (!/^([A-Za-z0-9+/]{4})*(([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)?)$/.test(source))
+            #{::Kernel.raise ::ArgumentError, 'invalid base64'};
+          if (source.length > 0 && source.charCodeAt(source.length - 1) === 0x3D) {
+            var dual = source.charCodeAt(source.length - 2) === 0x3D,
+                lastv = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(source.charAt(source.length - (dual ? 3 : 2)));
+            if ((lastv & (dual ? 15 : 3)) !== 0)
+              #{::Kernel.raise ::ArgumentError, 'invalid base64'};
+          }
+        }
+        // The raw-form decoder: characters outside the alphabet are
+        // ignored, groups pack into bytes left to right and a final 2
+        // or 4 bits no byte consumed fall away. One character per byte
+        // answers here - the Base64 library's decoders run the bytes
+        // through the UTF-8 pre-decode first (stdlib/base64.rb), which
+        // is what their UTF-8-sourced specs' byte literals compile to.
+        var out = '', acc = 0, bits = 0;
+        for (var i = 0; i < source.length; i++) {
+          var v = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(source.charAt(i));
+          if (v < 0) continue;
+          acc = (acc << 6) | v;
+          bits += 6;
+          if (bits >= 8) {
+            bits -= 8;
+            out += String.fromCharCode((acc >> bits) & 0xFF);
+          }
+        }
+        return $str(out, 'BINARY');
       }
     }
 
@@ -260,15 +351,20 @@ class ::String
       'L>': mapChunksToWords(invertChunks(chunkBy(4, identityFunction))),
       'Q>': mapChunksToWords(invertChunks(chunkBy(8, identityFunction))),
 
+      'I': mapChunksToWords(chunkBy(4, identityFunction)),
+      'I>': mapChunksToWords(invertChunks(chunkBy(4, identityFunction))),
+
       'c': toNByteSigned(1, identityFunction),
       's': toNByteSigned(2, mapChunksToWords(chunkBy(2, identityFunction))),
       'l': toNByteSigned(4, mapChunksToWords(chunkBy(4, identityFunction))),
-      'q': toNByteSigned(8, mapChunksToWords(chunkBy(8, identityFunction))),
+      'i': toNByteSigned(4, mapChunksToWords(chunkBy(4, identityFunction))),
+      'q': mapChunksToWords(chunkBy(8, identityFunction), true),
       'j': null,
 
       's>': toNByteSigned(2, mapChunksToWords(invertChunks(chunkBy(2, identityFunction)))),
       'l>': toNByteSigned(4, mapChunksToWords(invertChunks(chunkBy(4, identityFunction)))),
-      'q>': toNByteSigned(8, mapChunksToWords(invertChunks(chunkBy(8, identityFunction)))),
+      'i>': toNByteSigned(4, mapChunksToWords(invertChunks(chunkBy(4, identityFunction)))),
+      'q>': mapChunksToWords(invertChunks(chunkBy(8, identityFunction)), true),
 
       'n': null, // aliased later
       'N': null, // aliased later
@@ -290,16 +386,20 @@ class ::String
       'g': mapChunksToFloat(4, false, identityFunction),
 
       // String
-      'A': wrapIntoArray(joinChars(bytesToAsciiChars(filterTrailingZerosAndSpaces(identityFunction)))),
-      'a': wrapIntoArray(joinChars(bytesToAsciiChars(identityFunction))),
-      'Z': joinChars(bytesToAsciiChars(identityFunction)),
-      'B': joinChars(identityFunction),
-      'b': joinChars(identityFunction),
-      'H': joinChars(identityFunction),
-      'h': joinChars(identityFunction),
-      'u': joinChars(bytesToAsciiChars(uudecode(identityFunction))),
-      'M': qpdecode(joinChars(bytesToAsciiChars(identityFunction))),
+      'A': wrapIntoArray(asBinary(joinChars(bytesToAsciiChars(filterTrailingZerosAndSpaces(identityFunction))))),
+      'a': wrapIntoArray(asBinary(joinChars(bytesToAsciiChars(identityFunction)))),
+      'Z': asBinary(joinChars(bytesToAsciiChars(identityFunction))),
+      'B': asAscii(joinChars(identityFunction)),
+      'b': asAscii(joinChars(identityFunction)),
+      'H': asAscii(joinChars(identityFunction)),
+      'h': asAscii(joinChars(identityFunction)),
+      'u': asBinary(joinChars(bytesToAsciiChars(uudecode(identityFunction)))),
+      'M': asBinary(qpdecode(joinChars(bytesToAsciiChars(identityFunction)))),
       'm': base64Decode(joinChars(bytesToAsciiChars(identityFunction))),
+
+      // LEB128: the chunk reader already decoded the values
+      'R': identityFunction,
+      'r': identityFunction,
 
       'P': null,
       'p': null
@@ -314,6 +414,9 @@ class ::String
     }
 
     function readUnicodeCharChunk(bytes) {
+      if (bytes.length === 0) {
+        return { chunk: [], rest: bytes };
+      }
       var currentByteIndex = 0;
       var bytesLength = bytes.length;
       function readByte() {
@@ -374,14 +477,9 @@ class ::String
         result = (result << 6) | (c & 0x3f);
       }
 
-      if (result <= 0xffff) {
-        return { chunk: [result], rest: bytes.slice(currentByteIndex) };
-      } else {
-        result -= 0x10000;
-        var high = ((result >> 10) & 0x3ff) + 0xd800,
-            low = (result & 0x3ff) + 0xdc00;
-        return { chunk: [high, low], rest: bytes.slice(currentByteIndex) };
-      }
+      // CRuby answers the codepoint itself: no surrogate splitting, and
+      // an exhausted String ends the U directives without padding nils.
+      return { chunk: [result], rest: bytes.slice(currentByteIndex) };
     }
 
     function readUuencodingChunk(buffer) {
@@ -458,30 +556,66 @@ class ::String
       return { chunk: result, rest: buffer.slice(result.length, buffer.length) };
     }
 
-    function readTillNullCharacter(buffer, count) {
-      var result = [];
+    // Ruby 4.1's LEB128 family: the chunk reader decodes while it
+    // consumes. An incomplete value (continuation byte running out of
+    // bytes) answers nil for a fixed count and is skipped with '*'. The
+    // digits combine in BigInt and land on a Number at the end, so an
+    // oversized decoded value rounds exactly like the spec's oversized
+    // Integer literal.
+    function readLEB128(buffer, count, signed) {
+      var values = [];
 
-      for (var i = 0; i < count && i < buffer.length; i++) {
-        var singleByte = buffer[i];
+      while (buffer.length > 0 && (count === Infinity || values.length < count)) {
+        var i, lastDigit = 0, numDigits = 0, value = BigInt(0), done = false;
 
-        if (singleByte === 0) {
-          break;
-        } else {
-          result.push(singleByte);
+        for (i = 0; i < buffer.length; i++) {
+          var singleByte = buffer[i],
+              digit = singleByte & 0x7f;
+
+          value |= BigInt(digit) << BigInt(7 * numDigits);
+          lastDigit = digit;
+          numDigits++;
+
+          if ((singleByte & 128) === 0) {
+            done = true;
+            i++;
+            break;
+          }
         }
+
+        buffer = buffer.slice(i);
+
+        if (!done) {
+          if (count !== Infinity) values.push(nil);
+          break;
+        }
+
+        if (signed && (lastDigit & 0x40) !== 0) value -= BigInt(1) << BigInt(7 * numDigits);
+        values.push(Number(value));
       }
 
-      if (count === Infinity) {
-        count = result.length;
+      return { chunk: values, rest: buffer };
+    }
+
+    // CRuby's Z: a counted Z walks its full width (the value truncates
+    // at the first NUL, the cursor does not stop there); Z* consumes up
+    // to and including the first NUL, or everything if no NUL appears.
+    // (Only the 4.1 '^' directive can see the difference - the value is
+    // the same either way.)
+    function readTillNullCharacter(buffer, count) {
+      var limit = count === Infinity ? buffer.length : Math.min(count, buffer.length),
+          result = [],
+          consumed = limit;
+
+      for (var i = 0; i < limit; i++) {
+        if (buffer[i] === 0) {
+          if (count === Infinity) consumed = i + 1;
+          break;
+        }
+        result.push(buffer[i]);
       }
 
-      if (buffer[count] === 0) {
-        count++;
-      }
-
-      buffer = buffer.slice(count, buffer.length);
-
-      return { chunk: result, rest: buffer };
+      return { chunk: result, rest: buffer.slice(consumed) };
     }
 
     function readHexCharsHighNibbleFirst(buffer, count) {
@@ -530,19 +664,21 @@ class ::String
 
     function readNTimesAndMerge(callback) {
       return function(buffer, count) {
-        var chunk = [], chunkData;
+        var chunk = [], chunkData, part, i, size;
 
         if (count === Infinity) {
           while (buffer.length > 0) {
             chunkData = callback(buffer);
             buffer = chunkData.rest;
-            chunk = chunk.concat(chunkData.chunk);
+            part = chunkData.chunk;
+            for (i = 0, size = part.length; i < size; i++) chunk[chunk.length] = part[i];
           }
         } else {
-          for (var i = 0; i < count; i++) {
+          for (i = 0; i < count; i++) {
             chunkData = callback(buffer);
             buffer = chunkData.rest;
-            chunk = chunk.concat(chunkData.chunk);
+            part = chunkData.chunk;
+            for (var j = 0, jsize = part.length; j < jsize; j++) chunk[chunk.length] = part[j];
           }
         }
 
@@ -566,14 +702,19 @@ class ::String
       'L>': readNTimesAndMerge(readBytes(4)),
       'Q>': readNTimesAndMerge(readBytes(8)),
 
+      'I': readNTimesAndMerge(readBytes(4)),
+      'I>': readNTimesAndMerge(readBytes(4)),
+
       'c': readNTimesAndMerge(readBytes(1)),
       's': readNTimesAndMerge(readBytes(2)),
       'l': readNTimesAndMerge(readBytes(4)),
+      'i': readNTimesAndMerge(readBytes(4)),
       'q': readNTimesAndMerge(readBytes(8)),
       'j': null,
 
       's>': readNTimesAndMerge(readBytes(2)),
       'l>': readNTimesAndMerge(readBytes(4)),
+      'i>': readNTimesAndMerge(readBytes(4)),
       'q>': readNTimesAndMerge(readBytes(8)),
 
       'n': null, // aliased later
@@ -583,6 +724,8 @@ class ::String
 
       'U': readNTimesAndMerge(readUnicodeCharChunk),
       'w': readNTimesAndMerge(readWhileFirstBitIsOne),
+      'R': function(buffer, count) { return readLEB128(buffer, count, false); },
+      'r': function(buffer, count) { return readLEB128(buffer, count, true); },
       'x': function(buffer, count) {
         if (count === Infinity) count = 1;
         return { chunk: [], rest: buffer.slice(count) };
@@ -626,14 +769,19 @@ class ::String
       'L>': true,
       'Q>': true,
 
+      'I': true,
+      'I>': true,
+
       'c': true,
       's': true,
       'l': true,
+      'i': true,
       'q': true,
       'j': null,
 
       's>': true,
       'l>': true,
+      'i>': true,
       'q>': true,
 
       'n': null, // aliased later
@@ -643,6 +791,8 @@ class ::String
 
       'U': false,
       'w': false,
+      'R': true,
+      'r': true,
       'x': false,
 
       // Float
@@ -713,21 +863,33 @@ class ::String
     alias('L', 'V');
     alias('D', 'd');
     alias('F', 'f');
+
+    // j/J name the ssize_t/size_t family, 64-bit on this platform (the
+    // sizes stdlib/rbconfig/sizeof declares). The parser folds the '!'/_'
+    // spellings onto these keys: short/int native markers answer their
+    // base width, and the long marker widens l/L onto q/Q.
+    alias('q', 'j');
+    alias('q>', 'j>');
+    alias('Q', 'J');
+    alias('Q>', 'J>');
   }
 
   def unpack(format, offset: 0)
-    ::Kernel.raise ::ArgumentError, "offset can't be negative" if offset < 0
     format = ::Opal.coerce_to!(format, ::String, :to_str)
-                   .gsub(/#.*/, '')
-                   .gsub(/\s/, '')
-                   .delete("\000")
+
+    # Ruby 4.1: a negative offset counts from the end of the String;
+    # before 4.1 any negative offset answered "offset can't be negative".
+    if offset < 0
+      offset += self.length
+      ::Kernel.raise ::ArgumentError, 'offset outside of string' if offset < 0
+    end
 
     %x{
       var output = [];
 
       // A very optimized handler for U*.
       if (format == "U*" &&
-          self.internal_encoding.name === "UTF-8" &&
+          self.binary_encoding.name === "UTF-8" &&
           typeof self.codePointAt === "function") {
 
         var cp, j = 0;
@@ -740,11 +902,14 @@ class ::String
         return output.slice(0, j);
       }
 
-      var buffer = self.$bytes();
+      var buffer = self.$bytes(),
+          // '@' indexes against the whole String even when an offset was
+          // given, so keep the uncut array around for the cursor moves.
+          allBytes = buffer;
 
       #{::Kernel.raise ::ArgumentError, 'offset outside of string' if offset > `buffer`.length}
 
-      buffer = buffer.slice(offset);
+      if (offset > 0) buffer = buffer.slice(offset);
 
 
       // optimization
@@ -755,7 +920,7 @@ class ::String
 
       function autocomplete(array, size) {
         while (array.length < size) {
-          array.push(nil);
+          array[array.length] = nil;
         }
 
         return array;
@@ -779,10 +944,58 @@ class ::String
           #{::Kernel.raise "Unsupported unpack directive #{`directive`.inspect} (no handler defined)"}
         }
 
-        return handler(chunk);
+        return handler(chunk, count);
       }
 
-      eachDirectiveAndCount(format, function(directive, count) {
+      eachDirectiveAndCount(format, 'unpack', function(directive, count, align) {
+        // Cursor directives move the read index instead of reading: the
+        // position is measured against the whole byte array.
+        if (directive === '@') {
+          if (count === Infinity && align == null) return; // '@*' has no effect
+          var apos = allBytes.length - buffer.length;
+          var target = count;
+          if (align != null) target = apos % align === 0 ? apos : apos + (align - (apos % align));
+          if (target > allBytes.length)
+            #{::Kernel.raise ::ArgumentError, '@ outside of string'};
+          buffer = allBytes.slice(target);
+          return;
+        }
+
+        // '^' (Ruby 4.1) answers the current read offset.
+        if (directive === '^') {
+          output[output.length] = allBytes.length - buffer.length;
+          return;
+        }
+
+        if (directive === 'X') {
+          var pos = allBytes.length - buffer.length,
+              back = count === Infinity ? buffer.length : count;
+          if (pos < back)
+            #{::Kernel.raise ::ArgumentError, 'X outside of string'};
+          buffer = allBytes.slice(pos - back);
+          return;
+        }
+
+        if (directive === 'x') {
+          var xskip = allBytes.length - buffer.length;
+          if (align != null) {
+            // 'x!N' skips forward to the next N-byte boundary
+            if (xskip % align !== 0) xskip += align - (xskip % align);
+            if (xskip > allBytes.length)
+              #{::Kernel.raise ::ArgumentError, 'x outside of string'};
+            buffer = allBytes.slice(xskip);
+            return;
+          }
+          if (count === Infinity) {
+            buffer = [];
+          } else {
+            if (xskip + count > allBytes.length)
+              #{::Kernel.raise ::ArgumentError, 'x outside of string'};
+            buffer = allBytes.slice(xskip + count);
+          }
+          return;
+        }
+
         var part = processChunk(directive, count);
 
         if (count !== Infinity) {
@@ -797,7 +1010,14 @@ class ::String
           }
         }
 
-        output = output.concat(part);
+        // A handler may return a single value instead of a list of them.
+        if (Array.isArray(part)) {
+          for (var i = 0, size = part.length; i < size; i++) {
+            output[output.length] = part[i];
+          }
+        } else {
+          output[output.length] = part;
+        }
       });
 
       return output;
@@ -805,8 +1025,9 @@ class ::String
   end
 
   def unpack1(format, offset: 0)
-    format = ::Opal.coerce_to!(format, ::String, :to_str).gsub(/\s/, '').delete("\000")
-
-    unpack(format[0], offset: offset)[0]
+    # CRuby's unpack1 runs the whole format (cursor directives move the
+    # read index, counts and modifiers are honored) and answers the first
+    # decoded value. unpack already carries the optimized C*/U* paths.
+    unpack(format, offset: offset)[0]
   end
 end

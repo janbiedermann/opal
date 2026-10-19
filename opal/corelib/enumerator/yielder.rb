@@ -11,6 +11,10 @@ class Enumerator
     end
 
     def yield(*values)
+      # keyword arguments reach Yielder#yield as a trailing positional
+      # Hash (CRuby turns them into one of the yielded values), and bare
+      # zero-value yields reach the consumer as nil through the
+      # Enumerable packing - Enumerator#each keeps them unpacked
       %x{
         var value = Opal.yieldX(#{@block}, values);
 
@@ -18,7 +22,9 @@ class Enumerator
           throw value;
         }
 
-        return value;
+        // CRuby's block_call answer is never JS-undefined: an Enumerable
+        // iteration step answers nil
+        return value === undefined ? nil : value;
       }
     end
 

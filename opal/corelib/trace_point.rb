@@ -64,6 +64,6 @@ class ::TracePoint
     # Use the Ruby-level caller to determine the current file path (first non-runtime frame)
     loc = ::Kernel.caller(2, 1)
     return nil unless loc
-    loc.split(':in `').first
+    loc.split(':in ').first
   end
 end

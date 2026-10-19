@@ -16,10 +16,14 @@ describe "Array#dup" do
     a.dup.should == ['sliced']
   end
 
-  it "should not use slice optimization when allocation is redefined" do
+  it "should use the internal allocator when allocation is redefined" do
     subclass = Class.new(Array)
     a = subclass.new
     subclass.define_singleton_method(:allocate) { raise 'Overriden method, no slice optimization for you!' }
-    lambda { a.dup }.should raise_error # dup should call allocate because the method is overriden
+    # CRuby's dup/clone allocate through the class' internal allocator, never
+    # a user-level `def self.allocate` (as corelib/kernel.rb and ruby/spec's
+    # "uses the internal allocator and does not call #allocate" pins).
+    lambda { a.dup }.should_not raise_error
+    a.dup.should == []
   end
 end

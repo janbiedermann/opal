@@ -1,4 +1,4 @@
-# helpers: yield1, hash_clone, hash_delete, hash_each, hash_get, hash_put, deny_frozen_access, freeze, opal32_init, opal32_add
+# helpers: yield1, hash_clone, hash_delete, hash_get, hash_put, deny_frozen_access, freeze, opal32_init, opal32_add, hash_ids, cyclic_hash, coerce_to_or_nil, coerce_to_or_raise, send
 # backtick_javascript: true
 # use_strict: true
 
@@ -16,17 +16,19 @@ class ::Hash < `Map`
   # Mark all hash instances as valid hashes (used to check keyword args, etc)
   `self.$$prototype.$$is_hash = true`
 
+  `var $equal_pairs = []`
+
   def self.[](*argv)
     %x{
-      var hash, argc = argv.length, arg, i;
+      let hash, argc = argv.length, arg, i;
 
       if (argc === 1) {
-        hash = #{::Opal.coerce_to?(argv[0], ::Hash, :to_hash)};
+        hash = $coerce_to_or_nil(argv[0], Opal.Hash, "to_hash");
         if (hash !== nil) {
           return #{allocate.merge!(`hash`)};
         }
 
-        argv = #{::Opal.coerce_to?(argv[0], ::Array, :to_ary)};
+        argv = $coerce_to_or_nil(argv[0], Opal.Array, "to_ary");
         if (argv === nil) {
           #{::Kernel.raise ::ArgumentError, 'odd number of arguments for Hash'};
         }
@@ -34,16 +36,31 @@ class ::Hash < `Map`
         argc = argv.length;
         hash = #{allocate};
 
+        // element TypeError/ArgumentError messages name the element's
+        // class; Opal primitives answer no #class from a raw JS site,
+        // and Symbol == String means a Symbol names as String (the
+        // "elements that are not arrays" example stays filtered for it)
+        let elem_name = function (v) {
+          if (v === nil) return 'nil';
+          if (typeof v === 'number' || typeof v === 'bigint') return 'Integer';
+          if (typeof v === 'boolean') return v ? 'TrueClass' : 'FalseClass';
+          if (typeof v === 'string' || v.$$is_string) return 'String';
+          return v.$$class ? v.$$class.$to_s() : typeof v;
+        };
+
         for (i = 0; i < argc; i++) {
           arg = argv[i];
           if (!arg.$$is_array)
-            #{::Kernel.raise ::ArgumentError, "invalid element #{`arg`.inspect} for Hash"};
+            #{
+              ::Kernel.raise ::ArgumentError,
+              "wrong element type #{`elem_name(arg)`} at #{`i`} (expected array)"
+            };
           if (arg.length === 1) {
             hash.$store(arg[0], nil);
           } else if (arg.length === 2) {
             hash.$store(arg[0], arg[1]);
           } else {
-            #{::Kernel.raise ::ArgumentError, "invalid number of elements (#{`arg.length`} for #{`arg`.inspect}), must be 1..2"};
+            #{::Kernel.raise ::ArgumentError, "invalid number of elements (#{`arg.length`} for 1..2)"};
           }
         }
 
@@ -66,7 +83,7 @@ class ::Hash < `Map`
 
   def self.allocate
     %x{
-      var hash = new self.$$constructor();
+      let hash = new self.$$constructor();
 
       hash.$$none = nil;
       hash.$$proc = nil;
@@ -75,13 +92,53 @@ class ::Hash < `Map`
     }
   end
 
-  def self.try_convert(obj)
-    ::Opal.coerce_to?(obj, ::Hash, :to_hash)
+  # Opal has no hashes flagged as keywords (see Module#ruby2_keywords).
+  def self.ruby2_keywords_hash?(hash)
+    %x{
+      if (!hash.$$is_hash) {
+        #{::Kernel.raise ::TypeError, "wrong argument type #{hash.nil? ? 'nil' : hash.class} (expected Hash)"}
+      }
+      return !!hash.$$is_kwargs;
+    }
   end
 
-  def initialize(defaults = undefined, &block)
+  # A copy of the hash (as a hash flagged as keywords); CRuby's copy keeps
+  # the class, the ivars, the default value/proc and the identity flag.
+  def self.ruby2_keywords_hash(hash)
+    %x{
+      if (!hash.$$is_hash) {
+        #{::Kernel.raise ::TypeError, "wrong argument type #{hash.nil? ? 'nil' : hash.class} (expected Hash)"}
+      }
+      return Opal.ruby2_keywords_copy(hash);
+    }
+  end
+
+  def self.try_convert(obj)
+    `$coerce_to_or_nil(obj, Opal.Hash, "to_hash")`
+  end
+
+  def initialize(defaults = undefined, capacity = undefined, &block)
     %x{
       $deny_frozen_access(self);
+
+      // Opal hands trailing kwargs (Hash.new(capacity: 42)) in as the
+      // positional trailing hash, indistinguishable from a literal
+      // default hash (Hash.new({foo: 1}) - CRuby 3.4+ keeps that as the
+      // default). A hash whose only key is capacity: is the keyword
+      // form; any other hash stays the default value, so CRuby's
+      // "unknown keyword:" raises for kwargs stay unmatchable (filtered
+      // as the hash/kwargs model gap).
+      function $hash_only_capacity(h) {
+        return h != null && h.$$is_hash && h['$size']() === 1 && h['$key?']('capacity');
+      }
+      if ($hash_only_capacity(defaults)) defaults = undefined;
+      if (capacity !== undefined && capacity !== null) {
+        if ($hash_only_capacity(capacity)) capacity = undefined;
+        else if (capacity.$$is_hash)
+          #{::Kernel.raise ::ArgumentError, 'unknown keyword'};
+        else
+          #{::Kernel.raise ::ArgumentError, 'wrong number of arguments (given 2, given 1)'};
+      }
 
       if (defaults !== undefined && block !== nil) {
         #{::Kernel.raise ::ArgumentError, 'wrong number of arguments (1 for 0)'}
@@ -107,19 +164,39 @@ class ::Hash < `Map`
         return false;
       }
 
-      var entry, other_value;
-      for (entry of self) {
-        other_value = $hash_get(other, entry[0]);
-        if (other_value === undefined || !entry[1]['$eql?'](other_value)) {
-          return false;
+      // a compare_by_identity hash never equals a plain one, in either
+      // direction - CRuby's flag check in rb_hash_equal - except that two
+      // empty hashes are equal regardless of the flag
+      if (self.size !== 0 && !!self.$$by_identity !== !!other.$$by_identity) {
+        return false;
+      }
+
+      // cycle guard: a pair already being compared is equal to itself
+      for (let i = 0; i < $equal_pairs.length; i += 2) {
+        if ($equal_pairs[i] === self && $equal_pairs[i + 1] === other) {
+          return true;
         }
       }
-      return true;
+
+      $equal_pairs.push(self, other);
+      try {
+        let other_value;
+        for (let entry of self) {
+          other_value = $hash_get(other, entry[0]);
+          if (other_value === undefined || !entry[1]['$eql?'](other_value)) {
+            return false;
+          }
+        }
+        return true;
+      } finally {
+        $equal_pairs.pop();
+        $equal_pairs.pop();
+      }
     }
   end
 
   def >=(other)
-    other = ::Opal.coerce_to!(other, ::Hash, :to_hash)
+    other = `$coerce_to_or_raise(#{other}, Opal.Hash, "to_hash")`
 
     %x{
       if (self.size < other.size) {
@@ -144,7 +221,7 @@ class ::Hash < `Map`
   end
 
   def >(other)
-    other = ::Opal.coerce_to!(other, ::Hash, :to_hash)
+    other = `$coerce_to_or_raise(#{other}, Opal.Hash, "to_hash")`
 
     %x{
       if (self.size <= other.size) {
@@ -156,18 +233,18 @@ class ::Hash < `Map`
   end
 
   def <(other)
-    other = ::Opal.coerce_to!(other, ::Hash, :to_hash)
+    other = `$coerce_to_or_raise(#{other}, Opal.Hash, "to_hash")`
     other > self
   end
 
   def <=(other)
-    other = ::Opal.coerce_to!(other, ::Hash, :to_hash)
+    other = `$coerce_to_or_raise(#{other}, Opal.Hash, "to_hash")`
     other >= self
   end
 
   def [](key)
     %x{
-      var value = $hash_get(self, key);
+      let value = $hash_get(self, key);
 
       if (value !== undefined) {
         return value;
@@ -188,8 +265,7 @@ class ::Hash < `Map`
 
   def assoc(object)
     %x{
-      var entry;
-      for (entry of self) {
+      for (let entry of self) {
         if (#{`entry[0]` == object}) {
           return [entry[0], entry[1]];
         }
@@ -212,7 +288,7 @@ class ::Hash < `Map`
 
   def clone
     %x{
-      var hash = self.$class().$new();
+      let hash = self.$class().$new();
       $hash_clone(self, hash);
       return self["$frozen?"]() ? hash.$freeze() : hash;
     }
@@ -220,12 +296,19 @@ class ::Hash < `Map`
 
   def compact
     %x{
-      var hash = new Map();
+      let hash = new Map();
 
-      self.forEach((value, key, s) => {
-        if (value !== nil && value != null)
-          $hash_put(hash, key, value);
-      });
+      // (CRuby's compact carries the default value, the default_proc and
+      // the compare_by_identity flag over to the new hash)
+      hash.$$none = self.$$none;
+      hash.$$proc = self.$$proc;
+      if (self.$$by_identity === true)
+        hash.$$by_identity = true;
+
+      for (let entry of self) {
+        if (entry[1] !== nil && entry[1] != null)
+          $hash_put(hash, entry[0], entry[1]);
+      }
 
       return hash;
     }
@@ -235,15 +318,16 @@ class ::Hash < `Map`
     %x{
       $deny_frozen_access(self);
 
-      var result = nil;
+      let result = nil;
 
-      return $hash_each(self, result, function(key, value) {
-        if (value === nil || value == null) {
-          $hash_delete(self, key);
+      for (let entry of self) {
+        if (entry[1] === nil || entry[1] == null) {
+          $hash_delete(self, entry[0]);
           result = self;
         }
-        return [false, result];
-      });
+      }
+
+      return result;
     }
   end
 
@@ -302,10 +386,10 @@ class ::Hash < `Map`
     %x{
       $deny_frozen_access(self);
 
-      var proc = default_proc;
+      let proc = default_proc;
 
       if (proc !== nil) {
-        proc = #{::Opal.coerce_to!(`proc`, ::Proc, :to_proc)};
+        proc = $coerce_to_or_raise(proc, #{::Proc}, "to_proc");
 
         if (#{`proc`.lambda?} && Math.abs(#{`proc`.arity}) !== 2) {
           #{::Kernel.raise ::TypeError, 'default_proc takes two arguments'};
@@ -322,7 +406,7 @@ class ::Hash < `Map`
   def delete(key, &block)
     %x{
       $deny_frozen_access(self);
-      var value = $hash_delete(self, key);
+      let value = $hash_delete(self, key);
 
       if (value !== undefined) {
         return value;
@@ -342,14 +426,15 @@ class ::Hash < `Map`
     %x{
       $deny_frozen_access(self);
 
-      return $hash_each(self, self, function(key, value) {
-        var obj = block(key, value);
+      for (let entry of self) {
+        let obj = block(entry[0], entry[1]);
 
         if (obj !== false && obj !== nil) {
-          $hash_delete(self, key);
+          $hash_delete(self, entry[0]);
         }
-        return [false, self];
-      });
+      }
+
+      return self;
     }
   end
 
@@ -377,10 +462,13 @@ class ::Hash < `Map`
     return enum_for(:each) { size } unless block
 
     %x{
-      return $hash_each(self, self, function(key, value) {
-        $yield1(block, [key, value]);
-        return [false, self];
-      });
+      // A block with two parameters gets the key and the value directly, which
+      // is what Opal.yield1 would end up doing with the pair array anyway.
+      const pair = block.length === 2 && block.$$direct === true;
+      for (let entry of self) {
+        pair ? block(entry[0], entry[1]) : $yield1(block, [entry[0], entry[1]]);
+      }
+      return self;
     }
   end
 
@@ -388,10 +476,10 @@ class ::Hash < `Map`
     return enum_for(:each_key) { size } unless block
 
     %x{
-      return $hash_each(self, self, function(key, value) {
-        block(key);
-        return [false, self];
-      });
+      for (let entry of self) {
+        block(entry[0]);
+      }
+      return self;
     }
   end
 
@@ -399,10 +487,10 @@ class ::Hash < `Map`
     return enum_for(:each_value) { size } unless block
 
     %x{
-      return $hash_each(self, self, function(key, value) {
-        block(value);
-        return [false, self];
-      });
+      for (let entry of self) {
+        block(entry[1]);
+      }
+      return self;
     }
   end
 
@@ -411,17 +499,37 @@ class ::Hash < `Map`
   end
 
   def except(*keys)
-    dup.except!(*keys)
+    %x{
+      // MRI always returns a plain Hash without a default or default proc
+      // (but CRuby does carry the compare_by_identity flag over)
+      let hash = new Map(), i;
+      if (self.$$by_identity === true) hash.$$by_identity = true;
+
+      for (let entry of self) {
+        $hash_put(hash, entry[0], entry[1]);
+      }
+
+      for (i = 0; i < keys.length; i++) {
+        $hash_delete(hash, keys[i]);
+      }
+
+      return hash;
+    }
   end
 
   def except!(*keys)
-    keys.each { |key| delete(key) }
-    self
+    %x{
+      for (let i = 0; i < keys.length; i++) self.$delete(keys[i]);
+      return self;
+    }
   end
 
   def fetch(key, defaults = undefined, &block)
+    # CRuby warns before the lookup when both the default and a block are
+    # given - the block supersedes the default (as Env#fetch does).
+    warn('block supersedes default value argument') if `defaults !== undefined && typeof defaults !== "undefined"` && block_given?
     %x{
-      var value = $hash_get(self, key);
+      let value = $hash_get(self, key);
 
       if (value !== undefined) {
         return value;
@@ -440,31 +548,39 @@ class ::Hash < `Map`
   end
 
   def fetch_values(*keys, &block)
-    keys.map { |key| fetch(key, &block) }
+    %x{
+      const result = [];
+      for (let i = 0; i < keys.length; i++) {
+        result.push($send(self, 'fetch', [keys[i]], block));
+      }
+      return result;
+    }
   end
 
   def flatten(level = 1)
-    level = ::Opal.coerce_to!(level, ::Integer, :to_int)
+    level = `$coerce_to_or_raise(level, Opal.Integer, "to_int")`
 
     %x{
-      var result = [];
+      let result = [];
 
-      return $hash_each(self, result, function(key, value) {
+      for (let entry of self) {
+        let key = entry[0], value = entry[1];
         result.push(key);
 
         if (value.$$is_array) {
           if (level === 1) {
             result.push(value);
-            return [false, result];
+            continue;
           }
 
           result = result.concat(#{`value`.flatten(`level - 2`)});
-          return [false, result];
+          continue;
         }
 
         result.push(value);
-        return [false, result];
-      });
+      }
+
+      return result;
     }
   end
 
@@ -480,7 +596,7 @@ class ::Hash < `Map`
 
   def has_value?(value)
     %x{
-      var val, values = self.values();
+      let val, values = self.values();
       for (val of values) {
         if (#{`val` == value}) {
           return true;
@@ -490,41 +606,39 @@ class ::Hash < `Map`
     }
   end
 
-  `var $hash_ids`
-
   def hash
     %x{
-      var top = ($hash_ids === undefined),
-          hash_id = self.$object_id(),
+      // the chain of structures being hashed, shared with Array#hash and
+      // Struct#hash; $cyclic_hash propagates up: see Array#hash.
+      let hash_id = self.$object_id(),
           result = $opal32_init(),
-          key, item, i, values, entry,
+          i, h,
           size = self.size, ary = new Int32Array(size);
+
+      for (i = 0; i < $hash_ids.length; i++) {
+        if ($hash_ids[i] === hash_id) return $cyclic_hash;
+      }
 
       result = $opal32_add(result, 0x4);
       result = $opal32_add(result, size);
 
-      if (top) {
-        $hash_ids = new Map();
-      }
-      else if ($hash_ids.has(hash_id)) {
-        return $opal32_add(result, 0x01010101);
-      }
-
       try {
-        if (!top) {
-          values = $hash_ids.values();
-          for (item of values) {
-            if (#{eql?(`item`)}) {
-              return $opal32_add(result, 0x01010101);
-            }
-          }
-        }
-
-        $hash_ids.set(hash_id, self);
+        $hash_ids.push(hash_id);
         i = 0;
 
-        for (entry of self) {
-          ary[i] = [0x70414952, entry[0], entry[1]].$hash();
+        for (let entry of self) {
+          // same chain as [0x70414952, key, value].$hash(), without the array
+          let pair = $opal32_init();
+          pair = $opal32_add(pair, 0xA);
+          pair = $opal32_add(pair, 3);
+          pair = $opal32_add(pair, 0x70414952);
+          h = entry[0].$hash();
+          if (h === $cyclic_hash) return $cyclic_hash;
+          pair = $opal32_add(pair, h);
+          h = entry[1].$hash();
+          if (h === $cyclic_hash) return $cyclic_hash;
+          pair = $opal32_add(pair, h);
+          ary[i] = pair;
           i++;
         }
 
@@ -536,17 +650,14 @@ class ::Hash < `Map`
 
         return result;
       } finally {
-        if (top) {
-          $hash_ids = undefined;
-        }
+        $hash_ids.pop();
       }
     }
   end
 
   def index(object)
     %x{
-      var entry;
-      for (entry of self) {
+      for (let entry of self) {
         if (#{`entry[1]` == object}) {
           return entry[0];
         }
@@ -557,9 +668,9 @@ class ::Hash < `Map`
 
   def indexes(*args)
     %x{
-      var result = [];
+      let result = [];
 
-      for (var i = 0, length = args.length, key, value; i < length; i++) {
+      for (let i = 0, length = args.length, key, value; i < length; i++) {
         key = args[i];
         value = $hash_get(self, key);
 
@@ -580,29 +691,30 @@ class ::Hash < `Map`
   def inspect
     %x{
       var top = (inspect_ids === undefined),
-          hash_id = self.$object_id(),
           result = [];
     }
 
     begin
       %x{
         if (top) {
-          inspect_ids = {};
+          inspect_ids = new Set();
         }
 
-        if (inspect_ids.hasOwnProperty(hash_id)) {
+        if (inspect_ids.has(self)) {
           return '{...}';
         }
 
-        inspect_ids[hash_id] = true;
+        inspect_ids.add(self);
 
-        $hash_each(self, false, function(key, value) {
-          value = #{Opal.inspect(`value`)}
-          key = #{Opal.inspect(`key`)}
+        for (let entry of self) {
+          let value = #{Opal.inspect(`entry[1]`)},
+              key = #{Opal.inspect(`entry[0]`)};
 
-          result.push(key + '=>' + value);
-          return [false, false];
-        })
+          // CRuby 3.4+ puts spaces around the arrow (symbol keys gain the
+          // `key:` form, which Opal cannot answer: Symbol is String, so a
+          // symbol key IS its string spelling)
+          result.push(key + ' => ' + value);
+        }
 
         return '{' + result.join(', ') + '}';
       }
@@ -614,12 +726,13 @@ class ::Hash < `Map`
 
   def invert
     %x{
-      var hash = new Map();
+      let hash = new Map();
 
-      return $hash_each(self, hash, function(key, value) {
-        $hash_put(hash, value, key);
-        return [false, hash];
-      });
+      for (let entry of self) {
+        $hash_put(hash, entry[1], entry[0]);
+      }
+
+      return hash;
     }
   end
 
@@ -629,14 +742,15 @@ class ::Hash < `Map`
     %x{
       $deny_frozen_access(self);
 
-      return $hash_each(self, self, function(key, value) {
-        var obj = block(key, value);
+      for (let entry of self) {
+        let obj = block(entry[0], entry[1]);
 
         if (obj === false || obj === nil) {
-          $hash_delete(self, key);
+          $hash_delete(self, entry[0]);
         }
-        return [false, self];
-      });
+      }
+
+      return self;
     }
   end
 
@@ -649,34 +763,33 @@ class ::Hash < `Map`
   end
 
   def merge(*others, &block)
-    dup.merge!(*others, &block)
+    %x{
+      return $send(self.$dup(), 'merge!', others, block)
+    }
   end
 
   def merge!(*others, &block)
     %x{
       $deny_frozen_access(self);
 
-      var i, j, other;
+      let i, j, other, entry;
       for (i = 0; i < others.length; ++i) {
-        other = #{::Opal.coerce_to!(`others[i]`, ::Hash, :to_hash)};
+        other = $coerce_to_or_raise(others[i], Opal.Hash, "to_hash");
 
         if (block === nil) {
-          $hash_each(other, false, function(key, value) {
-            $hash_put(self, key, value);
-            return [false, false];
-          });
+          for (entry of other) {
+            $hash_put(self, entry[0], entry[1]);
+          }
         } else {
-          $hash_each(other, false, function(key, value) {
-            var val = $hash_get(self, key);
+          for (entry of other) {
+            let val = $hash_get(self, entry[0]);
 
             if (val === undefined) {
-              $hash_put(self, key, value);
-              return [false, false];
+              $hash_put(self, entry[0], entry[1]);
+            } else {
+              $hash_put(self, entry[0], block(entry[0], val, entry[1]));
             }
-
-            $hash_put(self, key, block(key, val, value));
-            return [false, false];
-          });
+          }
         }
       }
 
@@ -686,8 +799,7 @@ class ::Hash < `Map`
 
   def rassoc(object)
     %x{
-      var entry;
-      for (entry of self) {
+      for (let entry of self) {
         if (#{`entry[1]` == object}) {
           return [entry[0], entry[1]];
         }
@@ -707,15 +819,16 @@ class ::Hash < `Map`
     return enum_for(:reject) { size } unless block
 
     %x{
-      var hash = new Map();
+      let hash = new Map();
+      if (self.$$by_identity === true) hash.$$by_identity = true;
 
-      self.forEach((value, key, s) => {
-        var obj = block(key, value);
+      for (let entry of self) {
+        let obj = block(entry[0], entry[1]);
 
         if (obj === false || obj === nil) {
-          $hash_put(hash, key, value);
+          $hash_put(hash, entry[0], entry[1]);
         }
-      });
+      }
 
       return hash;
     }
@@ -727,32 +840,37 @@ class ::Hash < `Map`
     %x{
       $deny_frozen_access(self);
 
-      var result = nil;
+      let result = nil;
 
-      return $hash_each(self, result, function(key, value) {
-        var obj = block(key, value);
+      for (let entry of self) {
+        let obj = block(entry[0], entry[1]);
 
         if (obj !== false && obj !== nil) {
-          $hash_delete(self, key);
+          $hash_delete(self, entry[0]);
           result = self;
         }
-        return [false, result];
-      });
+      }
+
+      return result;
     }
   end
 
   def replace(other)
     `$deny_frozen_access(self);`
 
-    other = ::Opal.coerce_to!(other, ::Hash, :to_hash)
+    other = `$coerce_to_or_raise(#{other}, Opal.Hash, "to_hash")`
 
     %x{
       self.$clear();
 
-      $hash_each(other, false, function(key, value) {
-        $hash_put(self, key, value);
-        return [false, false];
-      });
+      // CRuby's replace transfers the argument's compare_by_identity flag
+      // (and drops self's own); set it before the puts so the keys get
+      // bucketed in the right model
+      self.$$by_identity = (other.$$by_identity === true);
+
+      for (let entry of other) {
+        $hash_put(self, entry[0], entry[1]);
+      }
     }
 
     if other.default_proc
@@ -768,15 +886,16 @@ class ::Hash < `Map`
     return enum_for(:select) { size } unless block
 
     %x{
-      var hash = new Map();
+      let hash = new Map();
+      if (self.$$by_identity === true) hash.$$by_identity = true;
 
-      self.forEach((value, key, s) => {
-        var obj = block(key, value);
+      for (let entry of self) {
+        let obj = block(entry[0], entry[1]);
 
         if (obj !== false && obj !== nil) {
-          $hash_put(hash, key, value);
+          $hash_put(hash, entry[0], entry[1]);
         }
-      });
+      }
 
       return hash;
     }
@@ -788,17 +907,18 @@ class ::Hash < `Map`
     %x{
       $deny_frozen_access(self);
 
-      var result = nil;
+      let result = nil;
 
-      return $hash_each(self, result, function(key, value) {
-        var obj = block(key, value);
+      for (let entry of self) {
+        let obj = block(entry[0], entry[1]);
 
         if (obj === false || obj === nil) {
-          $hash_delete(self, key);
+          $hash_delete(self, entry[0]);
           result = self;
         }
-        return [false, result];
-      });
+      }
+
+      return result;
     }
   end
 
@@ -806,18 +926,25 @@ class ::Hash < `Map`
     %x{
       $deny_frozen_access(self);
 
-      return $hash_each(self, nil, function(key, value) {
-        return [true, [key, $hash_delete(self, key)]];
-      });
+      let first = self.entries().next();
+
+      if (first.done) {
+        return nil;
+      }
+
+      let key = first.value[0];
+
+      return [key, $hash_delete(self, key)];
     }
   end
 
   def slice(*keys)
     %x{
-      var result = new Map();
+      let result = new Map();
+      if (self.$$by_identity === true) result.$$by_identity = true;
 
-      for (var i = 0, length = keys.length; i < length; i++) {
-        var key = keys[i], value = $hash_get(self, key);
+      for (let i = 0, length = keys.length; i < length; i++) {
+        let key = keys[i], value = $hash_get(self, key);
 
         if (value !== undefined) {
           $hash_put(result, key, value);
@@ -833,14 +960,25 @@ class ::Hash < `Map`
   end
 
   def to_h(&block)
-    return map(&block).to_h if block_given?
+    if block
+      %x{
+        // the block gets the pair's key and value as two arguments (a
+        // wrapped pair through Hash#each would show up as [[k, v]] to an
+        // |*args| block); the collected array then runs Array#to_h's
+        // element checks, as CRuby's does
+        let result = [];
+        for (let entry of self)
+          result.push(block(entry[0], entry[1]));
+        return result.$to_h();
+      }
+    end
 
     %x{
       if (self.$$class === Opal.Hash) {
         return self;
       }
 
-      var hash = new Map();
+      let hash = new Map();
 
       $hash_clone(self, hash);
 
@@ -853,60 +991,62 @@ class ::Hash < `Map`
   end
 
   def to_proc
-    proc do |key = undefined|
-      %x{
-        if (key == null) {
-          #{::Kernel.raise ::ArgumentError, 'no key given'}
-        }
-      }
-
-      self[key]
-    end
+    ->(key) { self[key] }
   end
 
-  def transform_keys(keys_hash = nil, &block)
-    return enum_for(:transform_keys) { size } if !block && !keys_hash
+  # (the keys_hash argument defaults to undefined, not nil: CRuby
+  # distinguishes an omitted mapping from an explicit nil, and
+  # transform_keys(nil) is a TypeError "no implicit conversion of nil
+  # into Hash")
+  def transform_keys(keys_hash = undefined, &block)
+    return enum_for(:transform_keys) { size } if !block && `keys_hash === undefined`
+    keys_hash = `$coerce_to_or_raise(keys_hash, Opal.Hash, 'to_hash')` if `keys_hash !== undefined`
 
     %x{
-      var result = new Map();
+      let result = new Map();
 
-      self.forEach((value, key, s) => {
-        var new_key;
-        if (keys_hash !== nil)
+      for (let entry of self) {
+        let key = entry[0], value = entry[1], new_key;
+        if (keys_hash !== nil && keys_hash !== undefined)
           new_key = $hash_get(keys_hash, key);
-        if (new_key === undefined && block && block !== nil)
+        if (new_key === undefined && block !== nil && block !== undefined)
           new_key = block(key);
         if (new_key === undefined)
           new_key = key // key not modified
         $hash_put(result, new_key, value);
-      });
+      }
 
       return result;
     }
   end
 
-  def transform_keys!(keys_hash = nil, &block)
-    return enum_for(:transform_keys!) { size } if !block && !keys_hash
+  def transform_keys!(keys_hash = undefined, &block)
+    return enum_for(:transform_keys!) { size } if !block && `keys_hash === undefined`
+    keys_hash = `$coerce_to_or_raise(keys_hash, Opal.Hash, 'to_hash')` if `keys_hash !== undefined`
 
     %x{
       $deny_frozen_access(self);
 
-      var modified_keys = new Map();
+      let modified_keys = new Map();
 
-      return $hash_each(self, self, function(key, value) {
-        var new_key;
-        if (keys_hash !== nil)
+      // transform_keys! inserts new keys, so iterate over a snapshot: live
+      // Map iteration would visit the re-added keys again.
+      for (let entry of Array.from(self)) {
+        let new_key;
+        let key = entry[0], value = entry[1];
+        if (keys_hash !== nil && keys_hash !== undefined)
           new_key = $hash_get(keys_hash, key);
-        if (new_key === undefined && block && block !== nil)
+        if (new_key === undefined && block !== nil && block !== undefined)
           new_key = block(key);
         if (new_key === undefined)
-          return [false, self]; // key not modified
+          continue; // key not modified
         if (!$hash_get(modified_keys, key))
           $hash_delete(self, key);
         $hash_put(self, new_key, value);
-        $hash_put(modified_keys, new_key, true)
-        return [false, self];
-      });
+        $hash_put(modified_keys, new_key, true);
+      }
+
+      return self;
     }
   end
 
@@ -914,9 +1054,11 @@ class ::Hash < `Map`
     return enum_for(:transform_values) { size } unless block
 
     %x{
-      var result = new Map();
+      let result = new Map();
+      if (self.$$by_identity === true) result.$$by_identity = true;
 
-      self.forEach((value, key, s) => $hash_put(result, key, block(value)));
+      for (let entry of self)
+        $hash_put(result, entry[0], block(entry[1]));
 
       return result;
     }
@@ -928,10 +1070,11 @@ class ::Hash < `Map`
     %x{
       $deny_frozen_access(self);
 
-      return $hash_each(self, self, function(key, value) {
-        $hash_put(self, key, block(value));
-        return [false, self];
-      });
+      for (let entry of self) {
+        self.set(entry[0], block(entry[1]));
+      }
+
+      return self;
     }
   end
 

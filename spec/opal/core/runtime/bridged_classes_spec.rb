@@ -163,7 +163,8 @@ end
 
 describe 'Invalid bridged classes' do
   it 'raises a TypeError when trying to extend with non-Class' do
-    error_msg = /superclass must be a Class/
+    # CRuby's wording: the receiver class of the non-Class superclass
+    error_msg = /superclass must be an instance of Class \(given an instance of .*\)/
     -> { class TestClass < `""`;                  end }.should raise_error(TypeError, error_msg)
     -> { class TestClass < `3`;                   end }.should raise_error(TypeError, error_msg)
     -> { class TestClass < `true`;                end }.should raise_error(TypeError, error_msg)

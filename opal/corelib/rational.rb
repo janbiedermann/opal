@@ -40,7 +40,7 @@ class ::Rational < ::Numeric
     end
 
     if den.equal?(1) && !(::Integer === num)
-      ::Opal.coerce_to!(num, ::Rational, :to_r)
+      `Opal.coerce_to_or_raise(num, Opal.Rational, "to_r")`
     elsif ::Numeric === num && ::Numeric === den
       num / den
     else
@@ -72,6 +72,18 @@ class ::Rational < ::Numeric
 
     when ::Float
       [other, to_f]
+
+    when ::Complex
+      # CRuby keeps Complex(5) coercing to Rational (zero imaginary part);
+      # a true Complex complexifies both sides.
+      if other.imaginary.zero?
+        [other.to_r, self]
+      else
+        [other, self.to_c]
+      end
+
+    else
+      ::Kernel.raise ::TypeError, "#{other.class} can't be coerced into #{self.class}"
     end
   end
 
@@ -154,7 +166,15 @@ class ::Rational < ::Numeric
       ::Kernel.Rational(num, den)
 
     when ::Integer
-      ::Kernel.Rational(@num * other, @den)
+      # The multiply overflows the JS double once a factor passes
+      # 2**53 (a CRuby Bignum): fall back to the Float answer CRuby's
+      # rb_mul returns then, or the Infinity ratio would recurse through
+      # Kernel.Rational's reduction forever.
+      if `!isFinite(#{@num} * other)`
+        to_f * other
+      else
+        ::Kernel.Rational(@num * other, @den)
+      end
 
     when ::Float
       to_f * other
@@ -191,7 +211,21 @@ class ::Rational < ::Numeric
     case other
     when ::Integer
       if self == 0 && other < 0
+        # CRuby raises ZeroDivisionError for an Integer exponent here, but
+        # it tells -1 from -1.0 and Opal cannot (-1.0 IS -1, an
+        # integer-valued Double dispatches as Integer): the same shape has
+        # to answer Infinity for the Rational(0) ** -1.0 pin, so CRuby's
+        # ZeroDivisionError answers stay in the float filter family.
         ::Float::INFINITY
+      elsif (other >= 9223372036854775808 || other <= -9223372036854775808) && self != 0 && self != 1 && self != -1
+        # an exponent outside the Fixnum range (a CRuby "Bignum"): CRuby
+        # raises unless the base is 0 or ±1. Without this gate the
+        # arithmetic below descends into @num**other's Float conversion
+        # and recursed to a stack overflow. The -1 base's parity answer
+        # stays wrong for bignum_value(1) - 2**63+1 rounds to the even
+        # double 2**63 in the JS-number model (that name sits in the
+        # Bignum filter family).
+        ::Kernel.raise ::ArgumentError, 'exponent is too large'
       elsif other > 0
         ::Kernel.Rational(@num**other, @den**other)
       elsif other < 0
@@ -215,7 +249,11 @@ class ::Rational < ::Numeric
       elsif self == 0 && other < 0
         ::Kernel.raise ::ZeroDivisionError, 'divided by 0'
       else
-        to_f**other
+        # A fractional exponent answers a Float in CRuby. Going through
+        # to_f**other would send the Rational back into this method
+        # (Float#** coerces it right back here) - the exponent must be a
+        # Float for the arithmetic to end there.
+        to_f**other.to_f
       end
 
     else
@@ -226,6 +264,10 @@ class ::Rational < ::Numeric
   def abs
     ::Kernel.Rational(@num.abs, @den.abs)
   end
+
+  # CRuby's Rational#magnitude is an alias of the Rational#abs above, not the
+  # Numeric one (Numeric's alias would bind the wrong body here).
+  alias magnitude abs
 
   def ceil(precision = 0)
     if precision == 0
@@ -276,7 +318,11 @@ class ::Rational < ::Numeric
       while (true) {
         c = #{`a`.ceil};
 
-        if (#{`c` <= `b`}) {
+        /* CRuby nurat_rationalize_internal breaks on f_lt_p(c, b): when
+           ceil(a) == b the closed interval's integer endpoint is NOT the
+           answer it picks - the recursion continues and a simpler pair
+           falls out of the final c * p1 + p0. */
+        if (#{`c` < `b`}) {
           break;
         }
 
@@ -315,7 +361,9 @@ class ::Rational < ::Numeric
   end
 
   def to_f
-    @num / @den
+    # fdiv, not /: Number#/ is floor division, which answered 0 for
+    # Rational(1, 4).to_f.
+    @num.fdiv(@den)
   end
 
   def to_i
@@ -351,46 +399,36 @@ class ::Rational < ::Numeric
     end
   end
 
+  # String#to_r's conversion: Opal.kernel_to_r parses the exact-decimal
+  # number prefix as CRuby's String#to_r does (a binary Float round-trip
+  # here answers 3.33 as 1874623344892969/562949953421312, not 333/100).
   def self.from_string(string)
     %x{
-      var str = string.trimLeft(),
-          re = /^[+-]?[\d_]+(\.[\d_]+)?/,
-          match = str.match(re),
-          numerator, denominator;
+      var value = Opal.kernel_to_r(string);
 
-      function isFloat() {
-        return re.test(str);
-      }
+      if (value !== null && value.$$kernel_zde)
+        #{::Kernel.raise ::ZeroDivisionError, 'divided by 0'}; // "1/0".to_r raises, as CRuby's
 
-      function cutFloat() {
-        var match = str.match(re);
-        var number = match[0];
-        str = str.slice(number.length);
-        return number.replace(/_/g, '');
-      }
-
-      if (isFloat()) {
-        numerator = parseFloat(cutFloat());
-
-        if (str[0] === '/') {
-          // rational real part
-          str = str.slice(1);
-
-          if (isFloat()) {
-            denominator = parseFloat(cutFloat());
-            return #{::Kernel.Rational(`numerator`, `denominator`)};
-          } else {
-            return #{::Kernel.Rational(`numerator`, 1)};
-          }
-        } else {
-          return #{::Kernel.Rational(`numerator`, 1)};
-        }
-      } else {
-        return #{::Kernel.Rational(0, 1)};
-      }
+      if (value === null) return #{::Kernel.Rational(0, 1)};
+      if (typeof value === 'number') return #{::Kernel.Rational(`value`)};
+      return value;
     }
   end
 
   alias divide /
   alias quo /
+
+  # the marshaling seam CRuby 4.0 has: Rational dumps as U: with a
+  # [numerator, denominator] payload
+  def marshal_dump
+    [numerator, denominator]
+  end
+
+  def marshal_load(payload)
+    initialize(payload[0], payload[1])
+  end
+
+  # CRuby's copy_over_check seam: Rational's marshal protocol methods are
+  # private on the class (Marshal reaches them through its own send)
+  private :marshal_dump, :marshal_load
 end
