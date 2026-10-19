@@ -24,12 +24,18 @@ class ::NilClass
     `other !== false && other !== nil`
   end
 
-  def ^(other)
-    `other !== false && other !== nil`
-  end
+  # NilClass#^ is a real alias in CRuby, not a copy of the body (the
+  # instance_method equality pin sees one definition).
+  alias ^ |
 
   def ==(other)
     `other === nil`
+  end
+
+  # CRuby 3.0+ removed Object#=~ but gave nil its own: matching anything
+  # answers nil (and `nil !~ x` answers true through Kernel#!~).
+  def =~(other)
+    nil
   end
 
   def dup

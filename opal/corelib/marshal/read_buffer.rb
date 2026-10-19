@@ -439,7 +439,20 @@ module ::Marshal
     def read_extended_object
       mod = safe_const_get(read)
       object = read
-      object.extend(mod)
+      if `mod.$$is_a_module && mod.$$is_class`
+        # an 'e' stream naming a Class is CRuby's prepended-class form; it
+        # only loads when it matches the object's own class
+        unless object.class.equal?(mod)
+          ::Kernel.raise ::ArgumentError, "prepended class #{mod} differs from class #{object.class}"
+        end
+      else
+        # primitives gain a singleton class by being boxed, as CRuby boxes
+        # an extended receiver
+        if object.is_a?(::String) && `typeof object !== 'object'`
+          object = `Opal.str(object)`
+        end
+        object.extend(mod)
+      end
       object
     end
 
@@ -458,14 +471,31 @@ module ::Marshal
 
       primitive_ivars = read_hash(cache: false)
 
-      if primitive_ivars.any? && object.is_a?(String)
+      # CRuby's w_encoding ivar: the symbol E answers T (UTF-8) or F
+      # (US-ASCII), the symbol encoding the encoding name; they restamp
+      # the loaded String's encoding rather than join the ivars
+      encoding = nil
+      real_ivars = {}
+      primitive_ivars.each do |name, value|
+        if name == 'E'
+          encoding = value == true ? 'UTF-8' : 'US-ASCII'
+        elsif name == 'encoding' && object.is_a?(::String)
+          encoding = value
+        else
+          real_ivars[name] = value
+        end
+      end
+
+      object = object.force_encoding(encoding) if encoding && object.is_a?(::String)
+
+      # box a primitive string so it can carry the ivars; an already boxed
+      # one (extended into a singleton class by an 'e' stream) keeps its box
+      if real_ivars.any? && object.is_a?(String) && `typeof object !== 'object'`
         object = `Opal.str(object)`
       end
 
-      primitive_ivars.each do |name, value|
-        if name != 'E'
-          object.instance_variable_set(name, value)
-        end
+      real_ivars.each do |name, value|
+        object.instance_variable_set(name, value)
       end
 
       object
@@ -484,11 +514,19 @@ module ::Marshal
       klass = safe_const_get(klass_name)
       value = read(cache: false)
 
-      result = if klass < Hash
+      result = if klass <= Hash
                  klass[value]
                else
                  klass.new(value)
                end
+
+      # the C:\tHash marker of a compare_by_identity Hash (also seen as the
+      # inner marker of C:<Sub>C:\tHash): re-apply it on load
+      if klass_name == 'Hash'
+        result.compare_by_identity
+      elsif value.respond_to?(:compare_by_identity?) && value.compare_by_identity?
+        result.compare_by_identity
+      end
 
       @object_cache << result
 
@@ -514,7 +552,7 @@ module ::Marshal
       klass_name = read(cache: false)
       klass = safe_const_get(klass_name)
       data = read_string(cache: false)
-      result = klass._load(data)
+      result = klass.send(:_load, data)
 
       @object_cache << result
 

@@ -45,7 +45,7 @@ class ::BasicObject
         self.$method_missing.$$p = block;
       }
 
-      return self.$method_missing.apply(self, [symbol].concat(args));
+      return self.$method_missing.apply(self, [symbol, ...args]);
     }
   end
 
@@ -62,8 +62,12 @@ class ::BasicObject
     if block.nil? && `!!Opal.compile`
       ::Kernel.raise ::ArgumentError, 'wrong number of arguments (0 for 1..3)' unless (1..3).cover? args.size
 
-      string, file, _lineno = *args
+      string, file, lineno = *args
       default_eval_options = { file: file || '(eval)', eval: true }
+      # eval: coverage measures the string too (Coverage.eval_coverage)
+      if `Opal.coverage_eval_on()`
+        string = ::Coverage.eval_coverage(string, file, lineno, default_eval_options)
+      end
       compiling_options = __OPAL_COMPILER_CONFIG__.merge(default_eval_options)
       compiled = ::Opal.compile string, compiling_options
       block = ::Kernel.proc do
@@ -142,9 +146,17 @@ class ::BasicObject
   end
 
   def method_missing(symbol, *args, &block)
-    inspect_result = ::Opal.inspect(self)
+    # Ruby 4.1 Proc#refined: while a refined proc runs, a call to a name the
+    # receiver lacks resolves against the refinements on the dynamic stack
+    # (see Opal.refinement_lookup); NoMethodError only when none answers.
+    if `Opal.refinement_stack.length > 0`
+      body = `Opal.refinement_lookup(self, symbol)`
+      if `body !== undefined`
+        return `Opal.send2(self, body, symbol, args, block, nil)`
+      end
+    end
     ::Kernel.raise ::NoMethodError.new(
-      "undefined method `#{symbol}' for #{inspect_result}", symbol, args
+      nil, symbol, args, receiver: self
     ), nil, ::Kernel.caller(1)
   end
 
@@ -153,4 +165,14 @@ class ::BasicObject
   def respond_to_missing?(method_name, include_all = false)
     false
   end
+
+  # CRuby's BasicObject private hooks: probed private_instance_methods(false)
+  # is exactly initialize, method_missing and the three singleton_method_*
+  # hooks (respond_to_missing? and initialize ride the defn auto-rule).
+  %x{
+    Opal.mark_private(self, '$method_missing');
+    Opal.mark_private(self, '$singleton_method_added');
+    Opal.mark_private(self, '$singleton_method_removed');
+    Opal.mark_private(self, '$singleton_method_undefined');
+  }
 end

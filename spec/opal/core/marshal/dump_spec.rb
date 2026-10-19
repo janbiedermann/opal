@@ -53,8 +53,10 @@ describe 'Marshal.dump' do
     Marshal.dump(/\w/im).should == "\x04\b/\a\\w\u0005"
   end
 
-  it 'dumps an extended Regexp' do
-    Marshal.dump(/\w/.extend(MarshalExtension)).should == "\x04\be:\u0015MarshalExtension/\a\\w\u0000"
+  it 'refuses to extend a Regexp, frozen since Ruby 4.1' do
+    -> { /\w/.extend(MarshalExtension) }.should.raise(FrozenError)
+    -> { /\w/.clone.extend(MarshalExtension) }.should.raise(FrozenError)
+    -> { /\w/.dup.extend(MarshalExtension) }.should_not.raise(FrozenError)
   end
 
   it 'dumps object#marshal_dump when object responds to #marshal_dump' do
@@ -73,7 +75,9 @@ describe 'Marshal.dump' do
     top.instance_variable_set(:@a, c)
     top.instance_variable_set(:@ref, ref)
 
-    expected = "\u0004\b[\ao:\vObject\b:\a@ao:\vObject\u0000:\a@bo:\vObject\u0000:\t@refo:\vObject\u0000@\t"
+    # CRuby interns the class symbol once and links it ("o;\x00") on every
+    # later object of the same class
+    expected = "\u0004\b[\ao:\vObject\b:\a@ao;\x00\x00:\a@bo;\x00\x00:\t@refo;\x00\x00@\t"
     Marshal.dump([top, ref]).should == expected
     loaded = Marshal.load(expected)
     loaded[0].instance_variable_get(:@ref).object_id.should == loaded[1].object_id
