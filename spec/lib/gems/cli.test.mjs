@@ -7,7 +7,7 @@
 // `install nosuchgem` from reaching rubygems.org.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, copyFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, copyFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -59,12 +59,10 @@ function runAsync(command, cwd, extra, args) {
   });
 }
 
-// A gem of the port's own making: Gem::Package builds it through exe/ruby, so
-// what `gem install` unpacks is a package this code wrote, in a directory of
-// its own (exe/ruby searches the current directory last, and the runs share
-// this tree).
-function builtGem(name, version) {
-  const dir = join(DIR, `build-${name}`);
+// The source tree of a gem of the port's own making, in a directory of its own
+// (exe/ruby searches the current directory last, and the runs share this tree).
+function gemTree(name, version, dirName = `build-${name}`) {
+  const dir = join(DIR, dirName);
   mkdirSync(join(dir, "lib"), { recursive: true });
   const module = name[0].toUpperCase() + name.slice(1);
   writeFileSync(join(dir, "lib", `${name}.rb`), `module ${module}\n  def self.hello\n    ${JSON.stringify(name)}\n  end\nend\n`);
@@ -79,9 +77,20 @@ function builtGem(name, version) {
   s.require_paths = ["lib"]
 end
 `);
+  return dir;
+}
+
+// The .gem that tree builds through exe/ruby's Gem::Package, so what
+// `gem install` unpacks is a package this code wrote through the API.
+function buildWithRuby(dir, name) {
   const built = run(RUBY, dir, {}, ["-e", "puts Gem::Package.build(Gem::Specification.load(ARGV[0]))", `${name}.gemspec`]);
   assert.equal(built.status, 0, built.err);
-  return { dir, path: join(dir, built.out.trim().split("\n").pop()) };
+  return join(dir, built.out.trim().split("\n").pop());
+}
+
+function builtGem(name, version) {
+  const dir = gemTree(name, version);
+  return { dir, path: buildWithRuby(dir, name) };
 }
 
 // The committed fixture gem, copied under the name its specification uses.
@@ -210,6 +219,54 @@ describe("the gem command", () => {
     assert.match(specYaml.out, /^--- !ruby\/object:Gem::Specification\nname: hello\n/, specYaml.out);
     assert.match(gem("spec", "hello", "summary").out.trim(), /^--- the hello gem$/);
 
+    // What the repository answers about the gems it holds and how they relate.
+    assert.match(gem("dependency", "hello").out, /^Gem hello-1\.0\.0$/m, gem("dependency", "hello").out);
+    // -p is the local/remote options' --http-proxy here, as it is upstream's,
+    // so the pipe format is spelled out.
+    assert.equal(gem("dependency", "--pipe", "hello").out.trim(), "");
+    assert.equal(gem("cleanup").out.trim(), "Cleaning up installed gems...\nClean up complete");
+    const stale = gem("outdated");
+    assert.equal(stale.out.trim(), "");
+    assert.equal(stale.status, 0, stale.err);
+
+    // D7: compiling the gem ahead of time. The output lives under
+    // <gem_dir>/compiled/<full_name>/<digest>/ keeping the required paths,
+    // and an activated gem is searched from there before its sources.
+    const compiledRun = gem("compile", "hello");
+    assert.equal(compiledRun.status, 0, compiledRun.err);
+    assert.match(compiledRun.out, /^Compiling hello-1\.0\.0\.\.\.\n {2}1 file compiled$/m, compiledRun.out);
+
+    const compiledRoot = join(DIR, "repo", "gems", "hello-1.0.0", "compiled", "hello-1.0.0");
+    const digests = readdirSync(compiledRoot);
+    assert.equal(digests.length, 1, compiledRoot);
+    const jsFile = join(compiledRoot, digests[0], "hello.js");
+    assert.ok(existsSync(jsFile), jsFile);
+
+    // the same path search a require does now answers the compiled file.
+    assert.equal(gem("which", "hello").out.trim(), jsFile);
+    const compiledRequire = run(RUBY, join(DIR, "nowhere"), {}, ["-e", "require 'hello'; puts Hello.hello"]);
+    assert.equal(compiledRequire.out.trim(), "hello", `${compiledRequire.out}${compiledRequire.err}`);
+
+    // and a source edited afterwards makes that tree stale - the digest
+    // names the sources it was made from - so the loader passes it by and
+    // reads the .rb, which is the safety the digest is there for.
+    const helloRb = join(DIR, "repo", "gems", "hello-1.0.0", "lib", "hello.rb");
+    writeFileSync(helloRb, readFileSync(helloRb, "utf8").replace('"hello"', '"hello edited"'));
+    const edited = run(RUBY, join(DIR, "nowhere"), {}, ["-e", "require 'hello'; puts Hello.hello"]);
+    assert.equal(edited.out.trim(), "hello edited", `${edited.out}${edited.err}`);
+    assert.equal(gem("which", "hello").out.trim(), helloRb);
+
+    // recompiling answers a new digest directory and drops the old one.
+    const recompiled = gem("compile", "hello");
+    assert.match(recompiled.out, /1 file compiled/, `${recompiled.out}${recompiled.err}`);
+    const digestsAgain = readdirSync(compiledRoot);
+    assert.equal(digestsAgain.length, 1, "one compiled directory survives per gem");
+    assert.notDeepEqual(digestsAgain, digests);
+
+    const compileMissing = gem("compile", "nosuchgem");
+    assert.match(compileMissing.err, /Can't compile gem 'nosuchgem', probably not installed\?/, compileMissing.err);
+    assert.equal(compileMissing.status, 1);
+
     // A remote query with no source answers nothing rather than reaching the
     // network or dying on an empty source list.
     const remote = gem("list", "--remote");
@@ -242,6 +299,75 @@ describe("the gem command", () => {
     const missing = gem("-C", join(DIR, "not-a-directory"), "install", "anything");
     assert.match(missing.err, /isn't a directory\./);
     assert.equal(missing.status, 1);
+  });
+
+  test("build writes a gem from a gemspec, and unpack takes it apart", () => {
+    const tree = gemTree("packed", "2.1.0", "packed-src");
+
+    const built = gemIn(tree, {}, "build", "packed.gemspec");
+    assert.match(built.out, /Successfully built RubyGem/, `${built.out}${built.err}`);
+    assert.equal(built.status, 0, built.err);
+    assert.ok(existsSync(join(tree, "packed-2.1.0.gem")));
+
+    const unpacked = gemIn(tree, {}, "unpack", "packed-2.1.0.gem");
+    assert.match(unpacked.out, /^Unpacked gem: /m, unpacked.out);
+    assert.equal(unpacked.status, 0, unpacked.err);
+    assert.ok(existsSync(join(tree, "packed-2.1.0", "lib", "packed.rb")));
+
+    const dumped = gemIn(tree, {}, "unpack", "--spec", "--target", "dumped", "packed-2.1.0.gem");
+    assert.equal(dumped.status, 0, dumped.err);
+    assert.ok(existsSync(join(tree, "dumped", "packed-2.1.0.gemspec")));
+
+    const noGemspec = gemIn(join(DIR, "nowhere"), {}, "build", "nosuch");
+    assert.match(noGemspec.err, /^ERROR: {2}Couldn't find a gemspec file matching 'nosuch' in /m, noGemspec.err);
+    assert.equal(noGemspec.status, 1);
+  });
+
+  test("env reports the environment the command reads", () => {
+    const r = gemIn(DIR, { GEM_SOURCES: "https://rubygems.org/" }, "env");
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /^RubyGems Environment:\n {2}- RUBYGEMS VERSION: 4\.1\.0\.opal\n/m, r.out);
+    assert.ok(r.out.includes(`  - INSTALLATION DIRECTORY: ${join(DIR, "repo")}`), r.out);
+    assert.match(r.out, /^ {2}- REMOTE SOURCES:\n {5}- https:\/\/rubygems\.org\/$/m, r.out);
+    // The two lines upstream builds from RbConfig are what this port leaves
+    // out, so their absence is part of what the test pins.
+    assert.doesNotMatch(r.out, /PREFIX|SYSTEM CONFIGURATION/);
+
+    assert.equal(gem("env", "home").out.trim(), join(DIR, "repo"));
+    assert.equal(gem("env", "gemdir").out.trim(), join(DIR, "repo"));
+    assert.equal(gem("env", "version").out.trim(), "4.1.0.opal");
+
+    const unknown = gem("env", "frobnicate");
+    assert.match(unknown.err, /Gem::CommandLineError/, unknown.err);
+    assert.match(unknown.err, /Unknown environment option \[frobnicate\]/, unknown.err);
+    assert.notEqual(unknown.status, 0);
+  });
+
+  test("sources lists the sources, clears the cache and refuses what is not a source", () => {
+    const sources = { GEM_SOURCES: "https://rubygems.org/", GEM_SPEC_CACHE: join(DIR, "sources-specs") };
+
+    const listed = gemIn(DIR, sources, "sources", "-l");
+    assert.match(listed.out, /\*\*\* CURRENT SOURCES \*\*\*/, `${listed.out}${listed.err}`);
+    assert.match(listed.out, /^https:\/\/rubygems\.org\/$/m, listed.out);
+    assert.equal(listed.status, 0, listed.err);
+
+    // The default with no argument is the same listing.
+    assert.equal(gemIn(DIR, sources, "sources").out, listed.out);
+
+    const notAUri = gemIn(DIR, sources, "sources", "-a", "not a uri");
+    assert.match(notAUri.out, /is not a URI/, notAUri.out);
+    assert.notEqual(notAUri.status, 0);
+
+    const missing = gemIn(DIR, sources, "sources", "-a", "http://127.0.0.1:1/ci/");
+    assert.match(missing.out, /^Error fetching http:\/\/127\.0\.0\.1:1\/ci\/:/m, missing.out);
+    assert.notEqual(missing.status, 0);
+
+    const absent = gemIn(DIR, sources, "sources", "-r", "https://nope.example.com/");
+    assert.match(absent.out, /cannot be removed because it's not present in/, absent.out);
+
+    const cleared = gemIn(DIR, sources, "sources", "-c");
+    assert.match(cleared.out, /\*\*\* Removed specs cache \*\*\*/, `${cleared.out}${cleared.err}`);
+    assert.equal(cleared.status, 0, cleared.err);
   });
 
   test("a gem no source provides is reported as missing, not as a crash", () => {
@@ -302,8 +428,45 @@ describe("the gem command", () => {
         ["search", "tin", "--clear-sources", "--source", `http://127.0.0.1:${port}/ci/`]);
       assert.match(searched.out, /^tiny \(0\.1\.0\)$/m, `${searched.out}${searched.err}`);
       assert.equal(searched.status, 0, `${searched.out}${searched.err}`);
+
+      // And a name that is not there at all comes back from fetch as a
+      // lookup failure rather than as a crash.
+      const fetchedCwd = join(DIR, "fetched");
+      mkdirSync(fetchedCwd, { recursive: true });
+      const fetched = await runAsync(GEM, fetchedCwd, {
+        GEM_SPEC_CACHE: join(DIR, "fetch-specs"), no_proxy: "127.0.0.1,localhost",
+      }, ["fetch", "nosuchgem-at-all", "--clear-sources", "--source", `http://127.0.0.1:${port}/ci/`]);
+      assert.match(fetched.err, /^ERROR: {2}Could not find a valid gem 'nosuchgem-at-all' \(>= 0\)/m, `${fetched.out}${fetched.err}`);
+      assert.equal(fetched.status, 2);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  test("the opal command reads installed gems through --gem, compiled tree first", () => {
+    const greet = builtGem("greet", "1.0.0");
+    const installed = gemIn(greet.dir, {}, "install", "./greet-1.0.0.gem", "--no-document");
+    assert.equal(installed.status, 0, `${installed.out}${installed.err}`);
+
+    const OPAL = join(OPAL_ROOT, "exe", "opal");
+    let r = run(OPAL, DIR, {}, ["--gem", "greet", "-e", "require 'greet'; puts Greet.hello"]);
+    assert.equal(r.out.trim(), "greet", `${r.out}${r.err}`);
+    assert.equal(r.status, 0, r.err);
+
+    // With the source removed, only the compiled tree can answer - the
+    // toolchain trusts that tree (its M7 contract: gem_paths.mjs says why),
+    // so this also proves --gem put it in front and the require did not
+    // quietly find another copy.
+    assert.equal(gem("compile", "greet").status, 0);
+    rmSync(join(DIR, "repo", "gems", "greet-1.0.0", "lib", "greet.rb"));
+    r = run(OPAL, DIR, {}, ["--gem", "greet", "-e", "require 'greet'; puts Greet.hello"]);
+    assert.equal(r.out.trim(), "greet", `${r.out}${r.err}`);
+    assert.equal(r.status, 0, r.err);
+
+    // A name no repository owns warns, and the build runs on.
+    const missing = run(OPAL, DIR, {}, ["--gem", "nosuchgem", "-e", "puts 1"]);
+    assert.match(missing.err, /gem nosuchgem is not installed in the gem repositories/, missing.err);
+    assert.equal(missing.out.trim(), "1");
+    assert.equal(missing.status, 0, missing.err);
   });
 });
