@@ -4,7 +4,7 @@
 //   lib/opal/language-server/corelib_sources.mjs - path -> source
 //
 // Like tasks/compiler/update_fixtures.mjs: bake, diff, commit. It runs the
-// JS bake driver (lib/opal/language-server/js/indexer/bake.mjs - the same
+// JS bake driver (lib/opal/language-server/indexer/bake.mjs - the same
 // DeclarationListener the live server uses) over this checkout, and the
 // driver writes the two modules. Run it after changing corelib/stdlib
 // sources or the indexer.
@@ -15,7 +15,7 @@
 import { writeFileSync, mkdirSync, statSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../testing/common.mjs";
-import { runBake } from "../../lib/opal/language-server/js/indexer/bake.mjs";
+import { runBake } from "../../lib/opal/language-server/indexer/bake.mjs";
 
 const BAKE_DIR = join(ROOT, "tmp", "lsp_bake");
 
