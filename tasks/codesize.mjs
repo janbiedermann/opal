@@ -16,25 +16,26 @@
 // bundle) are reported as failures (informative) and their lines are
 // marked FAIL.
 //
-// The previous ref is built with its own bin/opal, so a ref from before the
+// The previous ref is built with its own bin/opal (exe/opal once that bin
+// is gone), so a ref from before the
 // Node.js toolchain needs Ruby and Bundler.
 import { execSync } from "node:child_process";
 import { mkdirSync, readdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
+import { minifyJs } from "../lib/opal/compiler/cli/minify.mjs";
 import { ROOT } from "./testing/common.mjs";
 
 const CODESIZE = join(ROOT, "tmp", "codesize");
 const ENTRIES = join(CODESIZE, "entries");
-const TERSER = join(ROOT, "node_modules", "terser", "main.js");
 
 const failures = [];
 const sh = (cmd, options = {}) => execSync(cmd, { cwd: ROOT, stdio: "inherit", shell: true, ...options });
 const kb = (n) => (n / 1000).toFixed(2).padStart(9);
 
-// The checked-out ref's own CLI.
+// The checked-out ref's own CLI (exe/opal since bin/opal was removed).
 function opalCommand() {
+  if (!existsSync(join(ROOT, "bin", "opal"))) return "node exe/opal";
   return readFileSync(join(ROOT, "bin", "opal"), "utf8").startsWith("#!/usr/bin/env node")
     ? "node bin/opal"
     : "bundle exec ruby bin/opal";
@@ -58,10 +59,8 @@ function bundles() {
 }
 
 async function uglify(source, mangle) {
-  const { minify } = await import(pathToFileURL(TERSER).href);
-  const options = mangle ? { compress: true, mangle: true } : { compress: true, mangle: false };
-  const result = await minify(source, options);
-  return result.code;
+  // the vendored terser of the compiler CLI (lib/opal/dependencies)
+  return minifyJs(source, { minify: true, mangle: !!mangle });
 }
 
 // The core bundles are the ones users ship; their growth is held to 1%,
@@ -123,7 +122,7 @@ async function compare() {
   sh(`git checkout --recurse-submodules ${ref}`);
   try {
     if (existsSync(join(ROOT, "Gemfile"))) sh("bundle install > /dev/null 2>&1");
-    else sh("bin/yarn install > /dev/null 2>&1");
+    else sh("npm install > /dev/null 2>&1");
     previous = await measure("previous");
   } finally {
     sh("git checkout --recurse-submodules -");
