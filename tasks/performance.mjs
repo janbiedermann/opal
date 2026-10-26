@@ -25,7 +25,9 @@ const ASCIIDOCTOR_COMMIT = "869e8236";
 // The asciidoctor.js fork pins a branch (opal2_compat) adding the
 // backtick_javascript comments the x-strings of the upstream repo need.
 const ASCIIDOCTOR_JS_COMMIT = "3bdf345";
-const TERSER = join(ROOT, "node_modules", "terser", "bin", "terser");
+// the vendored terser of the compiler CLI (lib/opal/dependencies) - the root
+// package has no terser dependency of its own
+const TERSER = join(ROOT, "lib", "opal", "dependencies", "node_modules", "terser", "bin", "terser");
 
 const failures = [];
 const sh = (cmd, options = {}) => execSync(cmd, { cwd: ROOT, stdio: "inherit", shell: true, ...options });
@@ -114,15 +116,20 @@ function stat(name) {
   const runTime = new Timing(31, () => sh(`node tmp/performance/asciidoctor_test.js > ${output}`));
 
   const source = readFileSync(join(PERF, "asciidoctor_test.js"), "utf8");
-  console.log(`\n* Minifying AsciiDoctor with ${name}...`);
   return {
     compileTime,
     runTime,
     output: readFileSync(join(ROOT, output), "utf8"),
     size: new Size(statSync(join(PERF, "asciidoctor_test.js")).size),
-    minSize: minifiedSize(source, false),
-    minSizeMangled: minifiedSize(source, true),
+    source,
   };
+}
+
+// the minify pass needs this checkout's terser, which may not exist while
+// the previous ref is checked out; the sources stay in memory meanwhile
+function finishMinify(result) {
+  result.minSize = minifiedSize(result.source, false);
+  result.minSizeMangled = minifiedSize(result.source, true);
 }
 
 function compare() {
@@ -150,6 +157,8 @@ function compare() {
   } finally {
     sh("git checkout --recurse-submodules -");
   }
+  finishMinify(current);
+  finishMinify(previous);
 
   console.log("\n=== Summary ===");
   console.log(`Summary of performance changes between (previous) ${ref} and (current) ${thisRef}:\n`);
@@ -186,6 +195,7 @@ function compare() {
 function current() {
   prepare();
   const result = stat("current");
+  finishMinify(result);
   console.log(`\nCompile time: ${(result.compileTime.best / 1e6).toFixed(3)}s, run time: ${(result.runTime.best / 1e6).toFixed(3)}s`);
   console.log(`Bundle: ${(result.size.size / 1000).toFixed(2)} kB, minified: ${(result.minSize.size / 1000).toFixed(2)} kB, mangled: ${(result.minSizeMangled.size / 1000).toFixed(2)} kB`);
   return 0;
