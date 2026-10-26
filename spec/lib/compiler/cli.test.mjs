@@ -8,9 +8,9 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { CLI } from "../../../lib/opal/compiler/cli/cli.mjs";
 import { parseOptions, InvalidOption, helpText } from "../../../lib/opal/compiler/cli/options.mjs";
-import { RUNNERS } from "../../../lib/opal/compiler/cli/runners/index.mjs";
-import { SimpleServer } from "../../../lib/opal/compiler/cli/runners/server.mjs";
-import { shellwords } from "../../../lib/opal/compiler/cli/runners/system.mjs";
+import { RUNNERS } from "../../../lib/opal/drill/runners/index.mjs";
+import { SimpleServer } from "../../../lib/opal/drill/runners/server.mjs";
+import { shellwords } from "../../../lib/opal/drill/runners/system.mjs";
 import { Builder } from "../../../lib/opal/compiler/builder/builder.mjs";
 import { OPAL_ROOT } from "../../../lib/opal/compiler/paths.mjs";
 import { VERSION } from "../../../lib/opal/compiler/version.mjs";
@@ -407,6 +407,9 @@ describe("options", () => {
     assert.throws(() => parse(["-x"]), InvalidOption);
     assert.throws(() => parse(["--runner", "nope"]), InvalidOption);
     assert.throws(() => parse(["-e"]), InvalidOption);
+    // the --irb leftover of opal-repl is gone: IRB compiles with irb: true
+    // in-process (opal-parser's Kernel#eval), the CLI never needed the flag
+    assert.throws(() => parse(["--irb"]), InvalidOption);
   });
 
   test("-v prints the version and turns on verbose mode", () => {
