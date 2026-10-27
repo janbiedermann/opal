@@ -35,7 +35,7 @@ async function outputOf(options) {
   return { output: stdout.text, errors: stderr.text, status, cli };
 }
 
-const compile = (options) => outputOf({ runner: "compiler", skip_opal_require: true, no_exit: true, ...options });
+const compile = (options) => outputOf({ skip_opal_require: true, no_exit: true, ...options });
 
 describe("CLI", () => {
   test("compiles a file given as the argument", async () => {
@@ -44,9 +44,9 @@ describe("CLI", () => {
   });
 
   test("a Node.js executable gets Node.js's platform and no source map", () => {
-    const cli = new CLI({ exe_type: "node", runner: "compiler", evals: ["puts 1"], requires: ["set"] });
+    const cli = new CLI({ exe_type: "node", evals: ["puts 1"], requires: ["set"] });
     assert.deepEqual(cli.requires, ["opal", "nodejs", "set"]);
-    assert.equal(cli.runnerOptions.no_source_map, true);
+    assert.equal(cli.noSourceMap, true);
     assert.deepEqual(new CLI({ evals: ["puts 1"] }).requires, ["opal"]);
     // (a startup snapshot, else the code cache, goes into the executable;
     // no warning on every start)
@@ -68,7 +68,7 @@ describe("CLI", () => {
       assert.match(seaUnsupported(join(dir, "missing"), "22.0.0"), /can't be read/);
       // the CLI checks before compiling (with the Node.js running it)
       if (seaUnsupported()) {
-        const { status, errors } = await outputOf({ exe_type: "node", runner: "compiler", evals: ["puts 1"], output: join(dir, "app") });
+        const { status, errors } = await outputOf({ exe_type: "node", evals: ["puts 1"], output: join(dir, "app") });
         assert.equal(status, 69);
         assert.match(errors, /--compile-to-exe node needs a Node\.js that supports single executable applications/);
         assert.equal(existsSync(join(dir, "app")), false);
@@ -152,9 +152,9 @@ describe("CLI", () => {
   });
 
   test("compiles only the libraries with lib_only", async () => {
-    const { output } = await outputOf({ lib_only: true, runner: "compiler", no_exit: true });
+    const { output } = await outputOf({ lib_only: true, no_exit: true });
     assert.ok(output.length > 1000);
-    assert.throws(() => new CLI({ lib_only: true, runner: "compiler", skip_opal_require: true, no_exit: true }), /no libraries to compile/);
+    assert.throws(() => new CLI({ lib_only: true, skip_opal_require: true, no_exit: true }), /no libraries to compile/);
   });
 
   test("compiles one or many evals, in order", async () => {
@@ -191,11 +191,11 @@ describe("CLI", () => {
     assert.ok(errors.includes("--gem ast"));
   });
 
-  test("outputs the compiled javascript with the compiler runner, and a map file", async () => {
+  test("outputs the compiled javascript, and a map file", async () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-map-"));
     try {
       const mapFile = join(dir, "file.map");
-      const { output } = await outputOf({ runner: "compiler", evals: ["puts 2342"], skip_opal_require: true, runner_options: { map_file: mapFile } });
+      const { output } = await outputOf({ evals: ["puts 2342"], skip_opal_require: true, map_file: mapFile });
       assert.ok(output.includes(".$puts(2342)"));
       assert.ok(!output.includes("2342\n"));
       assert.ok(readFileSync(mapFile, "utf8").includes('"version":3'));
@@ -228,7 +228,7 @@ describe("CLI", () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-min-"));
     try {
       const out = join(dir, "out.js");
-      await outputOf({ runner: "compiler", evals: ["puts 42"], minify: true, mangle: true, output: out });
+      await outputOf({ evals: ["puts 42"], minify: true, mangle: true, output: out });
       const run = spawnSync(process.execPath, [out], { encoding: "utf8" });
       assert.equal(run.stdout, "42\n");
       assert.equal(run.status, 0);
@@ -240,7 +240,7 @@ describe("CLI", () => {
   test("--minify with --directory fails", async () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-dir-min-"));
     try {
-      const { status, errors } = await outputOf({ runner: "compiler", evals: ["puts 1"], directory: true, output: dir, minify: true, skip_opal_require: true });
+      const { status, errors } = await outputOf({ evals: ["puts 1"], directory: true, output: dir, minify: true, skip_opal_require: true });
       assert.equal(status, 64);
       assert.match(errors, /--minify and --mangle don't apply/);
     } finally {
@@ -251,7 +251,7 @@ describe("CLI", () => {
   test("builds a directory", async () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-dir-"));
     try {
-      await outputOf({ runner: "compiler", evals: ["puts 1"], directory: true, output: dir, skip_opal_require: true });
+      await outputOf({ evals: ["puts 1"], directory: true, output: dir, skip_opal_require: true });
       assert.ok(existsSync(join(dir, "index.js")));
       assert.ok(existsSync(join(dir, "opal", VERSION_MAJOR_MINOR, "-e.js")));
     } finally {
@@ -283,7 +283,7 @@ describe("CLI", () => {
   });
 
   test("applies DCE and enables fragment caching", async () => {
-    const cli = new CLI({ dce: ["const"], runner: "compiler", evals: ["puts :hi"], no_exit: true, skip_opal_require: true });
+    const cli = new CLI({ dce: ["const"], evals: ["puts :hi"], no_exit: true, skip_opal_require: true });
     const builder = cli.createBuilder();
     assert.deepEqual(builder.dce, ["const"]);
     assert.equal(builder.compilerOptions.cache_fragments, true);
@@ -303,6 +303,9 @@ describe("CLI", () => {
 
   test("rejects unknown options", () => {
     assert.throws(() => new CLI({ evals: [""], bogus: 1 }), /unknown options: bogus/);
+    // the runner choice and the registry left the compiler with the exe
+    // split (exe/drill owns both) - opal's CLI knows neither key
+    assert.throws(() => new CLI({ evals: [""], runner: "nodejs", runners: {} }), /unknown options: runner/);
   });
 });
 
@@ -358,7 +361,7 @@ describe("options", () => {
 
   test("parses clustered short flags and attached arguments", () => {
     const { options, argv } = parse(["-cOE", "-Ilib", "-I", "spec", "-rjson", "file.rb", "arg"]);
-    assert.equal(options.runner, "compiler");
+    assert.equal(options.compile, true);
     assert.equal(options.skip_opal_require, true);
     assert.equal(options.no_exit, true);
     assert.deepEqual(options.load_paths, ["lib", "spec"]);
@@ -369,7 +372,7 @@ describe("options", () => {
   test("parses long options with = or a separate argument, and abbreviations", () => {
     const { options } = parse(["--output=x.js", "--no-source", "--missing-require", "warning"]);
     assert.equal(options.output, "x.js");
-    assert.equal(options.runner_options.no_source_map, true);
+    assert.equal(options.no_source_map, true);
     assert.equal(options.missing_require_severity, "warning");
   });
 
