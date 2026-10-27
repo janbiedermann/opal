@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { helpText } from "../../../lib/opal/compiler/cli/options.mjs";
+import { helpText, parseOptions, InvalidOption } from "../../../lib/opal/compiler/cli/options.mjs";
 import { DRILL_OPTIONS } from "../../../lib/opal/drill/options.mjs";
 import { DRILL_RUNNERS } from "../../../lib/opal/drill/index.mjs";
 import { shellwords } from "../../../lib/opal/drill/runners/system.mjs";
@@ -117,5 +117,17 @@ describe("drill runners", () => {
     assert.ok(help.startsWith("Usage: drill "));
     for (const flag of ["--runner RUNNER", "--server-port PORT", "--eval SOURCE", "--gem GEM_NAME"]) assert.ok(help.includes(flag), flag);
     for (const gone of ["--compile", "--output FILE", "--minify", "--sexp", "--compile-to-exe"]) assert.ok(!help.includes(gone), gone);
+  });
+
+  test("drill's table carries the run options opal dropped", () => {
+    const drillParse = (args) => parseOptions(args, { out: () => {}, err: () => {}, exit: (s) => { throw s; } }, DRILL_OPTIONS);
+    const { options } = drillParse(["-e", "puts 1", "-R", "node"]);
+    assert.deepEqual(options.evals, ["puts 1"]);
+    assert.equal(options.runner, "node"); // (the nodejs alias, drill's registry)
+    assert.throws(() => drillParse(["--runner", "nope"]), InvalidOption);
+    assert.throws(() => drillParse(["-c"]), InvalidOption); // (-c is opal's)
+    // the runner bag and its one shortcut
+    assert.deepEqual(drillParse(["--runner-options", '{"port":1234}', "--server-port", "4321", "-e", "x"]).options.runner_options, { port: 4321 });
+    assert.equal(drillParse(["--no-source-map", "-e", "x"]).options.no_source_map, true);
   });
 });

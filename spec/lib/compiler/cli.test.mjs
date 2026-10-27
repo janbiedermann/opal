@@ -1,5 +1,7 @@
-// The JS CLI (lib/opal/compiler/cli). Ported from spec/lib/cli_spec.rb,
-// cli_runners_spec.rb, cli_runners/server_spec.rb and simple_server_spec.rb.
+// The JS CLI (lib/opal/compiler/cli). Ported from spec/lib/cli_spec.rb and
+// the compile-side parts of cli_runners_spec.rb; the runner cases (the
+// server app, the browser runners) live in spec/lib/drill since the
+// exe/opal / exe/drill split.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
@@ -8,9 +10,6 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { CLI } from "../../../lib/opal/compiler/cli/cli.mjs";
 import { parseOptions, InvalidOption, helpText } from "../../../lib/opal/compiler/cli/options.mjs";
-import { DRILL_OPTIONS } from "../../../lib/opal/drill/options.mjs";
-import { SimpleServer } from "../../../lib/opal/drill/runners/server.mjs";
-import { Builder } from "../../../lib/opal/compiler/builder/builder.mjs";
 import { OPAL_ROOT } from "../../../lib/opal/compiler/paths.mjs";
 import { VERSION } from "../../../lib/opal/compiler/version.mjs";
 import { seaConfig, seaUnsupported, seaBuildSupported } from "../../../lib/opal/compiler/cli/exe_compiler.mjs";
@@ -425,82 +424,5 @@ describe("options", () => {
     for (const flag of ["--compile-to-exe RUNTIME", "--dce [OPTIONS]", "--plugin MODULE", "--sexp"]) assert.ok(help.includes(flag), flag);
     // and not the ones drill owns:
     for (const gone of ["--eval SOURCE", "--runner RUNNER", "--server-port PORT"]) assert.ok(!help.includes(gone), gone);
-  });
-
-  test("drill's table carries the run options opal dropped", () => {
-    const drillParse = (args) => parseOptions(args, { out: () => {}, err: () => {}, exit: (s) => { throw s; } }, DRILL_OPTIONS);
-    const { options } = drillParse(["-e", "puts 1", "-R", "node"]);
-    assert.deepEqual(options.evals, ["puts 1"]);
-    assert.equal(options.runner, "node"); // (the nodejs alias, drill's registry)
-    assert.throws(() => drillParse(["--runner", "nope"]), InvalidOption);
-    assert.throws(() => drillParse(["-c"]), InvalidOption); // (-c is opal's)
-  });
-});
-
-describe("SimpleServer", () => {
-  for (const [directory, esm] of [[false, false], [true, true]]) {
-    describe(directory ? "in directory, ESM mode" : "in non-directory, non-ESM mode", () => {
-      const ext = esm ? "mjs" : "js";
-      const sub = (name) => (directory ? `/opal/${VERSION_MAJOR_MINOR}/${name}.mjs` : "");
-      const builderFor = (setup) => () => {
-        const builder = new Builder({ compilerOptions: { directory, esm } });
-        setup(builder);
-        return builder;
-      };
-      const server = (opts = {}) => new SimpleServer({ main: "console", builder: builderFor((b) => b.build("console")), ...opts });
-
-      test("serves opal assets", () => {
-        const [status, , body] = server().call(`/assets/console.${ext}${sub("console")}`);
-        assert.equal(status, 200);
-        assert.ok(body.includes('self["native"].trace()'));
-      });
-
-      test("serves the index for all non opal paths", () => {
-        for (const path of ["/", "/foo", "/foo/bar/baz"]) {
-          const [, headers, body] = server().call(path);
-          assert.ok(body.includes("<html>"));
-          assert.ok(body.includes(`src="/assets/console.${ext}${directory ? "/index.mjs" : ""}"`));
-          assert.equal(body.includes('type="module"'), esm);
-          assert.equal(headers["content-type"], "text/html");
-        }
-      });
-
-      test("serves the source map", () => {
-        const app = server();
-        const [, , body] = app.call(`/assets/console.${ext}${sub("console")}`);
-        if (directory) {
-          assert.ok(body.includes("\n//# sourceMappingURL=./console.map"));
-          const [, , map] = app.call(`/assets/console.mjs/opal/${VERSION_MAJOR_MINOR}/console.map`);
-          assert.ok(map.includes("../../opal/src"));
-          assert.ok(map.includes("console.rb"));
-        } else {
-          assert.ok(body.includes("\n//# sourceMappingURL=data:application/json;base64,"));
-        }
-      });
-
-      test("takes a prefix option", () => {
-        for (const prefix of ["foo", "/foo"]) {
-          const [, , body] = server({ prefix }).call(`/foo/console.${ext}${sub("console")}`);
-          assert.ok(body.includes('self["native"].trace()'));
-        }
-      });
-
-      test("supports a custom builder (instance or function)", () => {
-        const setup = (b) => { b.build("console"); b.buildStr("1312312313", "(test)"); };
-        const instance = new Builder({ compilerOptions: { directory, esm } });
-        setup(instance);
-        for (const builder of [instance, builderFor(setup)]) {
-          const app = new SimpleServer({ main: "console", builder });
-          assert.ok(app.call(`/assets/console.${ext}${sub("console")}`)[2].includes('self["native"].trace()'));
-          assert.ok(app.call(`/assets/console.${ext}${sub("(test)")}`)[2].includes("1312312313"));
-        }
-      });
-    });
-  }
-
-  test("builds the requested path by default", () => {
-    const app = new SimpleServer({ main: "opal_file" });
-    app.appendPath(FIXTURES);
-    assert.ok(app.call("/assets/opal_file.js")[2].includes('.$puts("hi from opal!")'));
   });
 });
