@@ -18,9 +18,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
     1.9. See `docs/parser.md`.
   - `lib/opal/compiler/` is the compiler (`index.mjs`, `nodes/`,
     `transforms/`), the builder (`builder/`) and the compile-only CLI
-    (`cli/`: `cli.mjs`, `options.mjs`, `exe_compiler.mjs` for
-    `--compile-to-exe`). `exe/opal` runs it and only emits JavaScript;
-    `-e` and the `-R` runners there are answered with a pointer.
+    (`cli/`: `cli.mjs` with its output writer `compile.mjs`, `program.mjs`
+    - the option-to-program assembly drill shares - `options.mjs`,
+    `exe_compiler.mjs` for `--compile-to-exe`). `exe/opal` runs it and only
+    emits JavaScript; `-e` and the `-R` runners there are answered with a
+    pointer.
   - `lib/opal/drill/` is the running CLI (`cli.mjs`, `options.mjs`,
     `paths.mjs`) with the runtime runners (`runners/`: `nodejs.mjs`,
     `browsers.mjs` for Chrome and Firefox, `cdp_interface.mjs`,
@@ -441,6 +443,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   only reach an exe after rebuilding the exes that carry the changed source
   (`node tasks/{ruby,gem,bundler,drill,lsp,irb}.mjs`); corelib/stdlib changes additionally
   need the baked-index re-run above.
+- The CLI seam after the opal/drill split: `compiler/cli/program.mjs`'s
+  `Program` owns the option-to-program assembly (input, boot, load paths,
+  gems, plugins, `createBuilder()`) and is what drill builds through; the
+  compiler has no runner machinery left - `cli/runners/` is gone, `compile.mjs`
+  is opal's single output writer reading top-level option keys (`-P -c --watch
+  --no-source-map --minify --mangle` are plain fields, no `runner_options`
+  bag; `-c` stays accepted as a flag). `-R --server-port --runner-options`
+  exist only in drill's table: `drill/cli.mjs` takes the `runner`/
+  `runner_options`/`no_source_map` keys off the Program, composes the runner
+  data `{options, output, argv, builder, err}` and dispatches `RUNNERS[...]`
+  - that runner contract lives in drill alone. Keep `cli/minify.mjs` at its
+  path (six `tasks/*/bundle.mjs` import it) and remember `options.mjs` imports
+  `exe_compiler.mjs` (EXE_RUNTIMES), so drill's bundle still links it: the SEA
+  fuse stays assembled at runtime.
 - `exe/drill` (the run exe: `tasks/drill.mjs` + `tasks/drill/bundle.mjs` +
   `tasks/drill_exe.mjs`, program entry `lib/opal/exe/drill.rb`, core
   `lib/opal/drill/cli.mjs`) is what runs programs from the command line: the
