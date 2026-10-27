@@ -6,7 +6,8 @@
 //   node tasks/test.mjs -R chrome mspec  # browser runners for the Opal suites
 //   node tasks/test.mjs spec/opal/core/kernel spec/ruby/core/array/flatten_spec.rb test/opal/test_base64.rb
 //
-// Suites: parser, compiler, drill, gems, mspec_opal, mspec_ruby, minitest_cruby,
+// Suites: parser, compiler, drill, ruby, irb, lsp, gems, mspec_opal,
+// mspec_ruby, minitest_cruby,
 // minitest_node; "mspec" and "minitest" name both of theirs. Files and
 // directories run their specs/tests. The suites read the
 // environment variables PATTERN, FILES, RANDOM_SEED, ... (see AGENTS.md).
@@ -23,6 +24,9 @@ const SUITES = {
   parser: () => nodeTest("spec/lib/parser/*.test.mjs"),
   compiler: () => nodeTest("spec/lib/compiler/**/*.test.mjs"),
   drill: () => nodeTest("spec/lib/drill/*.test.mjs"),
+  ruby: () => nodeTest("spec/lib/ruby/*.test.mjs"),
+  irb: () => nodeTest("spec/lib/irb/*.test.mjs"),
+  lsp: () => nodeTest("spec/lib/lsp/*.test.mjs"),
   gems: () => nodeTest("spec/lib/gems/*.test.mjs"),
   mspec_opal: (platform) => mspec("opal", platform),
   mspec_ruby: (platform) => mspec("ruby", platform),
@@ -30,7 +34,7 @@ const SUITES = {
   minitest_node: () => minitestNode(),
 };
 const GROUPS = { mspec: ["mspec_opal", "mspec_ruby"], minitest: ["minitest_cruby", "minitest_node"] };
-const ALL = ["parser", "compiler", "drill", "gems", "mspec_opal", "mspec_ruby", "minitest_cruby", "minitest_node"];
+const ALL = ["parser", "compiler", "drill", "ruby", "irb", "lsp", "gems", "mspec_opal", "mspec_ruby", "minitest_cruby", "minitest_node"];
 
 function usage(status) {
   console.log("usage: node tasks/test.mjs [-R platform] [suite | file | directory]...");

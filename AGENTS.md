@@ -38,7 +38,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   - `opal/` offers entry points like `base.rb`, `mini.rb` and `full.rb` for
     loading subsets of the runtime.
 - `stdlib/` contains Opal's standard library implementation.
-- `spec/` and `test/` host the test suites: `spec/lib/{parser,compiler,drill,gems}`
+- `spec/` and `test/` host the test suites: `spec/lib/{parser,compiler,drill,gems,ruby,irb,lsp}`
   (`node --test`), `spec/opal` and `spec/ruby` (MSpec), `test/` (Minitest).
 - `examples/` shows sample applications.
 - `docs/` provides documentation for contributors and users.
@@ -50,6 +50,10 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   - `parser`: the parser specs (`spec/lib/parser/*.test.mjs`, about 8,500 cases)
   - `compiler`: the compiler, builder and CLI specs (`spec/lib/compiler`)
   - `drill`: the exe/drill specs (`spec/lib/drill`)
+  - `ruby`: the exe/ruby integration specs (`spec/lib/ruby`)
+  - `irb`: the exe/irb session specs (`spec/lib/irb`)
+  - `lsp`: the language-server specs, the stdio parity suite and the
+    baked-index staleness gate (`spec/lib/lsp`)
   - `mspec_opal`: the Opal-specific specs under `spec/opal`
   - `mspec_ruby`: the ruby/spec compatibility suite (`PATTERN=<glob>` limits
     the run, `RUBYSPECS=true` with it only takes files of `spec/selection/common`)
@@ -92,7 +96,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `parseWithMetadata`'s envelope offsets are both UTF-16 code-unit indices
   (the envelope's `offsets` line table turns one into line/character), so
   the utf-16 positionEncoding is arithmetic, no conversion. Tests are the
-  async stdio harness in `spec/lib/compiler/lsp_cli.test.mjs` (spawnSync
+  async stdio harness in `spec/lib/lsp/lsp_cli.test.mjs` (spawnSync
   would block the loop piping the frames); `LSP_EXE=<entry>` points that
   45-case parity suite at another server entry (the black-box scoreboard of
   the port), `--check DIR` runs the parse gate headless.
@@ -115,7 +119,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `npm run lsp-gen-index-sources`) — re-run it after changing
   corelib/stdlib sources or the indexer; the JS driver reproduces the
   original Ruby driver's payloads byte-for-byte.
-  `spec/lib/compiler/lsp_baked_index.test.mjs` is the staleness gate: it
+  `spec/lib/lsp/lsp_baked_index.test.mjs` is the staleness gate: it
   recomputes the bake's FNV-1a digests over the live tree in plain node.
   §10.6 settled the record shape by benchmark (`tasks/language-server/bench_index.mjs`):
   POJO literals boot 1.7-2.8x faster than either Map construction; baked
@@ -628,7 +632,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
 - `exe/ruby`'s `find_feature` searches the current directory *last*, so an
   integration test that keeps several runs in one temporary directory has to
   give each run its own cwd: a `helper.rb` another test left in the shared cwd
-  shadows the installed `helper` gem (as `spec/lib/compiler/ruby_exe.test.mjs`
+  shadows the installed `helper` gem (as `spec/lib/ruby/ruby_exe.test.mjs`
   does with its per-run `cwd`).
 - Reading a binary format with text in it: an Opal String holds characters, a
   stream holds bytes, and none of `force_encoding`, `encode`, `pack('C*')` or
@@ -787,7 +791,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   track.
 - New features or bugfixes should come with tests. For parser, compiler,
   builder or CLI changes add specs under `spec/lib/{parser,compiler}`; for
-  runtime or stdlib consult the ruby/spec suite first and add new specs under
+  the command exes under their suite's directory (`spec/lib/{drill,gems,ruby,irb,lsp}`);
+  for runtime or stdlib consult the ruby/spec suite first and add new specs under
   `spec/opal` if needed.
 - See `HACKING.md` and `CONTRIBUTING.md` for more detailed guides on
   collaborating on Opal.
