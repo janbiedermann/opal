@@ -451,9 +451,10 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `Program` owns the option-to-program assembly (input, boot, load paths,
   gems, plugins, `createBuilder()`) and is what drill builds through; the
   compiler has no runner machinery left - `cli/runners/` is gone, `compile.mjs`
-  is opal's single output writer reading top-level option keys (`-P -c --watch
+  is opal's single output writer reading top-level option keys (`-P --watch
   --no-source-map --minify --mangle` are plain fields, no `runner_options`
-  bag; `-c` stays accepted as a flag). `-R --server-port --runner-options`
+  bag; `-c/--compile` are gone - exe/opal always compiles, and the
+  `--compile` prefix now abbreviates to `--compile-to-exe`). `-R --server-port --runner-options`
   exist only in drill's table: `drill/cli.mjs` takes the `runner`/
   `runner_options`/`no_source_map` keys off the Program, composes the runner
   data `{options, output, argv, builder, err}` and dispatches `RUNNERS[...]`

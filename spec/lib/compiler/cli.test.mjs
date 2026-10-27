@@ -106,7 +106,7 @@ describe("CLI", () => {
       writeFileSync(join(dir, "b.txt"), "");
       const program = join(dir, "program.js");
       // (the source arrives through stdin: -e belongs to drill now)
-      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-c", "-o", program], { encoding: "utf8", input: 'p Dir.glob("*.{rb,txt}").sort' });
+      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-o", program], { encoding: "utf8", input: 'p Dir.glob("*.{rb,txt}").sort' });
       assert.equal(build.status, 0, build.stderr);
       const npm = bundleNpmPackages(readFileSync(program, "utf8"), { cwd: dir, nodePath: "" });
       assert.deepEqual([npm.packages, npm.missing], [[], []]);
@@ -127,7 +127,7 @@ describe("CLI", () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-nodejs-platform-"));
     try {
       const out = join(dir, "program.js");
-      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-c", "-o", out], { encoding: "utf8", input: "puts ARGV.inspect" });
+      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-o", out], { encoding: "utf8", input: "puts ARGV.inspect" });
       assert.equal(build.status, 0, build.stderr);
       const env = { ...process.env };
       delete env.NODE_PATH;
@@ -312,7 +312,7 @@ describe("exe/opal", () => {
   const run = (args, input) => spawnSync(process.execPath, [EXE, ...args], { encoding: "utf8", input, env: { ...process.env, OPAL_CACHE_DISABLE: "1" } });
 
   test("compiles the provided source from stdin", () => {
-    assert.ok(run(["--no-source-map", "-c", "-E", "-O"], "puts 123\n").stdout.includes("self.$puts(123)"));
+    assert.ok(run(["--no-source-map", "-E", "-O"], "puts 123\n").stdout.includes("self.$puts(123)"));
   });
 
   test("compiles a file given as the argument (it no longer runs)", () => {
@@ -321,7 +321,7 @@ describe("exe/opal", () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-compile-only-"));
     try {
       const out = join(dir, "app.js");
-      const compiled = run(["--no-source-map", "-c", "-E", "-O", "-o", out, FILE]);
+      const compiled = run(["--no-source-map", "-E", "-O", "-o", out, FILE]);
       assert.equal(compiled.status, 0, compiled.stderr);
       assert.ok(readFileSync(out, "utf8").includes('.$puts("hi from opal!")'));
     } finally {
@@ -359,8 +359,7 @@ describe("options", () => {
   };
 
   test("parses clustered short flags and attached arguments", () => {
-    const { options, argv } = parse(["-cOE", "-Ilib", "-I", "spec", "-rjson", "file.rb", "arg"]);
-    assert.equal(options.compile, true);
+    const { options, argv } = parse(["-OE", "-Ilib", "-I", "spec", "-rjson", "file.rb", "arg"]);
     assert.equal(options.skip_opal_require, true);
     assert.equal(options.no_exit, true);
     assert.deepEqual(options.load_paths, ["lib", "spec"]);
@@ -409,6 +408,11 @@ describe("options", () => {
     // the --irb leftover of opal-repl is gone: IRB compiles with irb: true
     // in-process (opal-parser's Kernel#eval), the CLI never needed the flag
     assert.throws(() => parse(["--irb"]), InvalidOption);
+    // -c/--compile are gone: exe/opal only compiles. --compile is now just
+    // a prefix abbreviation of --compile-to-exe (the parser's shape), and
+    // its RUNTIME argument check is what rejects it
+    assert.throws(() => parse(["-c"]), InvalidOption);
+    assert.throws(() => parse(["--compile", "x.rb"]), InvalidOption);
   });
 
   test("-v prints the version and turns on verbose mode", () => {

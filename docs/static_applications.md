@@ -27,7 +27,7 @@ target file `application.rb`, which will be found because it is inside our
 added load path:
 
 ```
-$ opal --compile --no-opal --no-exit -I app -o build.js app/application.rb
+$ opal --no-opal --no-exit -I app -o build.js app/application.rb
 ```
 
 or, from a build script (`build.mjs`, run with `node build.mjs`):

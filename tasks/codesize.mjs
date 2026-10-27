@@ -41,6 +41,14 @@ function opalCommand() {
     : "bundle exec ruby bin/opal";
 }
 
+// The -c era: a ref whose exe/opal still chose between running and
+// compiling needs -c to only compile; once the CLI became compile-only
+// (cli/compile.mjs marks that) the flag is gone and would be an invalid
+// option.
+function compileFlag() {
+  return existsSync(join(ROOT, "lib", "opal", "compiler", "cli", "compile.mjs")) ? "" : "-c";
+}
+
 function stdlibEntry() {
   const libs = readdirSync(join(ROOT, "stdlib"))
     .filter((f) => f.endsWith(".rb"))
@@ -93,7 +101,7 @@ async function measure(label) {
     const out = join(dir, `${bundle.name.replace("/", "_")}.js`);
     writeFileSync(entry, bundle.source);
     console.log(`\n* Building ${bundle.name} with ${label} (${opal})...`);
-    sh(`${opal} --no-cache -c -E -O -D ignore --missing-require ignore ${entry} > ${out}`);
+    sh(`${opal} --no-cache ${compileFlag()} -E -O -D ignore --missing-require ignore ${entry} > ${out}`);
 
     const source = readFileSync(out, "utf8");
     const min = await uglify(source, false);

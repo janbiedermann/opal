@@ -125,7 +125,7 @@ describe("drill runners", () => {
     assert.deepEqual(options.evals, ["puts 1"]);
     assert.equal(options.runner, "node"); // (the nodejs alias, drill's registry)
     assert.throws(() => drillParse(["--runner", "nope"]), InvalidOption);
-    assert.throws(() => drillParse(["-c"]), InvalidOption); // (-c is opal's)
+    assert.throws(() => drillParse(["-c"]), InvalidOption); // (opal's -c is gone too: no exe takes it now)
     // the runner bag and its one shortcut
     assert.deepEqual(drillParse(["--runner-options", '{"port":1234}', "--server-port", "4321", "-e", "x"]).options.runner_options, { port: 4321 });
     assert.equal(drillParse(["--no-source-map", "-e", "x"]).options.no_source_map, true);

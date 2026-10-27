@@ -46,6 +46,10 @@
 
 ### Removed
 
+- `exe/opal`'s `-c`/`--compile`: the compiler only compiles, so the flag
+  chose nothing - `opal app.rb > app.js` is the way to write it, and
+  `--library` no longer implies it. `--compile` now abbreviates to
+  `--compile-to-exe`, as an option parser's prefix matching does
 - `opal-repl`: the `--repl` option, the REPL CLI class, `exe/opal-repl`
   and `stdlib/opal/repl_js.rb` - `exe/irb` replaces them;
   `stdlib/opal-replutils.rb` and `opal/corelib/irb.rb` stay for the

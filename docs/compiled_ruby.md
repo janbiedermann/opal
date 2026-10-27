@@ -194,8 +194,8 @@ Opal.queue(function(Opal) {
 
 **TIP:**
 
-you can see the compiled code with this command: `echo 'puts "foo"' | opal --compile --no-exit --no-opal`
-or, more briefly: `echo 'puts "foo"' | opal -cEO`
+you can see the compiled code with this command: `echo 'puts "foo"' | opal --no-exit --no-opal`
+or, more briefly: `echo 'puts "foo"' | opal -EO`
 
 
 ### Using compiled sources
