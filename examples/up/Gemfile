@@ -1,0 +1,4 @@
+source "https://rubygems.org"
+
+# the only gem the example needs; the command activates it through RubyGems
+gem "rack"
