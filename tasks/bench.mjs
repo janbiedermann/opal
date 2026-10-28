@@ -27,9 +27,10 @@ import { VERSION } from "../lib/opal/compiler/version.mjs";
 const require = createRequire(import.meta.url);
 const BENCH_DIR = join(ROOT, "tmp", "bench");
 const RUNNER_REQUIRES = {
-  nodejs: ["-rnodejs/file"],
-  bun: ["-rnodejs/file"],
-  deno: ["-rdeno/file"],
+  // opal-parser: the code-gen benchmarks (bm_dispatch_code_gen*, vm_eval,
+  // vm_cvar, vm_iclass_super) compile Ruby at run time; boot cost sits
+  // outside the timed BENCH window.
+  nodejs: ["-rnodejs/file", "-ropal-parser"],
   chrome: ["-rheadless_browser/base", "-rheadless_browser/file"],
   firefox: ["-rheadless_browser/base", "-rheadless_browser/file"],
 };
@@ -38,9 +39,12 @@ const RUNNER_REQUIRES = {
 function benchmarksIn(file) {
   const source = readFileSync(join(ROOT, file), "utf8");
   if (extname(file) !== ".yml") return [{ name: basename(file, ".rb"), prelude: "", script: source, loopCount: 1 }];
-  const yaml = require(join(ROOT, "stdlib", "nodejs", "js-yaml-3-6-1.js"));
+  const yaml = require(join(ROOT, "stdlib", "js-yaml-3-6-1.js")); // the benchmark-driver YAML, vendored for stdlib/yaml.rb
   const spec = yaml.safeLoad(source);
-  const loopCount = spec.loop_count || 1;
+  // loop_count may be the YAML 1.1 underscore form (20_000_000) and vendored
+  // js-yaml hands it back as a string; the "BENCH <name> <s> <loops>" line's
+  // parser wants an integer.
+  const loopCount = parseInt(String(spec.loop_count ?? 1).replace(/_/g, ""), 10) || 1;
   let entries = spec.benchmark;
   if (typeof entries === "string") entries = { [basename(file, ".yml")]: entries };
   if (Array.isArray(entries)) entries = Object.fromEntries(entries.map((e) => (typeof e === "string" ? [e, e] : [e.name, e.script])));
@@ -48,20 +52,48 @@ function benchmarksIn(file) {
 }
 
 // A Ruby program timing the benchmarks; prints "BENCH <name> <seconds> <loops>".
+// One benchmark in a file (every .rb script) runs bare at top level, as it
+// would under MRI: its class/method definitions, `undef`s and output
+// redefinitions (so_fannkuch's swallowed puts, so_binary_trees' undef of it,
+// the class-defining bm_dispatch_*/bm_constant_* files) all work, and the
+// BENCH line survives them because $stdout.write is out of their reach.
+// Multiple benchmarks in one file (benchmark-driver YAML entries) need
+// separate scopes, so those get top-level lambdas: legal for definitions
+// unlike a def body (OpalSyntaxError), and those snippets don't undef.
+// The %x{} bodies in the sources are JavaScript and the files carry no magic
+// comment, so the generated script opts backtick_javascript in; the BENCH
+// line starts with a newline so binary-output benchmarks (so_mandelbrot's
+// PGM image) can't glue it onto their last line.
 function program(benchmarks) {
-  return benchmarks.map((b, i) => `
-def __bench_${i}
+  const timed = (b) => b.loopCount === 1 ? b.script : `${b.loopCount}.times do |__bmdv_i|\n${b.script}\nend`;
+  const benchLine = (b) => `$stdout.write "\\nBENCH #{${JSON.stringify(b.name)}} #{Process.clock_gettime(Process::CLOCK_MONOTONIC) - __t} ${b.loopCount}\\n"`;
+  const body = benchmarks.length === 1
+    ? `${benchmarks[0].prelude}\n__t = Process.clock_gettime(Process::CLOCK_MONOTONIC)\n${timed(benchmarks[0])}\n${benchLine(benchmarks[0])}`
+    : benchmarks.map((b) => `
+-> {
 ${b.prelude}
 __t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-${b.loopCount === 1 ? b.script : `${b.loopCount}.times do\n${b.script}\nend`}
-puts "BENCH #{${JSON.stringify(b.name)}} #{Process.clock_gettime(Process::CLOCK_MONOTONIC) - __t} ${b.loopCount}"
-end
-__bench_${i}
+${timed(b)}
+${benchLine(b)}
+}.call
 `).join("\n");
+  return "# backtick_javascript: true\n" + body;
 }
 
 function runBenchmarks(file, engine) {
-  const benchmarks = benchmarksIn(file);
+  let benchmarks = benchmarksIn(file);
+  if (engine === "ruby") {
+    // To MRI a %x{} body is a shell command, not JavaScript: the
+    // x-string benchmarks (bm_call_overhead's js_funcall ran one
+    // `sh -c testing(...)` per iteration) cannot run there at all.
+    // Catch both spellings: backticks and %x{}/%x[].
+    const xString = /(`|%x[[({<])/;
+    const runnable = benchmarks.filter((b) => !xString.test(`${b.prelude}\n${b.script}`));
+    if (runnable.length < benchmarks.length)
+      process.stderr.write(`Skipping ${benchmarks.length - runnable.length} benchmark(s) with Opal x-strings on ruby: ${file}\n`);
+    benchmarks = runnable;
+    if (!benchmarks.length) return [];
+  }
   mkdirSync(BENCH_DIR, { recursive: true });
   const script = join(BENCH_DIR, "script.rb");
   writeFileSync(script, program(benchmarks));
@@ -72,7 +104,11 @@ function runBenchmarks(file, engine) {
   const result = spawnSync(cmd[0], cmd[1], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28 });
   const out = (result.stdout || "") + (result.stderr || "");
   const results = [...out.matchAll(/^BENCH (.+) (\S+) (\d+)$/gm)].map((m) => ({ name: m[1], seconds: parseFloat(m[2]), loops: parseInt(m[3], 10) }));
-  if (results.length < benchmarks.length) process.stderr.write(`ERROR in ${file} (${engine}):\n${out.split("\n").slice(-10).join("\n")}\n`);
+  if (results.length < benchmarks.length) {
+    const lines = out.split("\n");
+    const shown = lines.length > 20 ? [...lines.slice(0, 10), "  ...", ...lines.slice(-10)] : lines;
+    process.stderr.write(`ERROR in ${file} (${engine}):\n${shown.join("\n")}\n`);
+  }
   return results;
 }
 

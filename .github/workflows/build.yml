@@ -31,12 +31,6 @@ jobs:
             # the Firefox runner uses WebDriver BiDi (Firefox >= 112)
             firefox: 'latest'
             command: xvfb-run node tasks/test.mjs -R firefox mspec
-          - name: mspec-bun
-            bun: true
-            command: node tasks/test.mjs -R bun mspec
-          - name: mspec-deno
-            deno: true
-            command: node tasks/test.mjs -R deno mspec
           - name: minitest-chrome
             command: node tasks/test.mjs -R chrome minitest_cruby
           - name: minitest-strict-mode
@@ -78,12 +72,6 @@ jobs:
     runs-on: ${{ matrix.combo.os || 'ubuntu-latest' }}
     continue-on-error: ${{ matrix.combo.permissive || false }}
     steps:
-      - if: ${{ matrix.combo.bun }}
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.1.30
-      - if: ${{ matrix.combo.deno }}
-        uses: denoland/setup-deno@v2
       - if: ${{ matrix.combo.firefox }}
         id: setup-firefox
         uses: browser-actions/setup-firefox@latest

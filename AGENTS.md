@@ -235,6 +235,22 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   ASCII-with-a-surrogate-pair-last-character (`𠀀`, U+20000) strings of 1,
   5, 25 and 125 characters; the benchmark is
   `benchmark/string-performance.rb`, `--methods=`/`--lengths=` limit the run).
+- The benchmark driver `tasks/bench.mjs` times whole benchmark files by
+  splicing them into `tmp/bench/script.rb`: a single-benchmark file (every
+  `.rb` script) runs bare at top level, because the corpus is full of
+  top-level class definitions and of output-swallowing `def puts` /
+  `undef puts` — illegal in a def body (OpalSyntaxError) and a crash inside
+  a lambda (`Opal.udef': undefined '$puts`). Only multi-entry
+  benchmark-driver ymls get a top-level lambda per entry. The timing line
+  goes through `$stdout.write "\nBENCH ..."`: a redefined `puts` would eat
+  the plain `puts`, and so_mandelbrot's binary PGM output glues the line
+  onto its unterminated last line. The yml parses with the vendored
+  `stdlib/js-yaml-3-6-1.js` (`safeLoad`) — the stdlib/nodejs/ copy died
+  with the retired platform drivers, and npm's js-yaml 4 renamed safeLoad
+  to load. YAML 1.1 `loop_count: 20_000_000` arrives as an underscore
+  string: normalize it, the `^BENCH .* (\d+)$` report regex rejects it.
+  Code-gen benchmarks (bm_dispatch_code_gen*, vm_eval, vm_cvar,
+  vm_iclass_super) need `-ropal-parser` in the runner's requires.
 - `node tasks/ruby.mjs` (`npm run build-ruby`) builds the `ruby` command
   (lib/opal/exe/ruby.rb) into exe/ruby (terser-minified, reproducible): a
   standalone Node program bundling opal, opal-parser and the whole stdlib

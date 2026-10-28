@@ -52,7 +52,7 @@ test/cruby/benchmark/enum_lazy_grep_v_50.rb
 test/cruby/benchmark/enum_lazy_uniq_100.rb
 test/cruby/benchmark/enum_lazy_uniq_20.rb
 test/cruby/benchmark/enum_lazy_uniq_50.rb
-test/cruby/benchmark/enum_lazy_zip.yml
+# ERROR "`force': undefined method `force' for Array (NoMethodError): Enumerator::Lazy#force isn't implemented" test/cruby/benchmark/enum_lazy_zip.yml
 test/cruby/benchmark/enum_tally.yml
 # ERROR "`method_missing_stub': undefined method `src' for #<ERB:0x38> (NoMethodError)" test/cruby/benchmark/erb_render.yml
 # ERROR "`const_missing': uninitialized constant Fiber (NameError)" test/cruby/benchmark/fiber_chain.yml
@@ -62,14 +62,14 @@ test/cruby/benchmark/enum_tally.yml
 test/cruby/benchmark/float_methods.yml
 test/cruby/benchmark/float_neg_posi.yml
 test/cruby/benchmark/float_to_s.yml
-test/cruby/benchmark/gc/aobench.rb
-test/cruby/benchmark/gc/binary_trees.rb
-test/cruby/benchmark/gc/gcbench.rb
+# ERROR "require_relative '../app_aobench' of an extension-less sibling: Opal.platform.load_file cannot resolve it" test/cruby/benchmark/gc/aobench.rb
+# ERROR "require_relative '../so_binary_trees' of an extension-less sibling: Opal.platform.load_file cannot resolve it" test/cruby/benchmark/gc/binary_trees.rb
+# ERROR "`Opal.type_error': no implicit conversion of NilClass into String (TypeError): it writes and load's a generated script" test/cruby/benchmark/gc/gcbench.rb
 test/cruby/benchmark/gc/hash1.rb
 test/cruby/benchmark/gc/hash2.rb
 test/cruby/benchmark/gc/null.rb
-test/cruby/benchmark/gc/pentomino.rb
-test/cruby/benchmark/gc/rdoc.rb
+# ERROR "require_relative '../app_pentomino' of an extension-less sibling: Opal.platform.load_file cannot resolve it" test/cruby/benchmark/gc/pentomino.rb
+# ERROR "file 'rdoc/rdoc' cannot be loaded: rdoc isn't vendored" test/cruby/benchmark/gc/rdoc.rb
 test/cruby/benchmark/gc/redblack.rb
 test/cruby/benchmark/gc/ring.rb
 test/cruby/benchmark/hash_aref_array.rb
@@ -140,12 +140,7 @@ test/cruby/benchmark/method_bind_call.yml
 # ERROR "" test/cruby/benchmark/mjit_exec_jt2jt.yml
 # ERROR "" test/cruby/benchmark/mjit_exec_vm2jt.yml
 # ERROR "" test/cruby/benchmark/mjit_exec_vm2vm.yml
-test/cruby/benchmark/mjit_exivar.yml
-test/cruby/benchmark/mjit_integer.yml
-test/cruby/benchmark/mjit_kernel.yml
-test/cruby/benchmark/mjit_leave.yml
 # ERROR "" test/cruby/benchmark/mjit_opt_cc_insns.yml
-test/cruby/benchmark/mjit_struct_aref.yml
 # ERROR "" test/cruby/benchmark/nilclass.yml
 # ERROR "" test/cruby/benchmark/nil_p.yml
 # ERROR "" test/cruby/benchmark/numeric_methods.yml
@@ -162,7 +157,7 @@ test/cruby/benchmark/range_last.yml
 test/cruby/benchmark/securerandom.rb
 test/cruby/benchmark/so_ackermann.rb
 test/cruby/benchmark/so_array.rb
-# ERROR "Cannot read properties of undefined (reading '$puts') (Exception)" test/cruby/benchmark/so_binary_trees.rb
+# ERROR "`Opal.udef': Cannot read properties of undefined (reading '$puts'): top-level `undef puts` isn't supported" test/cruby/benchmark/so_binary_trees.rb
 # ERROR "String#<< not supported. Mutable String methods are not supported in Opal. (NotImplementedError)" test/cruby/benchmark/so_concatenate.rb
 # ERROR "`Opal.type_error': no implicit conversion of NilClass into String (TypeError)" test/cruby/benchmark/so_count_words.yml
 test/cruby/benchmark/so_exception.rb
@@ -196,14 +191,14 @@ test/cruby/benchmark/string_split.yml
 test/cruby/benchmark/string_swapcase.yml
 # ERROR taking too long test/cruby/benchmark/string_upcase.yml
 # ERROR "" test/cruby/benchmark/time_at.yml
-test/cruby/benchmark/time_new.yml
+# ERROR "`Opal.type_error': no implicit conversion of Hash into Integer (TypeError)" test/cruby/benchmark/time_new.yml
 # ERROR "" test/cruby/benchmark/time_parse.yml
 # ERROR "" test/cruby/benchmark/time_strptime.yml
 # ERROR "`method_missing_stub': undefined method `subsec' for 2022-11-01 03:01:27 +0100 (NoMethodError)" test/cruby/benchmark/time_subsec.rb
 # ERROR "" test/cruby/benchmark/vm_array.yml
 test/cruby/benchmark/vm_attr_ivar.yml
 test/cruby/benchmark/vm_attr_ivar_set.yml
-test/cruby/benchmark/vm_backtrace.rb
+# ERROR "SyntaxError: not valid JSON - Opal backtrace machinery JSON.parses a binary JS frame when Kernel#caller is overridden (vm_backtrace recursion)" test/cruby/benchmark/vm_backtrace.rb
 # ERROR "" test/cruby/benchmark/vm_bigarray.yml
 test/cruby/benchmark/vm_bighash.yml
 test/cruby/benchmark/vm_block.yml
@@ -217,7 +212,7 @@ test/cruby/benchmark/vm_case_classes.yml
 test/cruby/benchmark/vm_case_lit.yml
 # ERROR taking too long test/cruby/benchmark/vm_clearmethodcache.rb
 test/cruby/benchmark/vm_const.yml
-# ERROR "`raise': You need to provision opal-parser yourself in this environment (RuntimeError)" test/cruby/benchmark/vm_cvar.yml
+test/cruby/benchmark/vm_cvar.yml
 test/cruby/benchmark/vm_defined_method.yml
 test/cruby/benchmark/vm_dstr.yml
 test/cruby/benchmark/vm_dstr_ary.rb
@@ -231,14 +226,14 @@ test/cruby/benchmark/vm_dstr_obj_def.rb
 test/cruby/benchmark/vm_dstr_str.rb
 test/cruby/benchmark/vm_dstr_sym.rb
 test/cruby/benchmark/vm_ensure.yml
-# ERROR "`raise': You need to provision opal-parser yourself in this environment (RuntimeError)" test/cruby/benchmark/vm_eval.yml
+test/cruby/benchmark/vm_eval.yml
 # ERROR "`method_missing_stub': undefined method `disable' for GC (NoMethodError)" test/cruby/benchmark/vm_fiber_allocate.yml
 # ERROR "`const_missing': uninitialized constant Fiber (NameError)" test/cruby/benchmark/vm_fiber_count.yml
 # ERROR "`method_missing_stub': undefined method `disable' for GC (NoMethodError)" test/cruby/benchmark/vm_fiber_reuse.yml
 # ERROR "`const_missing': uninitialized constant Fiber (NameError)" test/cruby/benchmark/vm_fiber_reuse_gc.yml
 # ERROR "`const_missing': uninitialized constant Fiber (NameError)" test/cruby/benchmark/vm_fiber_switch.yml
 test/cruby/benchmark/vm_float_simple.yml
-test/cruby/benchmark/vm_freezestring.yml
+# ERROR "Maximum call stack size exceeded (Exception) in String#toString" test/cruby/benchmark/vm_freezestring.yml
 test/cruby/benchmark/vm_gc.rb
 test/cruby/benchmark/vm_gc_old_full.rb
 test/cruby/benchmark/vm_gc_old_immediate.rb
@@ -251,9 +246,8 @@ test/cruby/benchmark/vm_gc_wb_ary.yml
 test/cruby/benchmark/vm_gc_wb_ary_promoted.yml
 test/cruby/benchmark/vm_gc_wb_obj.yml
 test/cruby/benchmark/vm_gc_wb_obj_promoted.yml
-# ERROR "`raise': You need to provision opal-parser yourself in this environment (RuntimeError)" test/cruby/benchmark/vm_iclass_super.yml
+test/cruby/benchmark/vm_iclass_super.yml
 test/cruby/benchmark/vm_ivar.yml
-test/cruby/benchmark/vm_ivar_init.yml
 test/cruby/benchmark/vm_ivar_of_class.yml
 test/cruby/benchmark/vm_ivar_of_class_set.yml
 test/cruby/benchmark/vm_ivar_set.yml
@@ -320,8 +314,8 @@ benchmark/bm_call_overhead.yml
 benchmark/bm_constant_lookup_big.rb
 benchmark/bm_constant_lookup_small.rb
 benchmark/bm_dispatch_bind_table.rb
-# ERROR "`options': undefined method `compile' for undefined (NoMethodError)" benchmark/bm_dispatch_code_gen.rb
-# ERROR "`options': undefined method `compile' for undefined (NoMethodError)" benchmark/bm_dispatch_code_gen_if.rb
+benchmark/bm_dispatch_code_gen.rb
+benchmark/bm_dispatch_code_gen_if.rb
 benchmark/bm_dispatch_hardcoded.rb
 benchmark/bm_dispatch_send.rb
 benchmark/bm_dispatch_send_table.rb
