@@ -50,6 +50,12 @@
   chose nothing - `opal app.rb > app.js` is the way to write it, and
   `--library` no longer implies it. `--compile` now abbreviates to
   `--compile-to-exe`, as an option parser's prefix matching does
+- `exe/opal-build`: `exe/opal -L -r LIB` builds a library with its
+  dependencies the same way (`-s -r -o -I` are the same flags, and `--gem`
+  works where the Node.js opal-build only warned) - and the output is a
+  better preload bundle: -L registers the library as a module and marks it
+  loaded, while opal-build left it raw code, so a later `require` found it
+  and recompiled
 - `opal-repl`: the `--repl` option, the REPL CLI class, `exe/opal-repl`
   and `stdlib/opal/repl_js.rb` - `exe/irb` replaces them;
   `stdlib/opal-replutils.rb` and `opal/corelib/irb.rb` stay for the

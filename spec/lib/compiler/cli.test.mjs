@@ -156,6 +156,18 @@ describe("CLI", () => {
     assert.throws(() => new CLI({ lib_only: true, skip_opal_require: true, no_exit: true }), /no libraries to compile/);
   });
 
+  test("lib_only builds a library as a loaded module", async () => {
+    // (what exe/opal-build used to answer, and better: -L -r LIB compiles LIB
+    // into the boot index as a registered module, so a bundle loaded before
+    // the program answers a later `require "LIB"` without recompiling)
+    const dir = mkdtempSync(join(tmpdir(), "opal-libonly-"));
+    writeFileSync(join(dir, "greet.rb"), "require 'greet_dep'\nmodule Greet\nend\n");
+    writeFileSync(join(dir, "greet_dep.rb"), "module GreetDep\nend\n");
+    const { output } = await outputOf({ lib_only: true, requires: ["greet"], load_paths: [dir] });
+    assert.ok(output.includes('Opal.modules["greet"]'), "the library itself is registered");
+    assert.ok(output.includes('Opal.modules["greet_dep"]'), "and its dependencies");
+  });
+
   test("compiles one or many evals, in order", async () => {
     assert.ok((await compile({ evals: ['puts "hello"'] })).output.includes('.$puts("hello")'));
     const { output } = await compile({ evals: ['puts "hello"', 'puts "ciao"'] });
