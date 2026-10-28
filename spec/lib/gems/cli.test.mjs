@@ -541,7 +541,7 @@ describe("the gem command", () => {
       const js = join(DIR, `gem_probe_${probeN}.js`);
       probeN++;
       writeFileSync(src, source);
-      const build = spawnSync(process.execPath, [OPAL, ...gemArgs, "-c", "-o", js, src], { cwd: DIR, env: env({}), encoding: "utf8" });
+      const build = spawnSync(process.execPath, [OPAL, ...gemArgs, "-o", js, src], { cwd: DIR, env: env({}), encoding: "utf8" });
       const program = spawnSync(process.execPath, [js], { cwd: DIR, encoding: "utf8" });
       return { out: program.stdout, err: `${build.stderr}${program.stderr}`, status: program.status, build };
     };

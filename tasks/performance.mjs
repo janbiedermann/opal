@@ -106,6 +106,9 @@ function stat(name) {
   // after - and drill is a build output, so drill-era refs build it first
   const opal = !existsSync(join(ROOT, "bin", "opal")) ? "node exe/opal"
     : readFileSync(join(ROOT, "bin", "opal"), "utf8").startsWith("#!/usr/bin/env node") ? "node bin/opal" : "bundle exec ruby bin/opal";
+  // (-c only for refs whose exe/opal could still run: once the CLI is
+  // compile-only, marked by cli/compile.mjs, the flag is an invalid option)
+  const compileFlag = existsSync(join(ROOT, "lib", "opal", "compiler", "cli", "compile.mjs")) ? "" : "-c";
   let runCli = opal;
   if (existsSync(join(ROOT, "lib", "opal", "drill"))) {
     sh("node tasks/drill.mjs");
@@ -115,7 +118,7 @@ function stat(name) {
   sh(`${runCli} tasks/performance/optimization_status.rb > tmp/performance/optstatus_${name}`, { env: { ...process.env, NODE_OPTS: "--allow-natives-syntax" } });
 
   console.log(`\n* Building AsciiDoctor with ${name}...`);
-  const build = `${opal} --no-cache -c -Itmp/performance/asciidoctor/lib -Itmp/performance/asciidoctor.js/packages/core/lib -sconcurrent/map -sslim/include tmp/performance/asciidoctor_test.rb > tmp/performance/asciidoctor_test.js`;
+  const build = `${opal} --no-cache ${compileFlag} -Itmp/performance/asciidoctor/lib -Itmp/performance/asciidoctor.js/packages/core/lib -sconcurrent/map -sslim/include tmp/performance/asciidoctor_test.rb > tmp/performance/asciidoctor_test.js`;
   const compileTime = new Timing(7, () => sh(build));
 
   console.log(`\n* Running AsciiDoctor with ${name}...`);

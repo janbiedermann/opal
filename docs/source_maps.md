@@ -8,9 +8,9 @@ Source maps are available on most environments we support.
 default:
 
 ```
-$ opal --compile app.rb > app.js           # with an embedded source map
-$ opal --compile --no-source-map app.rb    # without
-$ opal --compile -P app.js.map app.rb      # also writes the map to a file
+$ opal app.rb > app.js                    # with an embedded source map
+$ opal --no-source-map app.rb             # without
+$ opal -P app.js.map app.rb               # also writes the map to a file
 ```
 
 When running code (`drill app.rb`, the default nodejs runner, or `-R chrome`

@@ -24,7 +24,7 @@ $ exe/ruby -e "[1, 2, 3].each { |a| puts a }"
 1
 2
 3
-$ exe/opal --compile app.rb > app.js
+$ exe/opal app.rb > app.js
 ```
 
 ## Getting Started with Opal

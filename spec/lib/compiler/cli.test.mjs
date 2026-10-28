@@ -1,5 +1,7 @@
-// The JS CLI (lib/opal/compiler/cli). Ported from spec/lib/cli_spec.rb,
-// cli_runners_spec.rb, cli_runners/server_spec.rb and simple_server_spec.rb.
+// The JS CLI (lib/opal/compiler/cli). Ported from spec/lib/cli_spec.rb and
+// the compile-side parts of cli_runners_spec.rb; the runner cases (the
+// server app, the browser runners) live in spec/lib/drill since the
+// exe/opal / exe/drill split.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
@@ -8,9 +10,6 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { CLI } from "../../../lib/opal/compiler/cli/cli.mjs";
 import { parseOptions, InvalidOption, helpText } from "../../../lib/opal/compiler/cli/options.mjs";
-import { DRILL_OPTIONS } from "../../../lib/opal/drill/options.mjs";
-import { SimpleServer } from "../../../lib/opal/drill/runners/server.mjs";
-import { Builder } from "../../../lib/opal/compiler/builder/builder.mjs";
 import { OPAL_ROOT } from "../../../lib/opal/compiler/paths.mjs";
 import { VERSION } from "../../../lib/opal/compiler/version.mjs";
 import { seaConfig, seaUnsupported, seaBuildSupported } from "../../../lib/opal/compiler/cli/exe_compiler.mjs";
@@ -35,7 +34,7 @@ async function outputOf(options) {
   return { output: stdout.text, errors: stderr.text, status, cli };
 }
 
-const compile = (options) => outputOf({ runner: "compiler", skip_opal_require: true, no_exit: true, ...options });
+const compile = (options) => outputOf({ skip_opal_require: true, no_exit: true, ...options });
 
 describe("CLI", () => {
   test("compiles a file given as the argument", async () => {
@@ -44,9 +43,9 @@ describe("CLI", () => {
   });
 
   test("a Node.js executable gets Node.js's platform and no source map", () => {
-    const cli = new CLI({ exe_type: "node", runner: "compiler", evals: ["puts 1"], requires: ["set"] });
+    const cli = new CLI({ exe_type: "node", evals: ["puts 1"], requires: ["set"] });
     assert.deepEqual(cli.requires, ["opal", "nodejs", "set"]);
-    assert.equal(cli.runnerOptions.no_source_map, true);
+    assert.equal(cli.noSourceMap, true);
     assert.deepEqual(new CLI({ evals: ["puts 1"] }).requires, ["opal"]);
     // (a startup snapshot, else the code cache, goes into the executable;
     // no warning on every start)
@@ -68,7 +67,7 @@ describe("CLI", () => {
       assert.match(seaUnsupported(join(dir, "missing"), "22.0.0"), /can't be read/);
       // the CLI checks before compiling (with the Node.js running it)
       if (seaUnsupported()) {
-        const { status, errors } = await outputOf({ exe_type: "node", runner: "compiler", evals: ["puts 1"], output: join(dir, "app") });
+        const { status, errors } = await outputOf({ exe_type: "node", evals: ["puts 1"], output: join(dir, "app") });
         assert.equal(status, 69);
         assert.match(errors, /--compile-to-exe node needs a Node\.js that supports single executable applications/);
         assert.equal(existsSync(join(dir, "app")), false);
@@ -107,7 +106,7 @@ describe("CLI", () => {
       writeFileSync(join(dir, "b.txt"), "");
       const program = join(dir, "program.js");
       // (the source arrives through stdin: -e belongs to drill now)
-      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-c", "-o", program], { encoding: "utf8", input: 'p Dir.glob("*.{rb,txt}").sort' });
+      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-o", program], { encoding: "utf8", input: 'p Dir.glob("*.{rb,txt}").sort' });
       assert.equal(build.status, 0, build.stderr);
       const npm = bundleNpmPackages(readFileSync(program, "utf8"), { cwd: dir, nodePath: "" });
       assert.deepEqual([npm.packages, npm.missing], [[], []]);
@@ -128,7 +127,7 @@ describe("CLI", () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-nodejs-platform-"));
     try {
       const out = join(dir, "program.js");
-      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-c", "-o", out], { encoding: "utf8", input: "puts ARGV.inspect" });
+      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-o", out], { encoding: "utf8", input: "puts ARGV.inspect" });
       assert.equal(build.status, 0, build.stderr);
       const env = { ...process.env };
       delete env.NODE_PATH;
@@ -152,9 +151,21 @@ describe("CLI", () => {
   });
 
   test("compiles only the libraries with lib_only", async () => {
-    const { output } = await outputOf({ lib_only: true, runner: "compiler", no_exit: true });
+    const { output } = await outputOf({ lib_only: true, no_exit: true });
     assert.ok(output.length > 1000);
-    assert.throws(() => new CLI({ lib_only: true, runner: "compiler", skip_opal_require: true, no_exit: true }), /no libraries to compile/);
+    assert.throws(() => new CLI({ lib_only: true, skip_opal_require: true, no_exit: true }), /no libraries to compile/);
+  });
+
+  test("lib_only builds a library as a loaded module", async () => {
+    // (what exe/opal-build used to answer, and better: -L -r LIB compiles LIB
+    // into the boot index as a registered module, so a bundle loaded before
+    // the program answers a later `require "LIB"` without recompiling)
+    const dir = mkdtempSync(join(tmpdir(), "opal-libonly-"));
+    writeFileSync(join(dir, "greet.rb"), "require 'greet_dep'\nmodule Greet\nend\n");
+    writeFileSync(join(dir, "greet_dep.rb"), "module GreetDep\nend\n");
+    const { output } = await outputOf({ lib_only: true, requires: ["greet"], load_paths: [dir] });
+    assert.ok(output.includes('Opal.modules["greet"]'), "the library itself is registered");
+    assert.ok(output.includes('Opal.modules["greet_dep"]'), "and its dependencies");
   });
 
   test("compiles one or many evals, in order", async () => {
@@ -191,11 +202,11 @@ describe("CLI", () => {
     assert.ok(errors.includes("--gem ast"));
   });
 
-  test("outputs the compiled javascript with the compiler runner, and a map file", async () => {
+  test("outputs the compiled javascript, and a map file", async () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-map-"));
     try {
       const mapFile = join(dir, "file.map");
-      const { output } = await outputOf({ runner: "compiler", evals: ["puts 2342"], skip_opal_require: true, runner_options: { map_file: mapFile } });
+      const { output } = await outputOf({ evals: ["puts 2342"], skip_opal_require: true, map_file: mapFile });
       assert.ok(output.includes(".$puts(2342)"));
       assert.ok(!output.includes("2342\n"));
       assert.ok(readFileSync(mapFile, "utf8").includes('"version":3'));
@@ -228,7 +239,7 @@ describe("CLI", () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-min-"));
     try {
       const out = join(dir, "out.js");
-      await outputOf({ runner: "compiler", evals: ["puts 42"], minify: true, mangle: true, output: out });
+      await outputOf({ evals: ["puts 42"], minify: true, mangle: true, output: out });
       const run = spawnSync(process.execPath, [out], { encoding: "utf8" });
       assert.equal(run.stdout, "42\n");
       assert.equal(run.status, 0);
@@ -240,7 +251,7 @@ describe("CLI", () => {
   test("--minify with --directory fails", async () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-dir-min-"));
     try {
-      const { status, errors } = await outputOf({ runner: "compiler", evals: ["puts 1"], directory: true, output: dir, minify: true, skip_opal_require: true });
+      const { status, errors } = await outputOf({ evals: ["puts 1"], directory: true, output: dir, minify: true, skip_opal_require: true });
       assert.equal(status, 64);
       assert.match(errors, /--minify and --mangle don't apply/);
     } finally {
@@ -251,7 +262,7 @@ describe("CLI", () => {
   test("builds a directory", async () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-dir-"));
     try {
-      await outputOf({ runner: "compiler", evals: ["puts 1"], directory: true, output: dir, skip_opal_require: true });
+      await outputOf({ evals: ["puts 1"], directory: true, output: dir, skip_opal_require: true });
       assert.ok(existsSync(join(dir, "index.js")));
       assert.ok(existsSync(join(dir, "opal", VERSION_MAJOR_MINOR, "-e.js")));
     } finally {
@@ -283,7 +294,7 @@ describe("CLI", () => {
   });
 
   test("applies DCE and enables fragment caching", async () => {
-    const cli = new CLI({ dce: ["const"], runner: "compiler", evals: ["puts :hi"], no_exit: true, skip_opal_require: true });
+    const cli = new CLI({ dce: ["const"], evals: ["puts :hi"], no_exit: true, skip_opal_require: true });
     const builder = cli.createBuilder();
     assert.deepEqual(builder.dce, ["const"]);
     assert.equal(builder.compilerOptions.cache_fragments, true);
@@ -303,6 +314,9 @@ describe("CLI", () => {
 
   test("rejects unknown options", () => {
     assert.throws(() => new CLI({ evals: [""], bogus: 1 }), /unknown options: bogus/);
+    // the runner choice and the registry left the compiler with the exe
+    // split (exe/drill owns both) - opal's CLI knows neither key
+    assert.throws(() => new CLI({ evals: [""], runner: "nodejs", runners: {} }), /unknown options: runner/);
   });
 });
 
@@ -310,7 +324,7 @@ describe("exe/opal", () => {
   const run = (args, input) => spawnSync(process.execPath, [EXE, ...args], { encoding: "utf8", input, env: { ...process.env, OPAL_CACHE_DISABLE: "1" } });
 
   test("compiles the provided source from stdin", () => {
-    assert.ok(run(["--no-source-map", "-c", "-E", "-O"], "puts 123\n").stdout.includes("self.$puts(123)"));
+    assert.ok(run(["--no-source-map", "-E", "-O"], "puts 123\n").stdout.includes("self.$puts(123)"));
   });
 
   test("compiles a file given as the argument (it no longer runs)", () => {
@@ -319,7 +333,7 @@ describe("exe/opal", () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-compile-only-"));
     try {
       const out = join(dir, "app.js");
-      const compiled = run(["--no-source-map", "-c", "-E", "-O", "-o", out, FILE]);
+      const compiled = run(["--no-source-map", "-E", "-O", "-o", out, FILE]);
       assert.equal(compiled.status, 0, compiled.stderr);
       assert.ok(readFileSync(out, "utf8").includes('.$puts("hi from opal!")'));
     } finally {
@@ -357,8 +371,7 @@ describe("options", () => {
   };
 
   test("parses clustered short flags and attached arguments", () => {
-    const { options, argv } = parse(["-cOE", "-Ilib", "-I", "spec", "-rjson", "file.rb", "arg"]);
-    assert.equal(options.runner, "compiler");
+    const { options, argv } = parse(["-OE", "-Ilib", "-I", "spec", "-rjson", "file.rb", "arg"]);
     assert.equal(options.skip_opal_require, true);
     assert.equal(options.no_exit, true);
     assert.deepEqual(options.load_paths, ["lib", "spec"]);
@@ -369,7 +382,7 @@ describe("options", () => {
   test("parses long options with = or a separate argument, and abbreviations", () => {
     const { options } = parse(["--output=x.js", "--no-source", "--missing-require", "warning"]);
     assert.equal(options.output, "x.js");
-    assert.equal(options.runner_options.no_source_map, true);
+    assert.equal(options.no_source_map, true);
     assert.equal(options.missing_require_severity, "warning");
   });
 
@@ -407,6 +420,11 @@ describe("options", () => {
     // the --irb leftover of opal-repl is gone: IRB compiles with irb: true
     // in-process (opal-parser's Kernel#eval), the CLI never needed the flag
     assert.throws(() => parse(["--irb"]), InvalidOption);
+    // -c/--compile are gone: exe/opal only compiles. --compile is now just
+    // a prefix abbreviation of --compile-to-exe (the parser's shape), and
+    // its RUNTIME argument check is what rejects it
+    assert.throws(() => parse(["-c"]), InvalidOption);
+    assert.throws(() => parse(["--compile", "x.rb"]), InvalidOption);
   });
 
   test("-v prints the version and turns on verbose mode", () => {
@@ -422,82 +440,5 @@ describe("options", () => {
     for (const flag of ["--compile-to-exe RUNTIME", "--dce [OPTIONS]", "--plugin MODULE", "--sexp"]) assert.ok(help.includes(flag), flag);
     // and not the ones drill owns:
     for (const gone of ["--eval SOURCE", "--runner RUNNER", "--server-port PORT"]) assert.ok(!help.includes(gone), gone);
-  });
-
-  test("drill's table carries the run options opal dropped", () => {
-    const drillParse = (args) => parseOptions(args, { out: () => {}, err: () => {}, exit: (s) => { throw s; } }, DRILL_OPTIONS);
-    const { options } = drillParse(["-e", "puts 1", "-R", "node"]);
-    assert.deepEqual(options.evals, ["puts 1"]);
-    assert.equal(options.runner, "node"); // (the nodejs alias, drill's registry)
-    assert.throws(() => drillParse(["--runner", "nope"]), InvalidOption);
-    assert.throws(() => drillParse(["-c"]), InvalidOption); // (-c is opal's)
-  });
-});
-
-describe("SimpleServer", () => {
-  for (const [directory, esm] of [[false, false], [true, true]]) {
-    describe(directory ? "in directory, ESM mode" : "in non-directory, non-ESM mode", () => {
-      const ext = esm ? "mjs" : "js";
-      const sub = (name) => (directory ? `/opal/${VERSION_MAJOR_MINOR}/${name}.mjs` : "");
-      const builderFor = (setup) => () => {
-        const builder = new Builder({ compilerOptions: { directory, esm } });
-        setup(builder);
-        return builder;
-      };
-      const server = (opts = {}) => new SimpleServer({ main: "console", builder: builderFor((b) => b.build("console")), ...opts });
-
-      test("serves opal assets", () => {
-        const [status, , body] = server().call(`/assets/console.${ext}${sub("console")}`);
-        assert.equal(status, 200);
-        assert.ok(body.includes('self["native"].trace()'));
-      });
-
-      test("serves the index for all non opal paths", () => {
-        for (const path of ["/", "/foo", "/foo/bar/baz"]) {
-          const [, headers, body] = server().call(path);
-          assert.ok(body.includes("<html>"));
-          assert.ok(body.includes(`src="/assets/console.${ext}${directory ? "/index.mjs" : ""}"`));
-          assert.equal(body.includes('type="module"'), esm);
-          assert.equal(headers["content-type"], "text/html");
-        }
-      });
-
-      test("serves the source map", () => {
-        const app = server();
-        const [, , body] = app.call(`/assets/console.${ext}${sub("console")}`);
-        if (directory) {
-          assert.ok(body.includes("\n//# sourceMappingURL=./console.map"));
-          const [, , map] = app.call(`/assets/console.mjs/opal/${VERSION_MAJOR_MINOR}/console.map`);
-          assert.ok(map.includes("../../opal/src"));
-          assert.ok(map.includes("console.rb"));
-        } else {
-          assert.ok(body.includes("\n//# sourceMappingURL=data:application/json;base64,"));
-        }
-      });
-
-      test("takes a prefix option", () => {
-        for (const prefix of ["foo", "/foo"]) {
-          const [, , body] = server({ prefix }).call(`/foo/console.${ext}${sub("console")}`);
-          assert.ok(body.includes('self["native"].trace()'));
-        }
-      });
-
-      test("supports a custom builder (instance or function)", () => {
-        const setup = (b) => { b.build("console"); b.buildStr("1312312313", "(test)"); };
-        const instance = new Builder({ compilerOptions: { directory, esm } });
-        setup(instance);
-        for (const builder of [instance, builderFor(setup)]) {
-          const app = new SimpleServer({ main: "console", builder });
-          assert.ok(app.call(`/assets/console.${ext}${sub("console")}`)[2].includes('self["native"].trace()'));
-          assert.ok(app.call(`/assets/console.${ext}${sub("(test)")}`)[2].includes("1312312313"));
-        }
-      });
-    });
-  }
-
-  test("builds the requested path by default", () => {
-    const app = new SimpleServer({ main: "opal_file" });
-    app.appendPath(FIXTURES);
-    assert.ok(app.call("/assets/opal_file.js")[2].includes('.$puts("hi from opal!")'));
   });
 });

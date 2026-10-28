@@ -6,7 +6,7 @@
 // LSP.md §5) - the whole static ESM graph inlined into one classic script
 // by the builder's esm_linker, then minified with terser - mangle only,
 // compress off: the build is ~2x faster for ~1% more bytes (AGENTS.md).
-// One relocatable file: no checkout paths baked (the lsp_cli suite pins
+// One relocatable file: no checkout paths baked (the lsp suite pins
 // that).
 //
 // Mangle-only terser keeps console.* (the compress pass used to drop it):
