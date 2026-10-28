@@ -95,7 +95,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.combo.node || env.DEFAULT_NODE }}
-      - run: node bin/git-submodule-fast-install
+      - run: node tasks/git-submodule-fast-install.mjs
       - uses: actions/cache@v4
         with:
           path: ./node_modules

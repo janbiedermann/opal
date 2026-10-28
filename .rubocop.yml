@@ -10,8 +10,6 @@ AllCops:
   NewCops: disable
   SuggestExtensions: false
   Exclude:
-    - CHANGELOG.md
-    - CONDUCT.md
     - CONTRIBUTING.md
     - Gemfile/**/*
     - Gemfile.lock

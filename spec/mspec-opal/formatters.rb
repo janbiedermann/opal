@@ -204,7 +204,7 @@ module InvertedFormatter
     super
   end
 
-  # The filtered examples that pass (for bin/remove-filters).
+  # The filtered examples that pass (for tasks/remove-filters.mjs).
   def print_expected_failures
     puts "\n\nExpected #{@actually_passing.size} examples to fail:\n"
     @actually_passing.each_with_index do |example, idx|

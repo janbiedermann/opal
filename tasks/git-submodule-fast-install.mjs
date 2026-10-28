@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Installs the git submodules from GitHub zip archives of their commits
 // (faster than cloning, e.g. on CI), then runs `git submodule init`.
-const { execSync, execFileSync } = require("node:child_process");
-const { existsSync, mkdirSync, rmSync, readdirSync, renameSync } = require("node:fs");
-const { dirname, join } = require("node:path");
+// (tasks/setup.mjs is the plain `git submodule update --init` path.)
+import { execSync, execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, readdirSync, renameSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { ROOT } from "./testing/common.mjs";
 
 const run = (cmd, args) => {
   console.log(`== command: ${[cmd, ...args].join(" ")}`);
   execFileSync(cmd, args, { stdio: "inherit" });
 };
 
-process.chdir(join(__dirname, ".."));
+process.chdir(ROOT);
 mkdirSync("tmp", { recursive: true });
 try {
   execSync("git submodule --quiet deinit --all -f", { stdio: "ignore" });
