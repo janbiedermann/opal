@@ -234,8 +234,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   ASCII, Japanese, ASCII-with-a-Japanese-last-character and
   ASCII-with-a-surrogate-pair-last-character (`𠀀`, U+20000) strings of 1,
   5, 25 and 125 characters; the benchmark is
-  `benchmark/string-performance.rb`, `--methods=`/`--lengths=` limit the run),
-  `node tasks/release.mjs` (changelog, release preparation).
+  `benchmark/string-performance.rb`, `--methods=`/`--lengths=` limit the run).
 - `node tasks/ruby.mjs` (`npm run build-ruby`) builds the `ruby` command
   (lib/opal/exe/ruby.rb) into exe/ruby (terser-minified, reproducible): a
   standalone Node program bundling opal, opal-parser and the whole stdlib
