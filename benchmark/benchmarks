@@ -316,23 +316,6 @@ test/cruby/benchmark/vm_swap.yml
 test/cruby/benchmark/vm_yield.yml
 test/cruby/benchmark/vm_zsuper.yml
 # Opal Benchmarks
-benchmark/bm_array_flatten.rb
-benchmark/bm_array_intersection_numbers.rb
-benchmark/bm_array_intersection_objects.rb
-benchmark/bm_array_intersection_strings.rb
-benchmark/bm_array_join_ary.rb
-benchmark/bm_array_minus_numbers.rb
-benchmark/bm_array_minus_objects.rb
-benchmark/bm_array_minus_strings.rb
-benchmark/bm_array_union_numbers.rb
-benchmark/bm_array_union_objects.rb
-benchmark/bm_array_union_strings.rb
-benchmark/bm_array_uniq_bang_numbers.rb
-benchmark/bm_array_uniq_bang_objects.rb
-benchmark/bm_array_uniq_bang_strings.rb
-benchmark/bm_array_uniq_numbers.rb
-benchmark/bm_array_uniq_objects.rb
-benchmark/bm_array_uniq_strings.rb
 benchmark/bm_call_overhead.yml
 benchmark/bm_constant_lookup_big.rb
 benchmark/bm_constant_lookup_small.rb
