@@ -20,6 +20,7 @@
     "codesize": "node tasks/codesize.mjs",
     "compiler-gen-fixtures": "node tasks/compiler/update_fixtures.mjs",
     "format-filters": "node tasks/format-filters.mjs",
+    "git-submodule-fast-install": "node tasks/git-submodule-fast-install.mjs",
     "lint": "node tasks/lint.mjs",
     "lsp-gen-index-sources": "node tasks/language-server/update_baked_index.mjs",
     "parser-assemble": "node tasks/parser/assemble.mjs",

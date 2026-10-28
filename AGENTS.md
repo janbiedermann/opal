@@ -175,8 +175,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `spec/filters` (`npm run format-filters` sorts them, `bin/remove-filters`
   removes the ones given on stdin).
 - Tests depend on initialized submodules (`spec/mspec`, `spec/ruby`,
-  `test/cruby`); `node bin/git-submodule-fast-install` fetches them as
-  archives.
+  `test/cruby`); `node tasks/git-submodule-fast-install.mjs` (`npm run
+  git-submodule-fast-install`) fetches them as archives.
 - The compiler fixtures' expected `.js` are generated from the committed
   `.rb` inputs by `node tasks/compiler/update_fixtures.mjs`
   (`npm run compiler-gen-fixtures`) and are gitignored; review the regenerated
