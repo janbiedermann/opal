@@ -27,6 +27,7 @@
     "parser-gen-converter": "node tasks/parser/gen_convert.mjs",
     "parser-gen-field-order": "node tasks/parser/gen_field_order.mjs",
     "performance": "node tasks/performance.mjs",
+    "remove-filters": "node tasks/remove-filters.mjs",
     "setup": "node tasks/setup.mjs",
     "test": "node tasks/test.mjs",
     "test-chrome": "node tasks/test.mjs -R chrome",

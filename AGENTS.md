@@ -172,8 +172,9 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
 - The list of MSpec files is in `spec/selection/common` (with per-platform
   additions/exclusions in `spec/selection/<platform>`, `!` lines exclude) and
   filters live in
-  `spec/filters` (`npm run format-filters` sorts them, `bin/remove-filters`
-  removes the ones given on stdin).
+  `spec/filters` (`npm run format-filters` sorts them, `npm run
+  remove-filters` removes the ones passed as arguments or piped in on
+  stdin from an inverted run).
 - Tests depend on initialized submodules (`spec/mspec`, `spec/ruby`,
   `test/cruby`); `node tasks/git-submodule-fast-install.mjs` (`npm run
   git-submodule-fast-install`) fetches them as archives.
