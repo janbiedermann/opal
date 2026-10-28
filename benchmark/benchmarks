@@ -305,7 +305,6 @@ test/cruby/benchmark/vm_swap.yml
 # ERROR "`Opal.send2': Thread creation not available (NotImplementedError)" test/cruby/benchmark/vm_thread_mutex2.rb
 # ERROR "`Opal.send2': Thread creation not available (NotImplementedError)" test/cruby/benchmark/vm_thread_mutex3.rb
 # ERROR "`const_missing': uninitialized constant Thread (NameError)" test/cruby/benchmark/vm_thread_pass.rb
-taking too long test/cruby/benchmark/vm_thread_pass_flood.rb
 # ERROR "`method_missing_stub': undefined method `pipe' for IO (NoMethodError)" test/cruby/benchmark/vm_thread_pipe.rb
 # ERROR "`Opal.send2': Thread creation not available (NotImplementedError)" test/cruby/benchmark/vm_thread_queue.rb
 # ERROR "`const_missing': uninitialized constant Thread::SizedQueue (NameError)" test/cruby/benchmark/vm_thread_sized_queue.rb
@@ -343,73 +342,5 @@ benchmark/bm_dispatch_bind_table.rb
 benchmark/bm_dispatch_hardcoded.rb
 benchmark/bm_dispatch_send.rb
 benchmark/bm_dispatch_send_table.rb
-benchmark/bm_hash_assoc_object.rb
-benchmark/bm_hash_assoc_string.rb
-benchmark/bm_hash_clone_object.rb
-benchmark/bm_hash_clone_string.rb
-benchmark/bm_hash_delete_object.rb
-benchmark/bm_hash_delete_string.rb
-benchmark/bm_hash_each_key_object.rb
-benchmark/bm_hash_each_key_string.rb
-benchmark/bm_hash_each_object.rb
-benchmark/bm_hash_each_string.rb
-benchmark/bm_hash_each_value_object.rb
-benchmark/bm_hash_each_value_string.rb
-benchmark/bm_hash_element_reference_object.rb
-benchmark/bm_hash_element_reference_string.rb
-benchmark/bm_hash_element_set_object.rb
-benchmark/bm_hash_element_set_string.rb
-benchmark/bm_hash_equal_value_object.rb
-benchmark/bm_hash_equal_value_string.rb
-benchmark/bm_hash_fetch_object.rb
-benchmark/bm_hash_fetch_string.rb
-benchmark/bm_hash_flatten_object.rb
-benchmark/bm_hash_flatten_string.rb
-benchmark/bm_hash_hash_object.rb
-benchmark/bm_hash_hash_string.rb
-benchmark/bm_hash_has_key_object.rb
-benchmark/bm_hash_has_key_string.rb
-benchmark/bm_hash_has_value_object.rb
-benchmark/bm_hash_has_value_string.rb
-benchmark/bm_hash_inspect_object.rb
-benchmark/bm_hash_inspect_string.rb
-benchmark/bm_hash_invert_object.rb
-benchmark/bm_hash_invert_string.rb
-benchmark/bm_hash_keep_if_object.rb
-benchmark/bm_hash_keep_if_string.rb
-benchmark/bm_hash_keys_object.rb
-benchmark/bm_hash_keys_string.rb
-benchmark/bm_hash_key_object.rb
-benchmark/bm_hash_key_string.rb
-benchmark/bm_hash_literal_mixed_large.rb
-benchmark/bm_hash_literal_mixed_small.rb
-benchmark/bm_hash_literal_object_large.rb
-benchmark/bm_hash_literal_object_small.rb
-benchmark/bm_hash_literal_string_large.rb
-benchmark/bm_hash_literal_string_small.rb
-benchmark/bm_hash_merge_object.rb
-benchmark/bm_hash_merge_string.rb
-benchmark/bm_hash_rassoc_object.rb
-benchmark/bm_hash_rassoc_string.rb
-benchmark/bm_hash_rehash_object.rb
-benchmark/bm_hash_rehash_string.rb
-benchmark/bm_hash_reject_bang_object.rb
-benchmark/bm_hash_reject_bang_string.rb
-benchmark/bm_hash_reject_object.rb
-benchmark/bm_hash_reject_string.rb
-benchmark/bm_hash_replace_object.rb
-benchmark/bm_hash_replace_string.rb
-benchmark/bm_hash_select_bang_object.rb
-benchmark/bm_hash_select_bang_string.rb
-benchmark/bm_hash_select_object.rb
-benchmark/bm_hash_select_string.rb
-# ERROR taking too long benchmark/bm_hash_shift_object.rb
-# ERROR taking too long benchmark/bm_hash_shift_string.rb
-benchmark/bm_hash_to_a_object.rb
-benchmark/bm_hash_to_a_string.rb
-benchmark/bm_hash_to_h_object.rb
-benchmark/bm_hash_to_h_string.rb
-benchmark/bm_hash_values_object.rb
-benchmark/bm_hash_values_string.rb
 benchmark/bm_module_definition_big.rb
 benchmark/bm_module_definition_small.rb
