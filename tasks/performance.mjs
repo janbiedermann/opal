@@ -206,9 +206,10 @@ function failReport() {
   if (!failures.length) return 0;
   console.log("--- Failures ---");
   for (const f of failures) console.log(` - ${f}`);
-  console.log("\nThis run failed - some timing checks did not pass. Don't worry, this is");
-  console.log("informative, not fatal. It may be worth to rerun the task, rebase the branch,");
-  console.log("or consult those results with a pull request reviewer.");
+  console.log("\nThis run failed - some timing checks did not pass.");
+  console.log("The CI matrix gates on this task, so it fails the build there; locally it");
+  console.log("may be worth rerunning the task, rebasing the branch, or consulting those");
+  console.log("results with a pull request reviewer.");
   return 1;
 }
 

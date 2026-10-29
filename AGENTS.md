@@ -278,7 +278,10 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   fuse, and it embeds a copy of that Node.js (~150MB, too big to commit).
 - The compiler timing comparison (`tasks/performance.mjs <ref>`) is noisy: two
   runs of the same code report +-3.4% on the total and up to 330% on one
-  stage. For a before/after, compile the corpus in several separate processes
+  stage. The CI matrix now gates on both comparison tasks (performance
+  totals more than 5% slower, codesize more than 1%/5% larger fail the
+  build), so a compiler-total FAIL on a PR may be that noise: rerun the
+  job. For a before/after, compile the corpus in several separate processes
   and keep the min per stage (+-1% on the total, +-3% on parse), and swap the
   file in with `git show HEAD:<file>`
   instead of timing two runs of the same tree.

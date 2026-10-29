@@ -54,14 +54,14 @@ jobs:
             command: node tasks/test.mjs mspec
             tz: 'Pacific/Fiji'
           - name: performance
-            permissive: true
             fetchdepth: '0'
-            base_ref: ${{ github.base_ref }}
+            # gate against master (the PR's base when it has one; no
+            # self-comparison when pushing to master or a stable branch)
+            base_ref: ${{ github.base_ref || (github.ref != 'refs/heads/master' && !endsWith(github.ref, '-stable') && 'master') }}
             command: node tasks/performance.mjs
           - name: codesize
-            permissive: true
             fetchdepth: '0'
-            base_ref: ${{ github.base_ref }}
+            base_ref: ${{ github.base_ref || (github.ref != 'refs/heads/master' && !endsWith(github.ref, '-stable') && 'master') }}
             command: node tasks/codesize.mjs
 
     runs-on: ${{ matrix.combo.os || 'ubuntu-latest' }}

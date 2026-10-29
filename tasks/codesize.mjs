@@ -12,8 +12,8 @@
 // ref's own CLI. Generated files go to tmp/codesize/<ref>/; sizes are
 // measured plain, minified, minified+mangled (terser, keeping Opal's $$
 // names) and gzipped. Results more than 1% larger (5% for the stdlib
-// bundle) are reported as failures (informative) and their lines are
-// marked FAIL.
+// bundle) are marked FAIL and fail the run: the CI matrix gates on this
+// task with master as the reference.
 //
 // The previous ref is built with its own bin/opal (exe/opal once that bin
 // is gone), so a ref from before the
@@ -160,9 +160,10 @@ async function compare(requested) {
   if (failures.length) {
     console.log("--- Failures ---");
     for (const f of failures) console.log(` - ${f}`);
-    console.log("\nThis run failed - some size checks did not pass. Don't worry, this is");
-    console.log("informative, not fatal. It may be worth to rerun the task, rebase the branch,");
-    console.log("or consult those results with a pull request reviewer.");
+    console.log("\nThis run failed - some size checks did not pass.");
+    console.log("The CI matrix gates on this task, so it fails the build there; locally it");
+    console.log("may be worth rerunning the task, rebasing the branch, or consulting those");
+    console.log("results with a pull request reviewer.");
     return 1;
   }
   return 0;
