@@ -122,25 +122,11 @@ $ BM=100 node tasks/test.mjs spec/ruby/core/array/permutation_spec.rb
 Benchmark results have been written to tmp/bench/Spec1
 ```
 
-### AsciiDoctor Benchmark and git branch performance comparison
+### Comparing two checkouts
 
-`node tasks/performance.mjs` tests the performance of a real life application, AsciiDoctor: compiling it, running it and its asset size, plus the V8 optimization status of corelib methods. It prints a summary comparing the current branch with master (or `GITHUB_BASE_REF`); `--current` only measures the current checkout. The output is checked against CRuby's when `ruby` is available, otherwise against master's.
+`node tasks/performance.mjs [<ref>]` (`npm run performance`) measures the current checkout: the parser and the compiler on the benchmark corpus (the same measurements `benchmark/parser/bench_parser.mjs` and `bench_compiler.mjs` produce), and the corelib through `benchmark/{string,array,hash}-performance.rb` run on `exe/drill`. Given a ref (a branch, tag or commit) it checks that ref out, measures it there the same way, returns to your checkout and prints the comparison; the total of each measurement more than 5% slower is reported as a failure (informative), the individual lines are only marked "slower" as they are noisy. `GIT_BASE_REF=<ref>` is the CI form of the argument, and `METHODS=`/`SIZES=`/`LENGTHS=` in the environment narrow the corelib grids (both sides then measure the same narrowed grid).
 
-Example output:
-```
-=== Summary ===
-Summary of performance changes between (previous) master and (current) v1.5.1-48-gc470e969:
-
-Comparison of V8 function optimization status:
-Files tmp/performance/optstatus_previous and tmp/performance/optstatus_current are identical
-
-Comparison of the Asciidoctor (a real-life Opal application) compile and run:
-                  Compile time: 9.367 (+2.21%) -> 9.579 (+17.53%) (change: +2.26%)
-              Run time on node: 2.049 (+9.25%) -> 2.147 (+19.70%) (change: +4.80%)
-                   Bundle size: 4740.27 kB -> 4740.27 kB (change: +0.00%)
-          Minified bundle size: 995.10 kB -> 995.10 kB (change: +0.00%)
-            Mangled & minified: 706.32 kB -> 706.32 kB (change: +0.00%)
-```
+`node tasks/codesize.mjs [<ref>]` (`npm run codesize`) works the same way for the generated sizes of the opal/mini, opal/base, opal/full and full-stdlib bundles, and `node tasks/compiler-performance.mjs` or `node tasks/string-performance.mjs` measure just their part on the current checkout.
 
 ## Parser and compiler
 

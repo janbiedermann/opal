@@ -150,8 +150,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   rejects *any* Ruby-built path string — both interpolation and `String#+`
   box (`typeof` says object) — wrap them as `String(#{x})` inside the JS.
 - `tmp/` is gitignored scratch space. Some of it is created by the tasks:
-  `tmp/performance` (tasks/performance.mjs clones the Asciidoctor checkouts
-  and writes asciidoctor_test.rb and asciidoctor_test.js there),
+  `tmp/performance` (tasks/performance.mjs: the generated benchmark corpus
+  and the bench results),
   `tmp/codesize` (tasks/codesize.mjs) and `tmp/compiler_performance/corpus`
   (tasks/compiler-performance.mjs, via `node benchmark/parser/gen_corpus.mjs
   <dir>`). Anything else under `tmp/` is a leftover of past sessions: don't
@@ -182,17 +182,6 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `.rb` inputs by `node tasks/compiler/update_fixtures.mjs`
   (`npm run compiler-gen-fixtures`) and are gitignored; review the regenerated
   diff before relying on it.
-- `tasks/performance.mjs` builds Asciidoctor from pinned checkouts it clones into
-  `tmp/performance`: `asciidoctor/asciidoctor@869e8236` and the *fork*
-  `janbiedermann/asciidoctor.js@3bdf345` (branch `opal2_compat`).
-  `ASCIIDOCTOR_REPO_BASE` and `ASCIIDOCTOR_JS_REPO_BASE` override the
-  remotes; with the upstream source the bundle builds but fails at run time
-  (`sh: syntax error near unexpected token '('`).
-  This is not an authoritative performance benchmark: it measures one
-  application with a limited footprint, and the text that application handles is
-  ASCII-only, so it never reaches a UTF-16 surrogate pair code. Its purpose is to
-  show that a change does not regress within that limited footprint; it must not be
-  used to choose what to optimize, use per-method measurements instead to do that.
 - JS indexes UTF-16 units while Ruby indexes characters, so an
   `indexOf`/`lastIndexOf` fast path answers in characters only when no surrogate
   pair precedes the match, and a test that proves it costs a scan of the whole
@@ -224,12 +213,13 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   calls the method in a nested loop, an `INNER` multiplier raises the
   resolution) and run it with `node exe/drill <harness.rb>`.
 - Other tasks:
-  `node tasks/performance.mjs`
-  (performance comparison with master), `node tasks/codesize.mjs` (generated
+  `node tasks/performance.mjs [<ref>]` (the parser, compiler and corelib
+  benchmarks, compared with <ref> when given one; results in tmp/performance),
+  `node tasks/codesize.mjs [<ref>]` (generated
   code size of the opal/mini, opal/base, opal/full and full-stdlib bundles,
-  compared with master; results in tmp/codesize), `node
-  tasks/compiler-performance.mjs` (compiler speed on the parser corpus,
-  compared with master; results in tmp/compiler_performance), `node
+  compared with <ref> when given one; results in tmp/codesize), `node
+  tasks/compiler-performance.mjs` (compiler speed on the parser corpus;
+  results in tmp/compiler_performance), `node
   tasks/string-performance.mjs` (ns per call of every `String` method on
   ASCII, Japanese, ASCII-with-a-Japanese-last-character and
   ASCII-with-a-surrogate-pair-last-character (`𠀀`, U+20000) strings of 1,
@@ -270,12 +260,16 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   a single-file executable (Node SEA, `--compile-to-exe node`): it re-runs
   itself under the nvm Node.js 26 because the system Node.js lacks the SEA
   fuse, and it embeds a copy of that Node.js (~150MB, too big to commit).
-- `tasks/compiler-performance.mjs` is noisy: run it with `GIT_BASE_REF` set to
-  the current HEAD (a ref compared against itself) and it still reports
-  +-3.4% on the total and up to 330% on one stage. For a before/after, compile
-  the corpus in several separate processes and keep the min per stage (+-1% on
-  the total, +-3% on parse), and swap the file in with `git show HEAD:<file>`
+- The compiler timing comparison (`tasks/performance.mjs <ref>`) is noisy: two
+  runs of the same code report +-3.4% on the total and up to 330% on one
+  stage. For a before/after, compile the corpus in several separate processes
+  and keep the min per stage (+-1% on the total, +-3% on parse), and swap the
+  file in with `git show HEAD:<file>`
   instead of timing two runs of the same tree.
+- `tasks/codesize.mjs <ref>` and `tasks/performance.mjs <ref>` check the ref
+  out and back (`git checkout --recurse-submodules`): run them on a clean
+  tree - a modified tracked file aborts the checkout with a node error stack -
+  and their run briefly moves the working tree to the ref's files.
 - A refactor of the toolchain has a stronger check than timing: the emitted JS
   must be byte-identical. Compile `tmp/compiler_performance/corpus/*.rb` (the
   corpus `node tasks/compiler-performance.mjs` writes, or generate one into any
@@ -361,8 +355,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   min` went 174 -> 320 ns, because `Integer#<` is a specialized JavaScript
   comparison while `cmp_or_fail` sends `<=>` and normalizes the result. Follow
   the dispatch, do not shortcut it.
-- `node --cpu-prof` on `tmp/performance/asciidoctor_test.js` (the bundle
-  `node tasks/performance.mjs` builds) plus aggregating
+- `node --cpu-prof` on a compiled bundle (e.g. `tmp/codesize/current/stdlib.js`,
+  the full-stdlib bundle `node tasks/codesize.mjs` writes) plus aggregating
   self time per function is the fastest way to pick what to optimize; the
   callers of a hot function come from walking `parent` links of the profile
   nodes. Beware: `bin/opal` on `master` is still a Ruby script, so building a

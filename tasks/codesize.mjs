@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-// Tracks generated code size (run by CI or manually): compiles the core
-// bundles with the current checkout and with a previous ref (GIT_BASE_REF
-// or master, like tasks/performance.mjs) and compares the size of the
-// generated code.
+// Tracks generated code size: compiles the core bundles with the current
+// checkout and, when given a ref, with that ref checked out too, then
+// compares the size of the generated code.
 //
-//   node tasks/codesize.mjs                    # compare with master
-//   node tasks/codesize.mjs --current          # only measure the current checkout
-//   GIT_BASE_REF=branch node tasks/codesize.mjs
+//   node tasks/codesize.mjs             # only the current checkout
+//   node tasks/codesize.mjs <ref>       # compared with <ref>
+//   GIT_BASE_REF=branch node tasks/codesize.mjs   # the CI form
 //
 // Bundles: opal/mini, opal/base, opal/full and "stdlib" (opal/full plus
 // every library of stdlib/). Each is compiled from an entry file with the
@@ -19,7 +18,7 @@
 // The previous ref is built with its own bin/opal (exe/opal once that bin
 // is gone), so a ref from before the
 // Node.js toolchain needs Ruby and Bundler.
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -120,9 +119,21 @@ async function measure(label) {
   return sizes;
 }
 
-async function compare() {
+function resolveRef(ref) {
+  for (const candidate of [ref, `origin/${ref}`]) {
+    if (spawnSync("git", ["rev-parse", "--verify", "-q", candidate], { cwd: ROOT }).status === 0) return candidate;
+  }
+  return null;
+}
+
+async function compare(requested) {
   const thisRef = execSync("git describe --tags --always", { cwd: ROOT, encoding: "utf8" }).trim();
-  const ref = process.env.GIT_BASE_REF || "master";
+  const ref = resolveRef(requested);
+  if (!ref) {
+    console.log(`The ref ${requested} is not available in this checkout (fetch the history,`);
+    console.log("for example with fetch-depth 0).");
+    return 1;
+  }
 
   const current = await measure("current");
 
@@ -167,4 +178,5 @@ async function current() {
   return 0;
 }
 
-process.exitCode = await (process.argv.includes("--current") ? current() : compare());
+const requested = process.argv.slice(2).find((a) => !a.startsWith("-")) || process.env.GIT_BASE_REF;
+process.exitCode = requested ? await compare(requested) : await current();
