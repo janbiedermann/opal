@@ -366,7 +366,9 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   Its autoseed draws from `platform.crypto_get_random_values` - browsers.js has
   WebCrypto, node_compatible.js `randomFillSync`; do not default it in unknown.js,
   a platform without the seam must fail at require (seedrandom guards with
-  `__not_implemented__`).
+  `__not_implemented__`). `SecureRandom.bytes` and the MT `new_seed` consume the
+  same seam (the MT falls back to `Math.random` without it, SecureRandom warns
+  and polyfills).
 - `PATTERN=<glob>` in `tasks/test.mjs` must match files: a directory pattern
   (`PATTERN=spec/ruby/core/time`) dies with MissingRequire on the directory.
   Use `PATTERN='spec/ruby/core/time/*_spec.rb'`; under PATTERN the

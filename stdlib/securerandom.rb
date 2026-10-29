@@ -1,3 +1,4 @@
+# helpers: platform
 # backtick_javascript: true
 
 require 'corelib/random/formatter'
@@ -8,21 +9,12 @@ module SecureRandom
   %x{
     var gen_random_bytes;
 
-    if (Opal.global.crypto && Opal.global.crypto.getRandomValues) {
-      // This method is available in all supported browsers.
-
-      var crypto = Opal.global.crypto;
+    if ($platform.crypto_get_random_values) {
+      // The platform seam: WebCrypto in browsers, node:crypto on Node.
       gen_random_bytes = function(count) {
         var storage = new Uint8Array(count);
-        crypto.getRandomValues(storage);
+        $platform.crypto_get_random_values(storage);
         return storage;
-      };
-    }
-    else if (Opal.global.crypto && Opal.global.crypto.randomBytes) {
-      // This method is available in Node.js
-
-      gen_random_bytes = function(count) {
-        return Opal.global.crypto.randomBytes(count);
       };
     }
     else {
@@ -34,7 +26,7 @@ module SecureRandom
       // It's possible to interface other libraries by adding an else if above if
       // that's really desired.
 
-      #{warn 'Can\'t get a Crypto.getRandomValues interface or Crypto.randomBytes.' \
+      #{warn 'Can\'t get a crypto_get_random_values platform seam.' \
              'The random values generated with SecureRandom won\'t be ' \
              'cryptographically secure'}
 
