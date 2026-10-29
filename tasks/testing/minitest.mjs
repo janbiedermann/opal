@@ -1,5 +1,5 @@
-// Runs the Minitest suites (vendored CRuby tests and test/opal, and the
-// Node.js integration tests in test/opal) with exe/opal.
+// Runs the Minitest suites (the tests in test/opal, and the Node.js
+// integration tests in test/opal) with exe/opal.
 //
 // Environment: FILES (a glob of test files, cruby suite), RANDOM_SEED,
 // USE_STRICT (node suite).
@@ -11,8 +11,8 @@ import { withHttpServer } from "./http_server.mjs";
 
 const STUBS = ["optparse", "io/console", "timeout", "mutex_m", "rubygems", "tempfile", "monitor"].map((s) => `-s${s}`);
 
-const CRUBY_FILES = [
-  "benchmark/test_benchmark.rb",
+const OPAL_FILES = [
+  "opal/test_benchmark.rb",
   "opal/test_io_buffer.rb",
   "opal/test_keyword.rb",
   "opal/test_base64.rb",
@@ -57,7 +57,7 @@ export function writeRunner(filename, files, env) {
 `);
 }
 
-// The vendored CRuby tests and test/opal, on a platform.
+// The test/opal minitests, on a platform.
 export async function minitestCruby(platform = "nodejs", env = process.env) {
   let files;
   let includes;
@@ -67,8 +67,8 @@ export async function minitestCruby(platform = "nodejs", env = process.env) {
     files = ["test/unit", ...glob(env.FILES)];
     includes = ["-Itmp", "-I."];
   } else {
-    files = [...CRUBY_FILES];
-    includes = ["-Itest/cruby/test"];
+    files = [...OPAL_FILES];
+    includes = [];
   }
   if (platform === "nodejs") files.push("nodejs");
   const filename = `tmp/minitest_cruby_${platform}.rb`;

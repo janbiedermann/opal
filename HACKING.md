@@ -103,65 +103,35 @@ Also there are some specs in `spec/ruby/language/while_spec.rb` that cause an in
 
 ## Benchmarking
 
-`node tasks/bench.mjs` runs Ruby benchmarks: `.rb` scripts (timed as a whole) and `.yml` files in the [benchmark_driver](https://github.com/benchmark-driver/) format (a `prelude`, the `benchmark` snippets and a `loop_count`). Examples are in the `benchmark` directory, and `benchmark/benchmarks` lists the ones run by default (including many from `test/cruby/benchmark`).
-
-Benchmarking works on the principle of a single, shared benchmarking workspace, a *bench* (`tmp/bench`), where the results of each benchmark run are saved. `node tasks/bench.mjs report` shows a combined report of all the results in the workspace, the first one being the base. This means you can check out an older commit, run benchmarks, check out a newer commit, run benchmarks, then run the report to see the results from the two commits side by side. `node tasks/bench.mjs clear` resets the workspace.
-
-```
-$ node tasks/bench.mjs clear
-$ node tasks/bench.mjs run benchmark/bm_array_flatten.rb benchmark/bm_array_union_numbers.rb
-Benchmarking benchmark/bm_array_flatten.rb on nodejs...
-bm_array_flatten 2.048 i/s - 1 times in 0.488349s
-Benchmarking benchmark/bm_array_union_numbers.rb on nodejs...
-bm_array_union_numbers 9.232 i/s - 1 times in 0.108314s
-Results written to tmp/bench/1_opal-nodejs-2-0-0dev.txt
-```
-
-`-R <runner>` (repeatable) selects the runners (default: nodejs; chrome and firefox work too) and `--ruby` runs the same benchmarks with the `ruby` on your `PATH`, to compare with MRI:
-
-```
-$ node tasks/bench.mjs run --ruby benchmark/bm_array_flatten.rb benchmark/bm_array_union_numbers.rb
-$ node tasks/bench.mjs report
-Base: 1_opal-nodejs-2-0-0dev
-Benchmark               1_opal-nodejs-2-0-0dev        2_ruby-3-3-12
-bm_array_flatten                     2.048 i/s   +339.31% 8.997 i/s
-bm_array_union_numbers               9.232 i/s     -5.95% 8.683 i/s
-```
-
-`node tasks/bench.mjs report <file>...` reports only the given result files, in that order. On Linux it may be required to use `xvfb-run node tasks/bench.mjs ...` for the browser runners.
-
-`node tasks/bench.mjs ips` runs the [benchmark-ips](https://github.com/evanphx/benchmark-ips) benchmarks in `benchmark-ips/`. benchmark-ips isn't part of Opal: set `BENCHMARK_IPS_LIB` to the `lib` directory of a checkout of it.
+The performance measurements are standalone scripts. The
+`benchmark/corelib/*-performance.rb` files run with
+`node exe/drill benchmark/corelib/hash-performance.rb` and time one call of
+every method implemented in `opal/corelib`, by class family (array, hash,
+string, numeric, object, module-class, comparable, range, regexp, struct,
+set, time, random, math, marshal, enumerator, file), each over a few
+receiver groups; `METHODS=` narrows any of them, `LENGTHS=`/`SIZES=` the
+grids. Methods that only raise `NotImplementedError` (like the mutable
+String methods of `corelib/unsupported.rb`) are not benchmarked at all.
+`benchmark/parser/` holds
+the parser and compiler harness that `node tasks/compiler-performance.mjs`
+and the LSP benchmark drive. The `tasks/*-performance.mjs` runners and
+what they compare are listed in AGENTS.md.
 
 ### The Ruby Spec Suite Benchmarking
 
-This type of benchmarking relies on a feature of MSpec whereby you can ask it to execute every example in a given spec multiple times. Adding `BM=<number of times>` to your regular spec suite invocation will hook into this MSpec functionality, collect timing information, and dump the results into the benchmarking workspace, making them available for reporting. Below is an example run with a single spec and `BM` set to `100`, meaning each example in the spec would be run 100 times.
+This type of benchmarking relies on a feature of MSpec whereby you can ask it to execute every example in a given spec multiple times. Adding `BM=<number of times>` to your regular spec suite invocation will hook into this MSpec functionality, collect timing information, and dump one `<example name> <seconds>` line per example into a `tmp/bench/Spec<N>` file. Below is an example run with a single spec and `BM` set to `100`, meaning each example in the spec would be run 100 times.
 
 ```
 $ BM=100 node tasks/test.mjs spec/ruby/core/array/permutation_spec.rb
 ...
 Benchmark results have been written to tmp/bench/Spec1
-$ node tasks/bench.mjs report tmp/bench/Spec1
 ```
 
-### AsciiDoctor Benchmark and git branch performance comparison
+### Comparing two checkouts
 
-`node tasks/performance.mjs` tests the performance of a real life application, AsciiDoctor: compiling it, running it and its asset size, plus the V8 optimization status of corelib methods. It prints a summary comparing the current branch with master (or `GITHUB_BASE_REF`); `--current` only measures the current checkout. The output is checked against CRuby's when `ruby` is available, otherwise against master's.
+`node tasks/performance.mjs [<ref>]` (`npm run performance`) measures the current checkout: the parser and the compiler on the benchmark corpus (the same measurements `benchmark/parser/bench_parser.mjs` and `bench_compiler.mjs` produce), and the corelib through every `benchmark/corelib/*-performance.rb` run on `exe/drill` (refs from before that directory use the three top-level ones). Given a ref (a branch, tag or commit) it checks that ref out, measures it there the same way, returns to your checkout and prints the comparison; the total of each measurement more than 5% slower fails the run (the CI matrix gates on it, comparing with master), the individual lines are only marked "slower" as they are noisy. `GIT_BASE_REF=<ref>` is the CI form of the argument, and `METHODS=`/`SIZES=`/`LENGTHS=` in the environment narrow the corelib grids (both sides then measure the same narrowed grid).
 
-Example output:
-```
-=== Summary ===
-Summary of performance changes between (previous) master and (current) v1.5.1-48-gc470e969:
-
-Comparison of V8 function optimization status:
-Files tmp/performance/optstatus_previous and tmp/performance/optstatus_current are identical
-
-Comparison of the Asciidoctor (a real-life Opal application) compile and run:
-                  Compile time: 9.367 (+2.21%) -> 9.579 (+17.53%) (change: +2.26%)
-              Run time on node: 2.049 (+9.25%) -> 2.147 (+19.70%) (change: +4.80%)
-                   Bundle size: 4740.27 kB -> 4740.27 kB (change: +0.00%)
-          Minified bundle size: 995.10 kB -> 995.10 kB (change: +0.00%)
-            Mangled & minified: 706.32 kB -> 706.32 kB (change: +0.00%)
-```
+`node tasks/codesize.mjs [<ref>]` (`npm run codesize`) works the same way for the generated sizes of the opal/mini, opal/base, opal/full and full-stdlib bundles, and `node tasks/compiler-performance.mjs` or `node tasks/string-performance.mjs` measure just their part on the current checkout.
 
 ## Parser and compiler
 

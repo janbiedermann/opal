@@ -1,25 +1,24 @@
 #!/usr/bin/env node
-// Tracks generated code size (run by CI or manually): compiles the core
-// bundles with the current checkout and with a previous ref (GIT_BASE_REF
-// or master, like tasks/performance.mjs) and compares the size of the
-// generated code.
+// Tracks generated code size: compiles the core bundles with the current
+// checkout and, when given a ref, with that ref checked out too, then
+// compares the size of the generated code.
 //
-//   node tasks/codesize.mjs                    # compare with master
-//   node tasks/codesize.mjs --current          # only measure the current checkout
-//   GIT_BASE_REF=branch node tasks/codesize.mjs
+//   node tasks/codesize.mjs             # only the current checkout
+//   node tasks/codesize.mjs <ref>       # compared with <ref>
+//   GIT_BASE_REF=branch node tasks/codesize.mjs   # the CI form
 //
 // Bundles: opal/mini, opal/base, opal/full and "stdlib" (opal/full plus
 // every library of stdlib/). Each is compiled from an entry file with the
 // ref's own CLI. Generated files go to tmp/codesize/<ref>/; sizes are
 // measured plain, minified, minified+mangled (terser, keeping Opal's $$
 // names) and gzipped. Results more than 1% larger (5% for the stdlib
-// bundle) are reported as failures (informative) and their lines are
-// marked FAIL.
+// bundle) are marked FAIL and fail the run: the CI matrix gates on this
+// task with master as the reference.
 //
 // The previous ref is built with its own bin/opal (exe/opal once that bin
 // is gone), so a ref from before the
 // Node.js toolchain needs Ruby and Bundler.
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -120,9 +119,21 @@ async function measure(label) {
   return sizes;
 }
 
-async function compare() {
+function resolveRef(ref) {
+  for (const candidate of [ref, `origin/${ref}`]) {
+    if (spawnSync("git", ["rev-parse", "--verify", "-q", candidate], { cwd: ROOT }).status === 0) return candidate;
+  }
+  return null;
+}
+
+async function compare(requested) {
   const thisRef = execSync("git describe --tags --always", { cwd: ROOT, encoding: "utf8" }).trim();
-  const ref = process.env.GIT_BASE_REF || "master";
+  const ref = resolveRef(requested);
+  if (!ref) {
+    console.log(`The ref ${requested} is not available in this checkout (fetch the history,`);
+    console.log("for example with fetch-depth 0).");
+    return 1;
+  }
 
   const current = await measure("current");
 
@@ -149,9 +160,10 @@ async function compare() {
   if (failures.length) {
     console.log("--- Failures ---");
     for (const f of failures) console.log(` - ${f}`);
-    console.log("\nThis run failed - some size checks did not pass. Don't worry, this is");
-    console.log("informative, not fatal. It may be worth to rerun the task, rebase the branch,");
-    console.log("or consult those results with a pull request reviewer.");
+    console.log("\nThis run failed - some size checks did not pass.");
+    console.log("The CI matrix gates on this task, so it fails the build there; locally it");
+    console.log("may be worth rerunning the task, rebasing the branch, or consulting those");
+    console.log("results with a pull request reviewer.");
     return 1;
   }
   return 0;
@@ -167,4 +179,5 @@ async function current() {
   return 0;
 }
 
-process.exitCode = await (process.argv.includes("--current") ? current() : compare());
+const requested = process.argv.slice(2).find((a) => !a.startsWith("-")) || process.env.GIT_BASE_REF;
+process.exitCode = requested ? await compare(requested) : await current();

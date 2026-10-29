@@ -341,6 +341,27 @@ describe("exe/opal", () => {
     }
   });
 
+  test("--output rewrites a longer previous output completely", () => {
+    const dir = mkdtempSync(join(tmpdir(), "opal-rewrite-"));
+    try {
+      const out = join(dir, "app.js");
+      writeFileSync(out, "x".repeat(5000));
+      const compiled = run(["--no-source-map", "-E", "-O", "-o", out, FILE]);
+      assert.equal(compiled.status, 0, compiled.stderr);
+      const code = readFileSync(out, "utf8");
+      assert.ok(!code.includes("xxxx"), "the old tail is gone");
+      assert.ok(code.includes('.$puts("hi from opal!")'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--output to a device like /dev/null works (no ftruncate there)", () => {
+    const device = process.platform === "win32" ? "NUL" : "/dev/null";
+    const compiled = run(["--no-source-map", "-E", "-O", "-o", device, FILE]);
+    assert.equal(compiled.status, 0, compiled.stderr);
+  });
+
   test("-e answers the pointer to the runners, not a script", () => {
     const result = run(["-e", "puts 1"]);
     assert.equal(result.status, 64);

@@ -23,7 +23,6 @@ AllCops:
     - __*/**/*
     - appveyor.yml
     - benchmark/**/*
-    - benchmark-ips/**/*
     - bin/**/*
     - build/**/*
     - config.ru

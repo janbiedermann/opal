@@ -67,7 +67,7 @@ module RuntimeLoader
         `eval(String(#{File.read(file)}))`
         # A .js is either a requirable module (a precompiled gem) that
         # registers its Opal.modules entry itself, or a plain JS library
-        # that only has side effects (js-yaml-3-6-1.js). Opal.require runs
+        # that only has side effects (a vendored JS library). Opal.require runs
         # the module after load_file and raises LoadError when there is
         # none, so a side-effect-only file leaves an empty one behind.
         `if (!Opal.modules[path]) Opal.modules[path] = function () {};`
