@@ -70,23 +70,34 @@ def arguments_for(string)
     up: string,
     tr_from: string[0, 5],
     tr_to: string[0, 5].upcase,
+    dumped: string.dump,
   }
 end
 
+# The mutable String methods (<<, []=, the bang forms, concat, insert,
+# replace, bytesplice, setbyte...) are NotImplementedError stubs in
+# corelib/unsupported.rb - Opal strings are immutable - so they are not
+# benchmarked here at all: there is no implementation to measure.
 CASES = {
   '%' => ->(s, a) { s % [] },
   '*' => ->(s, a) { s * 2 },
   '+' => ->(s, a) { s + a[:one] },
   '+@' => ->(s, a) { +s },
   '-@' => ->(s, a) { -s },
+  '<' => ->(s, a) { s < a[:other] },
   '<=>' => ->(s, a) { s <=> s },
+  '<=' => ->(s, a) { s <= a[:other] },
   '==' => ->(s, a) { s == s },
   '===' => ->(s, a) { s === s },
   '=~' => ->(s, a) { s =~ a[:regexp] },
+  '>' => ->(s, a) { s > s },
+  '>=' => ->(s, a) { s >= s },
   '[]' => ->(s, a) { s[0] },
   '[](i,n)' => ->(s, a) { s[0, 2] },
   'ascii_only?' => ->(s, a) { s.ascii_only? },
   'b' => ->(s, a) { s.b },
+  'between?' => ->(s, a) { s.between?(s, a[:other]) },
+  'binary_encoding' => ->(s, a) { s.binary_encoding },
   'byteindex' => ->(s, a) { s.byteindex(a[:five]) },
   'byterindex' => ->(s, a) { s.byterindex(a[:five]) },
   'bytes' => ->(s, a) { s.bytes },
@@ -100,6 +111,7 @@ CASES = {
   'chomp' => ->(s, a) { s.chomp },
   'chop' => ->(s, a) { s.chop },
   'chr' => ->(s, a) { s.chr },
+  'clamp' => ->(s, a) { s.clamp(s..a[:other]) },
   'codepoints' => ->(s, a) { s.codepoints },
   'count' => ->(s, a) { s.count(a[:set]) },
   'delete' => ->(s, a) { s.delete(a[:set]) },
@@ -115,6 +127,7 @@ CASES = {
   'each_line' => ->(s, a) { s.each_line { |l| l } },
   'empty?' => ->(s, a) { s.empty? },
   'encode' => ->(s, a) { s.encode('UTF-8') },
+  'encoding' => ->(s, a) { s.encoding },
   'end_with?' => ->(s, a) { s.end_with?(a[:five]) },
   'eql?' => ->(s, a) { s.eql?(s) },
   'equal?' => ->(s, a) { s.equal?(s) },
@@ -124,6 +137,7 @@ CASES = {
   'gsub(re)' => ->(s, a) { s.gsub(a[:regexp], 'x') },
   'gsub(str)' => ->(s, a) { s.gsub(a[:one], 'x') },
   'hex' => ->(s, a) { s.hex },
+  'id2name' => ->(s, a) { s.id2name },
   'include?' => ->(s, a) { s.include?(a[:five]) },
   'index(re)' => ->(s, a) { s.index(a[:regexp]) },
   'index(str)' => ->(s, a) { s.index(a[:five]) },
@@ -135,6 +149,7 @@ CASES = {
   'lstrip' => ->(s, a) { s.lstrip },
   'match(re)' => ->(s, a) { s.match(a[:regexp]) },
   'match?(re)' => ->(s, a) { s.match?(a[:regexp]) },
+  'name' => ->(s, a) { s.name },
   'next' => ->(s, a) { s.next },
   'oct' => ->(s, a) { s.oct },
   'ord' => ->(s, a) { s.ord },
@@ -146,6 +161,8 @@ CASES = {
   'rstrip' => ->(s, a) { s.rstrip },
   'scan(re)' => ->(s, a) { s.scan(a[:regexp]) },
   'scrub' => ->(s, a) { s.scrub },
+  'size' => ->(s, a) { s.size },
+  'slice' => ->(s, a) { s.slice(0, 2) },
   'split(re)' => ->(s, a) { s.split(a[:regexp]) },
   'split(str)' => ->(s, a) { s.split(a[:one]) },
   'split(whitespace)' => ->(s, a) { s.split },
@@ -157,18 +174,22 @@ CASES = {
   'succ' => ->(s, a) { s.succ },
   'sum' => ->(s, a) { s.sum },
   'swapcase' => ->(s, a) { s.swapcase },
+  'to_c' => ->(s, a) { s.to_c },
   'to_f' => ->(s, a) { s.to_f },
   'to_i' => ->(s, a) { s.to_i },
   'to_proc' => ->(s, a) { s.to_proc },
+  'to_r' => ->(s, a) { s.to_r },
   'to_s' => ->(s, a) { s.to_s },
   'to_str' => ->(s, a) { s.to_str },
   'to_sym' => ->(s, a) { s.to_sym },
   'tr' => ->(s, a) { s.tr(a[:tr_from], a[:tr_to]) },
   'tr_s' => ->(s, a) { s.tr_s(a[:tr_from], a[:tr_to]) },
+  'undump' => ->(s, a) { a[:dumped].undump },
   'unicode_normalize' => ->(s, a) { s.unicode_normalize },
   'unicode_normalized?' => ->(s, a) { s.unicode_normalized? },
   'unpack' => ->(s, a) { s.unpack('C*') },
   'unpack1' => ->(s, a) { s.unpack1('C') },
+  'upcase' => ->(s, a) { s.upcase },
   'upto' => ->(s, a) { s.upto(s) { |x| x } },
   'valid_encoding?' => ->(s, a) { s.valid_encoding? },
 }
@@ -258,7 +279,7 @@ summary = warmup_counts.empty? ? '' : format('warm-up: %s calls (%s to %s per me
 puts "String methods, ns per call (#{summary}, best of #{TRIALS} trials)"
 encodings.each do |label, _words|
   puts
-  puts "#{label} strings"
+  puts "#{label} strings:"
   puts(['method'].concat(lengths.map { |l| l.to_s.rjust(10) }).join(' '))
   puts(['------'].concat(lengths.map { |l| '-' * 10 }).join(' '))
   names.each do |name|

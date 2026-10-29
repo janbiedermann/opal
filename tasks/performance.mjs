@@ -12,10 +12,10 @@
 //     of the corpus written by benchmark/parser/gen_corpus.mjs
 //   * the compiler: benchmark/parser/bench_compiler.mjs on the same corpus,
 //     split into parse / transform / codegen / total
-//   * the corelib: benchmark/string-performance.rb, benchmark/array-performance.rb
-//     and benchmark/hash-performance.rb, run with exe/drill (a ref without
-//     drill skips these); the environment (METHODS/SIZES/LENGTHS) narrows
-//     them, and both sides then run the same narrowed grid
+//   * the corelib: every benchmark/corelib/*-performance.rb, run with
+//     exe/drill (a ref without drill skips these, an older ref's benches are
+//     found at benchmark/ top level); the environment (METHODS/SIZES/LENGTHS)
+//     narrows them, and both sides then run the same narrowed grid
 //
 // The corpus is generated once with the current gen_corpus.mjs and shared by
 // both measurements. The previous ref is checked out with its own task and
@@ -26,7 +26,7 @@
 // totals of a measurement fail the run: the individual lines are noisy and
 // only marked "slower".
 import { execSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./testing/common.mjs";
 
@@ -98,11 +98,11 @@ function benchCompiler() {
   return times;
 }
 
-// {string,array,hash}-performance.rb print grouped tables:
+// The corelib benches print grouped tables:
 //   group name, then "method <size> <size>", then "<method> <ns> <ns>" rows.
 // Returns { "<group> <method> <size>N": ns }.
 function benchCorelib(file) {
-  const result = spawnSync(`node exe/drill --no-cache benchmark/${file}`, { cwd: ROOT, shell: true, encoding: "utf8", maxBuffer: 1 << 28 });
+  const result = spawnSync(`node exe/drill --no-cache ${file}`, { cwd: ROOT, shell: true, encoding: "utf8", maxBuffer: 1 << 28 });
   if (result.status !== 0) throw new Error(`${file} failed:\n${result.stderr}`);
   const times = {};
   let group = null, sizes = null;
@@ -112,8 +112,18 @@ function benchCorelib(file) {
       sizes = cells.slice(1);
     } else if (/^----/.test(line.trim())) {
       // the separator row
-    } else if (cells.every((c) => !Number.isFinite(Number(c)))) {
-      group = line.trim(); // a heading with no number in it: "object keys"...
+    } else if (line.trim().endsWith(":") && !/^\d/.test(cells[cells.length - 1])) {
+      // a group heading (every bench prints it with a trailing colon);
+      // the key keeps the old colon-free spelling
+      group = line.trim().replace(/:$/, "");
+    } else if (cells.every((c) => !Number.isFinite(Number(c))) &&
+        (!sizes || cells.length !== sizes.length + 1)) {
+      // an old checkout's heading: all words, and not shaped like a case
+      // row (a name plus one cell per size column)
+      group = line.trim();
+    } else if (sizes && cells.length >= 2 && !Number.isFinite(Number(cells[cells.length - 1]))) {
+      // a case row whose measured cells are n/a (the method does not apply
+      // to this receiver group): skip it, it is not a heading
     } else if (group && sizes && cells.length >= sizes.length + 1 && cells.slice(-sizes.length).every((c) => Number.isFinite(Number(c)))) {
       // the case name may be several words ("literal object small"); the
       // measured values are the last cells.length cells
@@ -134,10 +144,13 @@ function measurements() {
   const drillEra = existsSync(join(ROOT, "tasks/drill.mjs"));
   if (drillEra) {
     sh("node tasks/drill.mjs"); // drill is a build output: (re)build it from this checkout
-    for (const file of ["string-performance.rb", "array-performance.rb", "hash-performance.rb"]) {
-      if (existsSync(join(ROOT, "benchmark", file))) {
-        list.push({ name: file.replace("-performance.rb", ""), format: ns, bench: () => benchCorelib(file) });
-      }
+    // the corelib benches live in benchmark/corelib; refs from before that
+    // directory keep them at benchmark/ top level
+    const dir = existsSync(join(ROOT, "benchmark", "corelib")) ? "benchmark/corelib" : "benchmark";
+    const files = readdirSync(join(ROOT, dir), { encoding: "utf8" })
+      .filter((f) => f.endsWith("-performance.rb")).sort();
+    for (const file of files) {
+      list.push({ name: file.replace("-performance.rb", ""), format: ns, bench: () => benchCorelib(`${dir}/${file}`) });
     }
   } else {
     console.log("* No tasks/drill.mjs in this checkout: the corelib benchmarks are skipped.");
@@ -172,7 +185,7 @@ function report(current) {
 function compare(current, previous) {
   console.log("\n=== Summary ===");
   for (const name of [...new Set([...Object.keys(current), ...Object.keys(previous)])]) {
-    const fmt = UNITS[name] || ((v) => v.toFixed(2));
+    const fmt = UNITS[name] || ns; // corelib benches all report ns
     if (!Object.keys(current[name] || {}).length || !Object.keys(previous[name] || {}).length) {
       console.log(`\nComparison of ${name}:\n  measured on neither or only one of the checkouts (missing files, or METHODS/SIZES/LENGTHS narrowed the grid to nothing)`);
       continue;

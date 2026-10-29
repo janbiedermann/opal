@@ -104,10 +104,15 @@ Also there are some specs in `spec/ruby/language/while_spec.rb` that cause an in
 ## Benchmarking
 
 The performance measurements are standalone scripts. The
-`benchmark/{string,array,hash}-performance.rb` files run with
-`node exe/drill benchmark/hash-performance.rb` and time one call of every
-method over several input sizes (`--methods=`/`--lengths=` limit the
-string one, `METHODS=`/`SIZES=` the others); `benchmark/parser/` holds
+`benchmark/corelib/*-performance.rb` files run with
+`node exe/drill benchmark/corelib/hash-performance.rb` and time one call of
+every method implemented in `opal/corelib`, by class family (array, hash,
+string, numeric, object, module-class, comparable, range, regexp, struct,
+set, time, random, math, marshal, enumerator, file), each over a few
+receiver groups; `METHODS=` narrows any of them, `LENGTHS=`/`SIZES=` the
+grids. Methods that only raise `NotImplementedError` (like the mutable
+String methods of `corelib/unsupported.rb`) are not benchmarked at all.
+`benchmark/parser/` holds
 the parser and compiler harness that `node tasks/compiler-performance.mjs`
 and the LSP benchmark drive. The `tasks/*-performance.mjs` runners and
 what they compare are listed in AGENTS.md.
@@ -124,7 +129,7 @@ Benchmark results have been written to tmp/bench/Spec1
 
 ### Comparing two checkouts
 
-`node tasks/performance.mjs [<ref>]` (`npm run performance`) measures the current checkout: the parser and the compiler on the benchmark corpus (the same measurements `benchmark/parser/bench_parser.mjs` and `bench_compiler.mjs` produce), and the corelib through `benchmark/{string,array,hash}-performance.rb` run on `exe/drill`. Given a ref (a branch, tag or commit) it checks that ref out, measures it there the same way, returns to your checkout and prints the comparison; the total of each measurement more than 5% slower is reported as a failure (informative), the individual lines are only marked "slower" as they are noisy. `GIT_BASE_REF=<ref>` is the CI form of the argument, and `METHODS=`/`SIZES=`/`LENGTHS=` in the environment narrow the corelib grids (both sides then measure the same narrowed grid).
+`node tasks/performance.mjs [<ref>]` (`npm run performance`) measures the current checkout: the parser and the compiler on the benchmark corpus (the same measurements `benchmark/parser/bench_parser.mjs` and `bench_compiler.mjs` produce), and the corelib through every `benchmark/corelib/*-performance.rb` run on `exe/drill` (refs from before that directory use the three top-level ones). Given a ref (a branch, tag or commit) it checks that ref out, measures it there the same way, returns to your checkout and prints the comparison; the total of each measurement more than 5% slower is reported as a failure (informative), the individual lines are only marked "slower" as they are noisy. `GIT_BASE_REF=<ref>` is the CI form of the argument, and `METHODS=`/`SIZES=`/`LENGTHS=` in the environment narrow the corelib grids (both sides then measure the same narrowed grid).
 
 `node tasks/codesize.mjs [<ref>]` (`npm run codesize`) works the same way for the generated sizes of the opal/mini, opal/base, opal/full and full-stdlib bundles, and `node tasks/compiler-performance.mjs` or `node tasks/string-performance.mjs` measure just their part on the current checkout.
 

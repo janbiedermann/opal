@@ -186,7 +186,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `indexOf`/`lastIndexOf` fast path answers in characters only when no surrogate
   pair precedes the match, and a test that proves it costs a scan of the whole
   string. A fast path guarded that way is 10-40% slower for text outside the BMP,
-  which is the text most of the world writes. `benchmark/string-performance.rb`
+  which is the text most of the world writes. `benchmark/corelib/string-performance.rb`
   covers this with its fourth case, ASCII strings ending in `𠀀` (U+20000, a
   surrogate pair in JS; the `あ` case alone cannot see that cost); keep that
   case when measuring string changes.
@@ -224,7 +224,23 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   ASCII, Japanese, ASCII-with-a-Japanese-last-character and
   ASCII-with-a-surrogate-pair-last-character (`𠀀`, U+20000) strings of 1,
   5, 25 and 125 characters; the benchmark is
-  `benchmark/string-performance.rb`, `--methods=`/`--lengths=` limit the run).
+  `benchmark/corelib/string-performance.rb`, `--methods=`/`--lengths=` limit the run).
+- `benchmark/corelib/*-performance.rb` (README there lists the family) time one
+  call of every corelib method per class family; `tasks/performance.mjs`
+  auto-discovers them. The coverage reference is the runtime's own
+  `instance_methods`/`singleton_methods` inventory MINUS the
+  `corelib/unsupported.rb` stubs (a `raise NotImplementedError` body has
+  nothing to measure - never add those cases) MINUS Enumerable/Comparable-
+  owned methods on classes Array/Hash already cover; destructive system
+  calls (mutating ENV, `File.unlink`, `chdir`) are never benched: the loop
+  would change the machine. The per-case rescue must be
+  `rescue StandardError, NotImplementedError` (it is a ScriptError), and
+  raw JS Exceptions escape any Ruby rescue: `Object#<=>` on `true`/`false`
+  and instance-variable writes on primitives crash the whole run, so those
+  receivers are guarded to n/a. `FileTest` is autoloaded - a standalone
+  bench must `require 'corelib/file_test'`; `Random#urlsafe_base64` is
+  broken in corelib (formatter.rb passes `padding` positionally to a
+  kwargs-only `Base64.urlsafe_encode64`).
 - `node tasks/ruby.mjs` (`npm run build-ruby`) builds the `ruby` command
   (lib/opal/exe/ruby.rb) into exe/ruby (terser-minified, reproducible): a
   standalone Node program bundling opal, opal-parser and the whole stdlib

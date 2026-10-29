@@ -1,16 +1,18 @@
-# Benchmarks one call of every hot Hash method, in the fashion of
-# benchmark/string-performance.rb: the CASES below (31 methods over
-# object/string keys) and the LITERALS (6 literal constructions). Run with:
+# Benchmarks one call of every Hash method Opal answers (the Hash and
+# Enumerable lists of opal/corelib) plus the literal constructions, in the
+# fashion of benchmark/corelib/string-performance.rb: the CASES below (over
+# object/string keys) and the LITERALS. Run with:
 #
-#   node exe/drill benchmark/hash-performance.rb
-#   METHODS=each,rehash SIZES=1,125 node exe/drill benchmark/hash-performance.rb
+#   node exe/drill benchmark/corelib/hash-performance.rb
+#   METHODS=each,rehash SIZES=1,125 node exe/drill benchmark/corelib/hash-performance.rb
 #
 # The warm-up and trial machinery is the string benchmark's, so every
 # case answers ns per single call. Cases get a fresh hash of their own
 # (the destructive methods must not eat the shared one); the ones that
-# converge after their first mutation (keep_if/reject!/select!) then
-# measure their stable state, and delete and shift re-insert what they
-# removed.
+# converge after their first mutation (keep_if/reject!/select!/merge!)
+# then measure their stable state, and delete and shift re-insert what
+# they removed; clear is measured together with the replace that rebuilds
+# the hash. The Enumerable methods see each entry as a [key, value] pair.
 # The methods that answer a new collection (keys/to_a/to_h/reject/
 # select/flatten/invert/merge/inspect/clone) are allocation-bound and
 # GC-dominated: compare runs of the same case, not across cases.
@@ -22,6 +24,9 @@ WARMUP_STABLE_RATIO = 0.02
 WARMUP_MAX_SECONDS = 0.5
 TRIALS = 3
 TRIAL_SECONDS = 0.002
+
+# Hash#to_set autoloads corelib/set.
+require 'set'
 
 KEY_TYPES = [
   ['object keys', :object],
@@ -42,6 +47,8 @@ end
 def arguments_for(size, kind)
   {
     key: nil,        # an existing key, set below
+    key2: nil,       # another existing key, set below
+    proc: nil,       # a default proc, set below
     value: size / 2 + 1,
     missing: nil,    # a key the hash has never seen
     twin: nil,       # a hash with equal content (==)
@@ -49,41 +56,136 @@ def arguments_for(size, kind)
   }
 end
 
+# One case per Hash/Enumerable method; the Enumerable ones see each entry
+# as a [key, value] pair. Destructive cases converge on the fresh per-case
+# hash as the header describes.
 CASES = {
+  '<' => ->(h, a) { h < a[:twin] },
+  '<=' => ->(h, a) { h <= a[:twin] },
   '[]' => ->(h, a) { h[a[:key]] },
   '[]=' => ->(h, a) { h[a[:key]] = a[:value] },
   '==' => ->(h, a) { h == a[:twin] },
+  '>' => ->(h, a) { h > a[:other] },
+  '>=' => ->(h, a) { h >= a[:other] },
+  'all?' => ->(h, a) { h.all? { true } },
+  'any?' => ->(h, a) { h.any? { false } },
   'assoc' => ->(h, a) { h.assoc(a[:key]) },
+  'chunk' => ->(h, a) { h.chunk { true }.to_a },
+  'chunk_while' => ->(h, a) { h.chunk_while { |_x, _y| false }.to_a },
+  'clear' => ->(h, a) { h.clear },
   'clone' => ->(h, a) { h.clone },
-  # the hit path, like the old corpus's one-pass deletes, plus the
-  # re-insertion that keeps the hash steady between calls
+  'collect' => ->(h, a) { h.collect { |pair| pair } },
+  'collect_concat' => ->(h, a) { h.collect_concat { |pair| [pair] } },
+  'compact' => ->(h, a) { h.compact },
+  'compact!' => ->(h, a) { h.compact! },
+  'compare_by_identity' => ->(h, a) { h.compare_by_identity },
+  'compare_by_identity?' => ->(h, a) { h.compare_by_identity? },
+  'count' => ->(h, a) { h.count },
+  'cycle' => ->(h, a) { h.cycle(1) { nil } },
+  'default' => ->(h, a) { h.default },
+  'default=' => ->(h, a) { h.default = a[:value] },
+  'default_proc' => ->(h, a) { h.default_proc },
+  'default_proc=' => ->(h, a) { h.default_proc = a[:proc] },
   'delete' => ->(h, a) { h.delete(a[:key]); h[a[:key]] = a[:value] },
+  'delete_if' => ->(h, a) { h.delete_if { false } },
+  'detect' => ->(h, a) { h.detect { false } },
+  'dig' => ->(h, a) { h.dig(a[:key]) },
+  'drop' => ->(h, a) { h.drop(5) },
+  'drop_while' => ->(h, a) { h.drop_while { false } },
   'each' => ->(h, a) { h.each { |_k, _v| nil } },
+  'each_cons' => ->(h, a) { h.each_cons(2) { nil } },
+  'each_entry' => ->(h, a) { h.each_entry { nil } },
   'each_key' => ->(h, a) { h.each_key { |_k| nil } },
+  'each_pair' => ->(h, a) { h.each_pair { |_k, _v| nil } },
+  'each_slice' => ->(h, a) { h.each_slice(2) { nil } },
   'each_value' => ->(h, a) { h.each_value { |_v| nil } },
+  'each_with_index' => ->(h, a) { h.each_with_index { |_pair, _i| nil } },
+  'each_with_object' => ->(h, a) { h.each_with_object({}) { |pair, memo| memo } },
+  'empty?' => ->(h, a) { h.empty? },
+  'entries' => ->(h, a) { h.entries },
+  'enumerator_size' => ->(h, a) { h.enumerator_size },
+  'except' => ->(h, a) { h.except(a[:missing]) },
+  'except!' => ->(h, a) { h.except!(a[:missing]) },
   'fetch' => ->(h, a) { h.fetch(a[:key]) },
+  'fetch_values' => ->(h, a) { h.fetch_values(a[:key], a[:key2]) },
+  'filter' => ->(h, a) { h.filter { true } },
+  'filter!' => ->(h, a) { h.filter! { true } },
+  'filter_map' => ->(h, a) { h.filter_map { |pair| pair } },
+  'find' => ->(h, a) { h.find { false } },
+  'find_all' => ->(h, a) { h.find_all { true } },
+  'find_index' => ->(h, a) { h.find_index { false } },
+  'first' => ->(h, a) { h.first },
+  'flat_map' => ->(h, a) { h.flat_map { |pair| [pair] } },
   'flatten' => ->(h, a) { h.flatten },
+  'grep' => ->(h, a) { h.grep(NilClass) },
+  'grep_v' => ->(h, a) { h.grep_v(NilClass) },
+  'group_by' => ->(h, a) { h.group_by { |pair| pair[1] } },
+  'has_key?' => ->(h, a) { h.has_key?(a[:key]) },
+  'has_value?' => ->(h, a) { h.has_value?(a[:value]) },
   'hash' => ->(h, a) { h.hash },
+  'include?' => ->(h, a) { h.include?(a[:key]) },
+  'index' => ->(h, a) { h.index(a[:value]) },
+  'indexes' => ->(h, a) { h.indexes(a[:key], a[:key2]) },
+  'indices' => ->(h, a) { h.indices(a[:key], a[:key2]) },
+  'inject' => ->(h, a) { h.inject(0) { |m, _pair| m } },
   'inspect' => ->(h, a) { h.inspect },
   'invert' => ->(h, a) { h.invert },
   'keep_if' => ->(h, a) { h.keep_if { |_k, v| v % 2 == 0 } },
   'key' => ->(h, a) { h.key(a[:value]) },
   'key?' => ->(h, a) { h.key?(a[:key]) },
   'keys' => ->(h, a) { h.keys },
+  'lazy' => ->(h, a) { h.lazy },
+  'length' => ->(h, a) { h.length },
+  'map' => ->(h, a) { h.map { |pair| pair } },
+  'max' => ->(h, a) { h.max },
+  'max_by' => ->(h, a) { h.max_by { |pair| pair[1] } },
+  'member?' => ->(h, a) { h.member?(a[:key]) },
   'merge' => ->(h, a) { h.merge(a[:other]) },
+  'merge!' => ->(h, a) { h.merge!(a[:other]) },
+  'min' => ->(h, a) { h.min },
+  'min_by' => ->(h, a) { h.min_by { |pair| pair[1] } },
+  'minmax' => ->(h, a) { h.minmax },
+  'minmax_by' => ->(h, a) { h.minmax_by { |pair| pair[1] } },
+  'none?' => ->(h, a) { h.none? { false } },
+  'one?' => ->(h, a) { h.one? { false } },
+  'partition' => ->(h, a) { h.partition { true } },
   'rassoc' => ->(h, a) { h.rassoc(a[:value]) },
+  'reduce' => ->(h, a) { h.reduce(0) { |m, _pair| m } },
   'rehash' => ->(h, a) { h.rehash },
   'reject' => ->(h, a) { h.reject { |_k, v| v % 2 == 0 } },
   'reject!' => ->(h, a) { h.reject! { |_k, v| v % 2 == 0 } },
   'replace' => ->(h, a) { h.replace(a[:other]) },
+  'reverse_each' => ->(h, a) { h.reverse_each { nil } },
   'select' => ->(h, a) { h.select { |_k, v| v % 2 == 0 } },
   'select!' => ->(h, a) { h.select! { |_k, v| v % 2 == 0 } },
+  'size' => ->(h, a) { h.size },
   # shift the front entry and put it back
   'shift' => ->(h, a) { k, v = h.shift; h[k] = v },
+  'slice' => ->(h, a) { h.slice(a[:key], a[:key2]) },
+  'slice_after' => ->(h, a) { h.slice_after(nil).to_a },
+  'slice_before' => ->(h, a) { h.slice_before(nil).to_a },
+  'slice_when' => ->(h, a) { h.slice_when { |_x, _y| false }.to_a },
+  'sort' => ->(h, a) { h.sort },
+  'sort_by' => ->(h, a) { h.sort_by { |pair| pair[1] } },
+  'store' => ->(h, a) { h.store(a[:key], a[:value]) },
+  'sum' => ->(h, a) { h.sum { |pair| pair[1] } },
+  'take' => ->(h, a) { h.take(5) },
+  'take_while' => ->(h, a) { h.take_while { true } },
+  'tally' => ->(h, a) { h.tally },
   'to_a' => ->(h, a) { h.to_a },
   'to_h' => ->(h, a) { h.to_h },
+  'to_hash' => ->(h, a) { h.to_hash },
+  'to_set' => ->(h, a) { h.to_set },
+  'transform_keys' => ->(h, a) { h.transform_keys { |k| k } },
+  'transform_keys!' => ->(h, a) { h.transform_keys! { |k| k } },
+  'transform_values' => ->(h, a) { h.transform_values { |v| v } },
+  'transform_values!' => ->(h, a) { h.transform_values! { |v| v } },
+  'uniq' => ->(h, a) { h.uniq },
+  'update' => ->(h, a) { h.update(a[:other]) },
   'value?' => ->(h, a) { h.value?(a[:value]) },
   'values' => ->(h, a) { h.values },
+  'values_at' => ->(h, a) { h.values_at(a[:key], a[:key2]) },
+  'zip' => ->(h, a) { h.zip },
 }
 
 # The literal constructors (the only cases that ignore the measured hash
@@ -155,6 +257,8 @@ KEY_TYPES.each do |label, kind|
     keys = build_keys(size, kind)
     arguments = arguments_for(size, kind)
     arguments[:key] = keys[size / 2]
+    arguments[:key2] = keys[0]
+    arguments[:proc] = proc { |_h, k| k }
     arguments[:missing] = kind == :object ? Object.new : "#{size}_missing"
     arguments[:twin] = build_hash(kind == :object ? keys : build_keys(size, kind))
     arguments[:other] = build_hash(build_keys(size, kind, size))
@@ -194,7 +298,7 @@ summary = warmup_counts.empty? ? '' : format('warm-up: %s calls (%s to %s per me
 puts "Hash methods, ns per call (#{summary}, best of #{TRIALS} trials)"
 key_types.each do |label|
   puts
-  puts "#{label}"
+  puts "#{label}:"
   puts(['method'].concat(sizes.map { |s| s.to_s.rjust(10) }).join(' '))
   puts(['------'].concat(sizes.map { |s| '-' * 10 }).join(' '))
   names.each do |name|
