@@ -23,7 +23,7 @@ class ::Random
     reseed(seed)
   end
 
-  def reseed(seed)
+  def reseed(seed = ::Random.new_seed)
     @seed = seed
     `self.$rng = Opal.$$rand.reseed(seed)`
   end
