@@ -1,18 +1,15 @@
-# Benchmarks one call of every Array method the former benchmark/bm_array_*
-# corpus measured (17 files: &, -, |, uniq and uniq! over numbers/objects/
-# strings, plus the untyped flatten and join), in the fashion of
+# Benchmarks one call of the hot Array methods: &, -, |, flatten, join,
+# uniq and uniq! over numbers/objects/strings, in the fashion of
 # benchmark/string-performance.rb and benchmark/hash-performance.rb:
 # the same warm-up and trial machinery, ns per single call. Run with:
 #
 #   node exe/drill benchmark/array-performance.rb
 #   METHODS=uniq,join SIZES=1,125 node exe/drill benchmark/array-performance.rb
 #
-# The old files used 1000-element arrays; SIZES=1000 gets that scale back.
-# The binary operators get a disjoint second array, as the old a1/a2 pairs
-# were (values 4000s against 5500s): `&` always answers empty, `-` removes
-# nothing, `|` merges 2n distinct elements. uniq! runs on a unique array,
-# as the old corpus's did, so it is its scanning no-op every call. flatten
-# and join measure the old corpus's nested form: an array of one-element
+# The binary operators get a disjoint second array: `&` always answers
+# empty, `-` removes nothing, `|` merges 2n distinct elements. uniq!
+# runs on a unique array, so it is its scanning no-op every call.
+# flatten and join measure the nested form: an array of one-element
 # arrays. Every method answers a new array (uniq! excepted), so these are
 # allocation-bound and GC-dominated: compare runs of the same case.
 WARMUP_MIN_CALLS = 5_000

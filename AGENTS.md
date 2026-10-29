@@ -249,8 +249,9 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   with the retired platform drivers, and npm's js-yaml 4 renamed safeLoad
   to load. YAML 1.1 `loop_count: 20_000_000` arrives as an underscore
   string: normalize it, the `^BENCH .* (\d+)$` report regex rejects it.
-  Code-gen benchmarks (bm_dispatch_code_gen*, vm_eval, vm_cvar,
-  vm_iclass_super) need `-ropal-parser` in the runner's requires.
+  Code-gen benchmarks (vm_eval, vm_cvar, vm_iclass_super) need
+  `-ropal-parser` in the runner's requires. `run` takes files explicitly;
+  the corpus is the vendored CRuby suite in `test/cruby/benchmark`.
 - `node tasks/ruby.mjs` (`npm run build-ruby`) builds the `ruby` command
   (lib/opal/exe/ruby.rb) into exe/ruby (terser-minified, reproducible): a
   standalone Node program bundling opal, opal-parser and the whole stdlib

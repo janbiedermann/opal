@@ -103,42 +103,37 @@ Also there are some specs in `spec/ruby/language/while_spec.rb` that cause an in
 
 ## Benchmarking
 
-`node tasks/bench.mjs` runs Ruby benchmarks: `.rb` scripts (timed as a whole) and `.yml` files in the [benchmark_driver](https://github.com/benchmark-driver/) format (a `prelude`, the `benchmark` snippets and a `loop_count`). Examples are in the `benchmark` directory, and `benchmark/benchmarks` lists the ones run by default (including many from `test/cruby/benchmark`). The `benchmark/{string,array,hash}-performance.rb` files are a separate shape: standalone scripts, run with `node exe/drill benchmark/hash-performance.rb`, that time each method over several input sizes (`--methods=`/`--lengths=` limit the string one, `METHODS=`/`SIZES=` the others).
+`node tasks/bench.mjs` runs Ruby benchmarks: `.rb` scripts (timed as a whole) and `.yml` files in the [benchmark_driver](https://github.com/benchmark-driver/) format (a `prelude`, the `benchmark` snippets and a `loop_count`). `run` takes the files to run as arguments; the vendored CRuby suite in `test/cruby/benchmark` is a ready corpus to point it at. The `benchmark/{string,array,hash}-performance.rb` files are a separate shape: standalone scripts, run with `node exe/drill benchmark/hash-performance.rb`, that time each method over several input sizes (`--methods=`/`--lengths=` limit the string one, `METHODS=`/`SIZES=` the others).
 
 Benchmarking works on the principle of a single, shared benchmarking workspace, a *bench* (`tmp/bench`), where the results of each benchmark run are saved. `node tasks/bench.mjs report` shows a combined report of all the results in the workspace, the first one being the base. This means you can check out an older commit, run benchmarks, check out a newer commit, run benchmarks, then run the report to see the results from the two commits side by side. `node tasks/bench.mjs clear` resets the workspace.
 
 ```
 $ node tasks/bench.mjs clear
-$ node tasks/bench.mjs run benchmark/bm_call_overhead.yml benchmark/bm_dispatch_send.rb
-Benchmarking benchmark/bm_call_overhead.yml on nodejs...
-method 276026618.903 i/s - 1000000 times in 0.003623s
-alias 25498602.868 i/s - 1000000 times in 0.039218s
-alias_method 29159548.335 i/s - 1000000 times in 0.034294s
-method_missing 14821157.392 i/s - 1000000 times in 0.067471s
-js_funcall 207567323.424 i/s - 1000000 times in 0.004818s
-Benchmarking benchmark/bm_dispatch_send.rb on nodejs...
-bm_dispatch_send 0.702 i/s - 1 times in 1.424561s
+$ node tasks/bench.mjs run test/cruby/benchmark/hash_dup.yml test/cruby/benchmark/loop_whileloop.rb
+Benchmarking test/cruby/benchmark/hash_dup.yml on nodejs...
+dup_small 1907889.390 i/s - 10000 times in 0.005241s
+dup_larger 787066.235 i/s - 10000 times in 0.012705s
+Benchmarking test/cruby/benchmark/loop_whileloop.rb on nodejs...
+loop_whileloop 19.999 i/s - 1 times in 0.050002s
 Results written to tmp/bench/1_opal-nodejs-3-2-0dev.txt
 ```
 
-`-R <runner>` (repeatable) selects the runners (default: nodejs; chrome and firefox work too) and `--ruby` runs the same benchmarks with the `ruby` on your `PATH`, to compare with MRI — except the ones whose snippets are Opal x-strings, which MRI would run as shell commands, so those are skipped there:
+`-R <runner>` (repeatable) selects the runners (default: nodejs; chrome and firefox work too) and `--ruby` runs the same benchmarks with the `ruby` on your `PATH`, to compare with MRI — skipping any benchmark whose snippets are Opal x-strings, which MRI would run as shell commands:
 
 ```
-$ node tasks/bench.mjs run --ruby benchmark/bm_call_overhead.yml benchmark/bm_dispatch_send.rb
-Benchmarking benchmark/bm_call_overhead.yml on ruby...
-Skipping 5 benchmark(s) with Opal x-strings on ruby: benchmark/bm_call_overhead.yml
-Benchmarking benchmark/bm_dispatch_send.rb on ruby...
-bm_dispatch_send 4.865 i/s - 1 times in 0.205556s
+$ node tasks/bench.mjs run --ruby test/cruby/benchmark/hash_dup.yml test/cruby/benchmark/loop_whileloop.rb
+Benchmarking test/cruby/benchmark/hash_dup.yml on ruby...
+dup_small 3960333.291 i/s - 10000 times in 0.002525s
+dup_larger 1792168.650 i/s - 10000 times in 0.005580s
+Benchmarking test/cruby/benchmark/loop_whileloop.rb on ruby...
+loop_whileloop 2.566 i/s - 1 times in 0.389745s
 Results written to tmp/bench/2_ruby-3-3-12.txt
 $ node tasks/bench.mjs report
 Base: 1_opal-nodejs-3-2-0dev
-Benchmark         1_opal-nodejs-3-2-0dev        2_ruby-3-3-12
-method                 276026618.903 i/s
-alias                   25498602.868 i/s
-alias_method            29159548.335 i/s
-method_missing          14821157.392 i/s
-js_funcall             207567323.424 i/s
-bm_dispatch_send               0.702 i/s   +593.02% 4.865 i/s
+Benchmark       1_opal-nodejs-3-2-0dev              2_ruby-3-3-12
+dup_small              1907889.390 i/s   +107.58% 3960333.291 i/s
+dup_larger              787066.235 i/s   +127.70% 1792168.650 i/s
+loop_whileloop              19.999 i/s          -87.17% 2.566 i/s
 ```
 
 `node tasks/bench.mjs report <file>...` reports only the given result files, in that order. On Linux it may be required to use `xvfb-run node tasks/bench.mjs ...` for the browser runners.

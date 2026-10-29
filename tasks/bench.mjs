@@ -5,12 +5,12 @@
 //   node tasks/bench.mjs report [result files...]
 //   node tasks/bench.mjs clear
 //
-// `run` times the benchmarks (default: the list in benchmark/benchmarks) on
-// the given runners (default nodejs; --ruby also runs them with the `ruby`
-// on PATH) and writes the results to tmp/bench/<n>_<label>.txt. A
-// benchmark is a Ruby script (timed as a whole) or a benchmark-driver YAML
-// file (prelude, benchmark, loop_count). `report` compares result files,
-// the first one being the base.
+// `run` times the given benchmark files on the given runners (default
+// nodejs; --ruby also runs them with the `ruby` on PATH) and writes the
+// results to tmp/bench/<n>_<label>.txt. A benchmark is a Ruby script
+// (timed as a whole) or a benchmark-driver YAML file (prelude, benchmark,
+// loop_count); a large corpus lives in test/cruby/benchmark. `report`
+// compares result files, the first one being the base.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -22,8 +22,8 @@ import { VERSION } from "../lib/opal/compiler/version.mjs";
 const require = createRequire(import.meta.url);
 const BENCH_DIR = join(ROOT, "tmp", "bench");
 const RUNNER_REQUIRES = {
-  // opal-parser: the code-gen benchmarks (bm_dispatch_code_gen*, vm_eval,
-  // vm_cvar, vm_iclass_super) compile Ruby at run time; boot cost sits
+  // opal-parser: the code-gen benchmarks (vm_eval, vm_cvar, vm_iclass_super
+  // in test/cruby/benchmark) compile Ruby at run time; boot cost sits
   // outside the timed BENCH window.
   nodejs: ["-rnodejs/file", "-ropal-parser"],
   chrome: ["-rheadless_browser/base", "-rheadless_browser/file"],
@@ -50,7 +50,7 @@ function benchmarksIn(file) {
 // One benchmark in a file (every .rb script) runs bare at top level, as it
 // would under MRI: its class/method definitions, `undef`s and output
 // redefinitions (so_fannkuch's swallowed puts, so_binary_trees' undef of it,
-// the class-defining bm_dispatch_*/bm_constant_* files) all work, and the
+// the class-defining scripts) all work, and the
 // BENCH line survives them because $stdout.write is out of their reach.
 // Multiple benchmarks in one file (benchmark-driver YAML entries) need
 // separate scopes, so those get top-level lambdas: legal for definitions
@@ -78,9 +78,9 @@ ${benchLine(b)}
 function runBenchmarks(file, engine) {
   let benchmarks = benchmarksIn(file);
   if (engine === "ruby") {
-    // To MRI a %x{} body is a shell command, not JavaScript: the
-    // x-string benchmarks (bm_call_overhead's js_funcall ran one
-    // `sh -c testing(...)` per iteration) cannot run there at all.
+    // To MRI a %x{} body is a shell command, not JavaScript: an
+    // x-string benchmark would run its JavaScript body through
+    // `sh -c` once per iteration and cannot run there at all.
     // Catch both spellings: backticks and %x{}/%x[].
     const xString = /(`|%x[[({<])/;
     const runnable = benchmarks.filter((b) => !xString.test(`${b.prelude}\n${b.script}`));
@@ -123,12 +123,15 @@ function run(args) {
     else files.push(...(args[i].includes("*") ? glob(args[i]) : [args[i]]));
   }
   if (engines.length === 0) engines.push("nodejs");
-  const list = files.length ? files : readFileSync(join(ROOT, "benchmark", "benchmarks"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  if (!files.length) {
+    console.log("usage: node tasks/bench.mjs run [-R runner]... [--ruby] files... (a large corpus lives in test/cruby/benchmark)");
+    return 64;
+  }
   for (const engine of engines) {
     const label = engine === "ruby" ? `ruby-${spawnSync("ruby", ["-e", "print RUBY_VERSION"], { encoding: "utf8" }).stdout}` : `opal-${engine}-${VERSION}`;
     const report = nextReport(label);
     const lines = [];
-    for (const file of list) {
+    for (const file of files) {
       if (!existsSync(join(ROOT, file))) {
         process.stderr.write(`Error: ${file} does not exist!\n`);
         continue;

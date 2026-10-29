@@ -1,18 +1,16 @@
-# Benchmarks one call of every Hash method the former benchmark/bm_hash_*
-# corpus measured, in the fashion of benchmark/string-performance.rb: the
-# 68 bm_hash_* files (31 methods x object/string keys, 6 literals) became
-# the CASES and LITERALS below. Run with:
+# Benchmarks one call of every hot Hash method, in the fashion of
+# benchmark/string-performance.rb: the CASES below (31 methods over
+# object/string keys) and the LITERALS (6 literal constructions). Run with:
 #
 #   node exe/drill benchmark/hash-performance.rb
 #   METHODS=each,rehash SIZES=1,125 node exe/drill benchmark/hash-performance.rb
 #
-# The old files built one 10_000-entry hash and looped the method a fixed
-# number of times as a whole script; here the warm-up and trial machinery
-# is the string benchmark's, so every case answers ns per single call.
-# Cases get a fresh hash of their own (the destructive methods must not
-# eat the shared one); the ones that converge after their first mutation
-# (keep_if/reject!/select!) then measure their stable state, and delete
-# and shift re-insert what they removed, as bm_hash_shift_* already did.
+# The warm-up and trial machinery is the string benchmark's, so every
+# case answers ns per single call. Cases get a fresh hash of their own
+# (the destructive methods must not eat the shared one); the ones that
+# converge after their first mutation (keep_if/reject!/select!) then
+# measure their stable state, and delete and shift re-insert what they
+# removed.
 # The methods that answer a new collection (keys/to_a/to_h/reject/
 # select/flatten/invert/merge/inspect/clone) are allocation-bound and
 # GC-dominated: compare runs of the same case, not across cases.
@@ -80,7 +78,7 @@ CASES = {
   'replace' => ->(h, a) { h.replace(a[:other]) },
   'select' => ->(h, a) { h.select { |_k, v| v % 2 == 0 } },
   'select!' => ->(h, a) { h.select! { |_k, v| v % 2 == 0 } },
-  # shift the front entry and put it back, as bm_hash_shift_* did
+  # shift the front entry and put it back
   'shift' => ->(h, a) { k, v = h.shift; h[k] = v },
   'to_a' => ->(h, a) { h.to_a },
   'to_h' => ->(h, a) { h.to_h },
@@ -88,10 +86,9 @@ CASES = {
   'values' => ->(h, a) { h.values },
 }
 
-# The literal constructors of bm_hash_literal_* (the only cases that ignore
-# the measured hash and the SIZES grid). The small ones are the old 8-pair
-# literals verbatim; the large ones stand in for the old 1000-pair sources
-# (a 1000-pair literal is a 50 KB line) at the grid's largest size.
+# The literal constructors (the only cases that ignore the measured hash
+# and the SIZES grid). The small ones are 8-pair literals; the large ones
+# use 125 pairs, since a 1000-pair literal is a 50 KB line.
 LITERALS = {
   'literal object small' => lambda { {Object.new => 'b', Object.new => 'd', Object.new => 'f', Object.new => 'h', Object.new => 'j', Object.new => 'l', Object.new => 'n', Object.new => 'p'} },
   'literal object large' => lambda { {Object.new => '0', Object.new => '1', Object.new => '2', Object.new => '3', Object.new => '4', Object.new => '5', Object.new => '6', Object.new => '7', Object.new => '8', Object.new => '9', Object.new => '10', Object.new => '11', Object.new => '12', Object.new => '13', Object.new => '14', Object.new => '15', Object.new => '16', Object.new => '17', Object.new => '18', Object.new => '19', Object.new => '20', Object.new => '21', Object.new => '22', Object.new => '23', Object.new => '24', Object.new => '25', Object.new => '26', Object.new => '27', Object.new => '28', Object.new => '29', Object.new => '30', Object.new => '31', Object.new => '32', Object.new => '33', Object.new => '34', Object.new => '35', Object.new => '36', Object.new => '37', Object.new => '38', Object.new => '39', Object.new => '40', Object.new => '41', Object.new => '42', Object.new => '43', Object.new => '44', Object.new => '45', Object.new => '46', Object.new => '47', Object.new => '48', Object.new => '49', Object.new => '50', Object.new => '51', Object.new => '52', Object.new => '53', Object.new => '54', Object.new => '55', Object.new => '56', Object.new => '57', Object.new => '58', Object.new => '59', Object.new => '60', Object.new => '61', Object.new => '62', Object.new => '63', Object.new => '64', Object.new => '65', Object.new => '66', Object.new => '67', Object.new => '68', Object.new => '69', Object.new => '70', Object.new => '71', Object.new => '72', Object.new => '73', Object.new => '74', Object.new => '75', Object.new => '76', Object.new => '77', Object.new => '78', Object.new => '79', Object.new => '80', Object.new => '81', Object.new => '82', Object.new => '83', Object.new => '84', Object.new => '85', Object.new => '86', Object.new => '87', Object.new => '88', Object.new => '89', Object.new => '90', Object.new => '91', Object.new => '92', Object.new => '93', Object.new => '94', Object.new => '95', Object.new => '96', Object.new => '97', Object.new => '98', Object.new => '99', Object.new => '100', Object.new => '101', Object.new => '102', Object.new => '103', Object.new => '104', Object.new => '105', Object.new => '106', Object.new => '107', Object.new => '108', Object.new => '109', Object.new => '110', Object.new => '111', Object.new => '112', Object.new => '113', Object.new => '114', Object.new => '115', Object.new => '116', Object.new => '117', Object.new => '118', Object.new => '119', Object.new => '120', Object.new => '121', Object.new => '122', Object.new => '123', Object.new => '124'} },
