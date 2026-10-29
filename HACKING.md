@@ -143,8 +143,6 @@ bm_dispatch_send               0.702 i/s   +593.02% 4.865 i/s
 
 `node tasks/bench.mjs report <file>...` reports only the given result files, in that order. On Linux it may be required to use `xvfb-run node tasks/bench.mjs ...` for the browser runners.
 
-`node tasks/bench.mjs ips` runs the [benchmark-ips](https://github.com/evanphx/benchmark-ips) benchmarks in `benchmark-ips/`. benchmark-ips isn't part of Opal: set `BENCHMARK_IPS_LIB` to the `lib` directory of a checkout of it.
-
 ### The Ruby Spec Suite Benchmarking
 
 This type of benchmarking relies on a feature of MSpec whereby you can ask it to execute every example in a given spec multiple times. Adding `BM=<number of times>` to your regular spec suite invocation will hook into this MSpec functionality, collect timing information, and dump the results into the benchmarking workspace, making them available for reporting. Below is an example run with a single spec and `BM` set to `100`, meaning each example in the spec would be run 100 times.

@@ -3,7 +3,6 @@
 //
 //   node tasks/bench.mjs run [-R runner]... [--ruby] [files...]
 //   node tasks/bench.mjs report [result files...]
-//   node tasks/bench.mjs ips [files...]   (needs BENCHMARK_IPS_LIB, below)
 //   node tasks/bench.mjs clear
 //
 // `run` times the benchmarks (default: the list in benchmark/benchmarks) on
@@ -12,10 +11,6 @@
 // benchmark is a Ruby script (timed as a whole) or a benchmark-driver YAML
 // file (prelude, benchmark, loop_count). `report` compares result files,
 // the first one being the base.
-//
-// `ips` runs benchmark-ips/bm_*.rb (or FILE / the given files) with the
-// benchmark-ips library, which isn't part of Opal: set BENCHMARK_IPS_LIB to
-// the lib directory of a benchmark-ips checkout or gem.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -181,24 +176,10 @@ function report(args) {
   for (const row of rows) console.log(row.map((cell, i) => (i === 0 ? cell.padEnd(widths[i]) : cell.padStart(widths[i]))).join("  "));
 }
 
-function ips(args) {
-  const lib = process.env.BENCHMARK_IPS_LIB;
-  if (!lib) throw new Error("set BENCHMARK_IPS_LIB to the lib directory of benchmark-ips (https://github.com/evanphx/benchmark-ips)");
-  const files = args.length ? args : glob(process.env.FILE || "benchmark-ips/bm_*.rb");
-  if (files.length === 0) throw new Error("no files provided");
-  console.log(`=== Files: ${files.join(", ")}`);
-  ensureDrill();
-  for (const file of files) {
-    const result = spawnSync(process.execPath, [DRILL_EXE, "--dynamic-require", "ignore", "--missing-require", "ignore", "-ropal/platform", `-I${lib}`, "-rbenchmark/ips", "-A", file], { cwd: ROOT, stdio: "inherit" });
-    if (result.status !== 0) return result.status;
-  }
-  return 0;
-}
-
 const [command, ...args] = process.argv.slice(2);
-const commands = { run, report, ips, clear: () => rmSync(BENCH_DIR, { recursive: true, force: true }) };
+const commands = { run, report, clear: () => rmSync(BENCH_DIR, { recursive: true, force: true }) };
 if (!commands[command]) {
-  console.log("usage: node tasks/bench.mjs run [-R runner]... [--ruby] [files...] | report [files...] | ips [files...] | clear");
+  console.log("usage: node tasks/bench.mjs run [-R runner]... [--ruby] [files...] | report [files...] | clear");
   process.exitCode = command ? 64 : 0;
 } else {
   const status = commands[command](args);
