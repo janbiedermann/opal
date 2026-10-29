@@ -1,3 +1,4 @@
+# helpers: platform
 # backtick_javascript: true
 # use_strict: true
 
@@ -142,7 +143,19 @@ class ::Random
   `var MAX_INT = Number.MAX_SAFE_INTEGER || Math.pow(2, 53) - 1`
 
   self::MERSENNE_TWISTER_GENERATOR = `{
-    new_seed: function() { return Math.round(Math.random() * MAX_INT); },
+    new_seed: function() {
+      // Seed from the platform CSPRNG seam across the full MAX_INT range
+      // (53 bits, uniform over 0..MAX_INT); Math.random only remains the
+      // fallback for a platform without the seam.
+      if ($platform.crypto_get_random_values) {
+        var b = new Uint8Array(7);
+        $platform.crypto_get_random_values(b);
+        var v = b[0] * 1099511627776 + b[1] * 4294967296 + b[2] * 16777216 +
+          b[3] * 65536 + b[4] * 256 + b[5];
+        return v * 32 + (b[6] & 31);
+      }
+      return Math.round(Math.random() * MAX_INT);
+    },
     reseed: function(seed) { return mersenne_twister.init(seed); },
     rand: function(mt) { return mersenne_twister.genrand_real(mt); }
   }`
