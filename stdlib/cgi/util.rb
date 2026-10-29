@@ -56,10 +56,16 @@ class CGI
             for (const byte of encoder.encode(String.fromCodePoint(point))) bytes.push(byte);
           }
         }
-        const buffer = Buffer.from(bytes);
+        const bytes_buf = new Uint8Array(bytes);
         const name = (c && c.encoding && c.encoding.name) || "UTF-8";
-        if (name === "ASCII-8BIT" || name === "BINARY") return Opal.str(buffer.toString("latin1"), "BINARY");
-        return new TextDecoder("utf-8").decode(buffer);
+        if (name === "ASCII-8BIT" || name === "BINARY") {
+          // byte-to-char, what Buffer#toString('latin1') answers; TextDecoder's
+          // "latin1" is windows-1252 and would move the 0x80-0x9F bytes
+          let s = '';
+          for (let i = 0; i < bytes_buf.length; i++) s += String.fromCharCode(bytes_buf[i]);
+          return Opal.str(s, "BINARY");
+        }
+        return new TextDecoder("utf-8").decode(bytes_buf);
       }
     end
 

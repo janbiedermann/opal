@@ -87,7 +87,7 @@ class Tempfile < DelegateClass(StringIO)
     tmpdir = opts[:tmpdir]
     tmpdir = positional unless tmpdir && !positional.empty?
     tmpdir = tmpdir.nil? || tmpdir.empty? ? (ENV['TMPDIR'] || Dir.tmpdir) : tmpdir
-    stamp  = "#{basename}-#{(rand * (2**48)).floor.to_s(16).rjust(12, '0')}-#{`process.pid`}"
+    stamp  = "#{basename}-#{(rand * (2**48)).floor.to_s(16).rjust(12, '0')}-#{Process.pid}"
     @path = File.join(tmpdir, stamp)
     # like CRuby: the path exists from new on, even before content;
     # flushing is what makes it hold the written string.
