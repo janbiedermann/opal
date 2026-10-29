@@ -103,50 +103,23 @@ Also there are some specs in `spec/ruby/language/while_spec.rb` that cause an in
 
 ## Benchmarking
 
-`node tasks/bench.mjs` runs Ruby benchmarks: `.rb` scripts (timed as a whole) and `.yml` files in the [benchmark_driver](https://github.com/benchmark-driver/) format (a `prelude`, the `benchmark` snippets and a `loop_count`). `run` takes the files to run as arguments; the vendored CRuby suite in `test/cruby/benchmark` is a ready corpus to point it at. The `benchmark/{string,array,hash}-performance.rb` files are a separate shape: standalone scripts, run with `node exe/drill benchmark/hash-performance.rb`, that time each method over several input sizes (`--methods=`/`--lengths=` limit the string one, `METHODS=`/`SIZES=` the others).
-
-Benchmarking works on the principle of a single, shared benchmarking workspace, a *bench* (`tmp/bench`), where the results of each benchmark run are saved. `node tasks/bench.mjs report` shows a combined report of all the results in the workspace, the first one being the base. This means you can check out an older commit, run benchmarks, check out a newer commit, run benchmarks, then run the report to see the results from the two commits side by side. `node tasks/bench.mjs clear` resets the workspace.
-
-```
-$ node tasks/bench.mjs clear
-$ node tasks/bench.mjs run test/cruby/benchmark/hash_dup.yml test/cruby/benchmark/loop_whileloop.rb
-Benchmarking test/cruby/benchmark/hash_dup.yml on nodejs...
-dup_small 1907889.390 i/s - 10000 times in 0.005241s
-dup_larger 787066.235 i/s - 10000 times in 0.012705s
-Benchmarking test/cruby/benchmark/loop_whileloop.rb on nodejs...
-loop_whileloop 19.999 i/s - 1 times in 0.050002s
-Results written to tmp/bench/1_opal-nodejs-3-2-0dev.txt
-```
-
-`-R <runner>` (repeatable) selects the runners (default: nodejs; chrome and firefox work too) and `--ruby` runs the same benchmarks with the `ruby` on your `PATH`, to compare with MRI — skipping any benchmark whose snippets are Opal x-strings, which MRI would run as shell commands:
-
-```
-$ node tasks/bench.mjs run --ruby test/cruby/benchmark/hash_dup.yml test/cruby/benchmark/loop_whileloop.rb
-Benchmarking test/cruby/benchmark/hash_dup.yml on ruby...
-dup_small 3960333.291 i/s - 10000 times in 0.002525s
-dup_larger 1792168.650 i/s - 10000 times in 0.005580s
-Benchmarking test/cruby/benchmark/loop_whileloop.rb on ruby...
-loop_whileloop 2.566 i/s - 1 times in 0.389745s
-Results written to tmp/bench/2_ruby-3-3-12.txt
-$ node tasks/bench.mjs report
-Base: 1_opal-nodejs-3-2-0dev
-Benchmark       1_opal-nodejs-3-2-0dev              2_ruby-3-3-12
-dup_small              1907889.390 i/s   +107.58% 3960333.291 i/s
-dup_larger              787066.235 i/s   +127.70% 1792168.650 i/s
-loop_whileloop              19.999 i/s          -87.17% 2.566 i/s
-```
-
-`node tasks/bench.mjs report <file>...` reports only the given result files, in that order. On Linux it may be required to use `xvfb-run node tasks/bench.mjs ...` for the browser runners.
+The performance measurements are standalone scripts. The
+`benchmark/{string,array,hash}-performance.rb` files run with
+`node exe/drill benchmark/hash-performance.rb` and time one call of every
+method over several input sizes (`--methods=`/`--lengths=` limit the
+string one, `METHODS=`/`SIZES=` the others); `benchmark/parser/` holds
+the parser and compiler harness that `node tasks/compiler-performance.mjs`
+and the LSP benchmark drive. The `tasks/*-performance.mjs` runners and
+what they compare are listed in AGENTS.md.
 
 ### The Ruby Spec Suite Benchmarking
 
-This type of benchmarking relies on a feature of MSpec whereby you can ask it to execute every example in a given spec multiple times. Adding `BM=<number of times>` to your regular spec suite invocation will hook into this MSpec functionality, collect timing information, and dump the results into the benchmarking workspace, making them available for reporting. Below is an example run with a single spec and `BM` set to `100`, meaning each example in the spec would be run 100 times.
+This type of benchmarking relies on a feature of MSpec whereby you can ask it to execute every example in a given spec multiple times. Adding `BM=<number of times>` to your regular spec suite invocation will hook into this MSpec functionality, collect timing information, and dump one `<example name> <seconds>` line per example into a `tmp/bench/Spec<N>` file. Below is an example run with a single spec and `BM` set to `100`, meaning each example in the spec would be run 100 times.
 
 ```
 $ BM=100 node tasks/test.mjs spec/ruby/core/array/permutation_spec.rb
 ...
 Benchmark results have been written to tmp/bench/Spec1
-$ node tasks/bench.mjs report tmp/bench/Spec1
 ```
 
 ### AsciiDoctor Benchmark and git branch performance comparison
