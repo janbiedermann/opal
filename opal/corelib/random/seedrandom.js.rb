@@ -1,10 +1,13 @@
+# helpers: platform
 # backtick_javascript: true
 # use_strict: true
 
 class ::Random
-  %x{
-    var module = { exports: {} };
+  # autoseed() below has no other entropy source: a platform without this
+  # seam cannot be seeded, so fail at load rather than at first rand.
+  __not_implemented__ unless `$platform.crypto_get_random_values`
 
+  %x{
     /*
     seedrandom 3.0.5 (source: https://github.com/davidbau/seedrandom,
     the latest and final release, dated 2019-09-14).
@@ -12,11 +15,17 @@ class ::Random
      . Checkout the latest release from GitHub: https://github.com/davidbau/seedrandom
      . Apply the following changes:
      .. Check for hasOwnProperty in flatten(): https://github.com/iliabylich/seedrandom/commit/06a94f59ae3d3956c8b1a2488334cafab6744b04
-     .. Keep the "var module" line above and the capture tail below: seedrandom
-        3.0.1 stopped installing Math.seedrandom when a CommonJS module is
-        present, and whether Opal's compiled scope sees a real `module`
-        depends on how the bundle is loaded, so the factory is captured
-        through this local shim instead.
+     .. autoseed() draws from $platform.crypto_get_random_values (bound
+        by the helpers comment), the runtime/platforms seam that gives
+        browsers WebCrypto and Node node:crypto, in place of upstream's
+        nodecrypto / window.crypto probing, and the class body guards on
+        that seam so a platform without it fails at load.
+     .. Replace the module/AMD install tail with the "$seedrandom_factory"
+        handoff (declared above, captured in the tail below): seedrandom
+        3.0.1 gated the Math.seedrandom install on the absence of a
+        CommonJS module, whether Opal's compiled scope sees one depends on
+        how the bundle is loaded, and the plain assignment to Math would
+        make Math enumerable-property-visible (iterable_props_spec).
     */
 
     /*
@@ -43,6 +52,8 @@ class ::Random
 
     */
 
+    var $seedrandom_factory;
+
     (function (global, pool, math) {
     //
     // The following constants are related to IEEE 754 limits.
@@ -55,8 +66,7 @@ class ::Random
         startdenom = math.pow(width, chunks),
         significance = math.pow(2, digits),
         overflow = significance * 2,
-        mask = width - 1,
-        nodecrypto;         // node.js crypto module, initialized at the bottom.
+        mask = width - 1;
 
     //
     // seedrandom()
@@ -210,19 +220,13 @@ class ::Random
 
     //
     // autoseed()
-    // Returns an object for autoseeding, using window.crypto and Node crypto
-    // module if available.
+    // Returns an object for autoseeding; the platform seam the file
+    // guards on above guarantees crypto_get_random_values is callable.
     //
     function autoseed() {
       try {
-        var out;
-        if (nodecrypto && (out = nodecrypto.randomBytes)) {
-          // The use of 'out' to remember randomBytes makes tight minified code.
-          out = out(width);
-        } else {
-          out = new Uint8Array(width);
-          (global.crypto || global.msCrypto).getRandomValues(out);
-        }
+        var out = new Uint8Array(width);
+        $platform.crypto_get_random_values(out);
         return tostring(out);
       } catch (e) {
         var browser = global.navigator,
@@ -248,22 +252,12 @@ class ::Random
     //
     mixkey(math.random(), pool);
 
-    //
-    // Nodejs and AMD support: export the implementation as a module using
-    // either convention.
-    //
-    if ((typeof module) == 'object' && module.exports) {
-      module.exports = seedrandom;
-      // When in node.js, try using crypto package for autoseeding.
-      try {
-        nodecrypto = require('crypto');
-      } catch (ex) {}
-    } else if ((typeof define) == 'function' && define.amd) {
-      define(function() { return seedrandom; });
-    } else {
-      // When included as a plain script, set up Math.seedrandom global.
-      math['seed' + rngname] = seedrandom;
-    }
+    // Hand the factory to the capture tail below. Upstream's module/AMD
+    // tail would branch on globals that may or may not exist in Opal's
+    // compiled scope, and installing Math.seedrandom as a plain property
+    // (upstream's plain-script form) makes Math itself iterable - see
+    // spec/opal/core/iterable_props_spec.rb.
+    $seedrandom_factory = seedrandom;
 
 
     // End anonymous scope, and pass initial values.
@@ -275,7 +269,7 @@ class ::Random
       Math    // math: package containing random, pow, and seedrandom
     );
 
-    var seedrandom = module.exports
+    var seedrandom = $seedrandom_factory
     var $seed_generator = new seedrandom('opal', { entropy: true })
   }
 

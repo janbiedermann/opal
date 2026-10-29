@@ -48,6 +48,9 @@ if ((typeof(Opal.global.Atomics) === "object") && (typeof(Opal.global.SharedArra
   platform.sleep = platform.sleep_atomics;
 }
 
+// Crypto
+platform.crypto_get_random_values = (buffer) => crypto.getRandomValues(buffer);
+
 // ARGV
 platform.argv = [location.pathname];
 (new URLSearchParams(location.search)).forEach((k, v)=>platform.argv.push(k + '=' + v));

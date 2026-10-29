@@ -353,6 +353,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   a global variable and the compile dies; and a single-line `%x{}` body must not
   end with `;` - the compiler strips it and warns "Removed semicolon ending
   x-string expression".
+- `Random.generator=` (corelib/random.rb) reseeds the existing `Random::DEFAULT` with a
+  bare `DEFAULT.reseed`, so `Random#reseed`'s seed argument must stay optional; the
+  path never ran before `corelib/random/seedrandom` (which sets the generator at
+  require time) hit it. A spec file that dies mid-load shows up as mspec's misleading
+  "`<file>` was executed but did not reset the current example" - to see the real
+  error, temporarily `warn` inside the `protect` rescue of
+  `spec/mspec/lib/mspec/runner/mspec.rb` (submodule: debug there, never commit).
+- Vendored code must not put enumerable properties on `Math`
+  (`spec/opal/core/iterable_props_spec.rb` guards it): seedrandom hands its factory
+  to the capture tail through `$seedrandom_factory` instead of `Math.seedrandom=`.
+  Its autoseed draws from `platform.crypto_get_random_values` - browsers.js has
+  WebCrypto, node_compatible.js `randomFillSync`; do not default it in unknown.js,
+  a platform without the seam must fail at require (seedrandom guards with
+  `__not_implemented__`).
 - `PATTERN=<glob>` in `tasks/test.mjs` must match files: a directory pattern
   (`PATTERN=spec/ruby/core/time`) dies with MissingRequire on the directory.
   Use `PATTERN='spec/ruby/core/time/*_spec.rb'`; under PATTERN the
