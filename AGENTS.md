@@ -57,8 +57,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   - `mspec_opal`: the Opal-specific specs under `spec/opal`
   - `mspec_ruby`: the ruby/spec compatibility suite (`PATTERN=<glob>` limits
     the run, `RUBYSPECS=true` with it only takes files of `spec/selection/common`)
-  - `minitest_cruby`: the vendored CRuby tests and Opal's stdlib additions
-    from `test/opal` (`FILES=<glob>` runs other test files instead)
+  - `minitest_cruby`: the stdlib and runtime minitests in `test/opal`
+    (`FILES=<glob>` runs other test files instead)
   - `minitest_node`: integration tests in `test/nodejs`
 - Name suites to run only those (`node tasks/test.mjs mspec_ruby`; `mspec` and
   `minitest` name both of theirs), or pass spec/test files or directories to run
@@ -175,8 +175,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `spec/filters` (`npm run format-filters` sorts them, `npm run
   remove-filters` removes the ones passed as arguments or piped in on
   stdin from an inverted run).
-- Tests depend on initialized submodules (`spec/mspec`, `spec/ruby`,
-  `test/cruby`); `node tasks/git-submodule-fast-install.mjs` (`npm run
+- Tests depend on initialized submodules (`spec/mspec`, `spec/ruby`);
+  `node tasks/git-submodule-fast-install.mjs` (`npm run
   git-submodule-fast-install`) fetches them as archives.
 - The compiler fixtures' expected `.js` are generated from the committed
   `.rb` inputs by `node tasks/compiler/update_fixtures.mjs`
