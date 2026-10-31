@@ -34,7 +34,7 @@ function excludes(code, part) {
 
 describe("regexp", () => {
   test("should escape regexp", () => {
-    includes("%r{^/{4,}$}", "/(?:^|(?<=\\n))\\/{4,}(?=\\n|$)/");
+    includes("%r{^/{4,}$}", "/(?:^|(?<=\\n)(?!$))\\/{4,}(?:(?=\\n|$))/");
     includes('/\\\\"/', '/\\\\"/');
   });
 

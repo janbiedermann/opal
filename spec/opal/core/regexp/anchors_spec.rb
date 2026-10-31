@@ -28,6 +28,16 @@ describe 'Regexp anchors' do
     /foo\z/.match?("foo\n").should == false
   end
 
+  it 'keeps its anchors zero-width' do
+    # \Z does not consume the trailing newline the match ends before
+    /foo\Z/.match("foo\n")[0].should == 'foo'
+    /(foo\Z)/.match("foo\n").to_a.should == ['foo', 'foo']
+    # ^ does not match after a trailing newline: there is no empty last line
+    /^$/.match?('foo').should == false
+    /^$/.match?("foo\n").should == false
+    /^$/.match?("foo\n\n").should == true
+  end
+
   it 'leaves the anchors of character classes and escapes literal' do
     /[a$^]/.match?('a').should == true
     /[a$^]/.match?('$').should == true

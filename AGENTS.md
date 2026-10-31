@@ -167,8 +167,10 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   class/module/file scope, because def/iter var lines re-run per call; two
   source-text occurrences of one regexp pattern are two literals with two
   slots). Only `n`/`e`/`s` are dropped, with a warning.
-  Ruby's line-anchored `^`/`$` compile to explicit groups - `(?:^|(?<=\n))` and
-  `(?=\n|$)` - never to the JS `m` flag, which would also line-anchor the `^`/`$`
+  Ruby's line-anchored `^`/`$` compile to explicit groups - `(?:^|(?<=\n)(?!$))`
+  and `(?:(?=\n|$))` (group-wrapped: Ruby quantifies anchors, which the u flag
+  forbids on bare assertions) - never to the JS `m` flag, which would also
+  line-anchor the `^`/`$`
   that `\A`/`\z` rewrite to and count `\r`/`\u2028` as breaks Ruby does not.
   Ruby `/m` (dotAll) works too. But a `/x`
   pattern that interpolates another Regexp (`space = / /` then `#{space}{2}`,
@@ -181,7 +183,12 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   filters live in
   `spec/filters` (`npm run format-filters` sorts them, `npm run
   remove-filters` removes the ones passed as arguments or piped in on
-  stdin from an inverted run).
+  stdin from an inverted run). To find filters that became stale after a
+  fix, run `SUITE=ruby INVERT_RUNNING_MODE=true node tasks/test.mjs
+  mspec_ruby` before and after: the `Expected N examples to fail:` section
+  lists filtered examples that now pass; extract its lines with
+  `grep -oP '^\s*\d+\) "\K[^"]+' | sort -u` and diff the two sets (the
+  randomized order makes raw diffs useless).
 - Tests depend on initialized submodules (`spec/mspec`, `spec/ruby`);
   `node tasks/git-submodule-fast-install.mjs` (`npm run
   git-submodule-fast-install`) fetches them as archives.

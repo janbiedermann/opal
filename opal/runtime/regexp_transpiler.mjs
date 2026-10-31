@@ -45,7 +45,9 @@ const REGEXP_EQUIVALENTS = new Map(Object.entries({
 const REGEXP_EQUIVALENTS_OUTSIDE = new Map(Object.entries({
   "\\A": "^",
   "\\z": "$",
-  "\\Z": "(?:\\n?$)",
+  // a lookahead, not (?:\n?$): that would consume the trailing newline the
+  // match could otherwise capture (Ruby's \Z is zero-width)
+  "\\Z": "(?=\\n?$)",
   "\\-": "-",
   "\\R": "(?:\\r|\\n|\\r\\n|\\f|\\u0085|\\u2028|\\u2029)",
 }));
@@ -53,8 +55,21 @@ const REGEXP_EQUIVALENTS_OUTSIDE = new Map(Object.entries({
 const ESCAPES_REGEXP = /(\\.|\[:[a-z]*:\])/g;
 const OUTSIDE_ESCAPES_REGEXP = /(\\.)/g;
 
+// Escapes the u flag forbids a quantifier on; wrapped in (?:...) below.
+const ASSERTION_ESCAPES = new Set(["\\A", "\\z", "\\Z", "\\b", "\\B"]);
+
 function transformByReAndHash(regexp, transformer, hash) {
-  return regexp.replace(transformer, (i) => hash.get(i) || i);
+  return regexp.replace(transformer, (match, _group, offset, string) => {
+    let mapped = hash.get(match) ?? match;
+    // Ruby quantifies its anchors (a\A?b or a\b?b is valid Onigmo); the u
+    // flag rejects a quantifier directly on ^, $, \b or a (?=...), so wrap
+    // those when one follows. (The ^/$ of the character scan are already
+    // emitted as groups.)
+    if (ASSERTION_ESCAPES.has(match) && "?*+{".includes(string[offset + match.length])) {
+      mapped = `(?:${mapped})`;
+    }
+    return mapped;
+  });
 }
 
 // Ruby writes hex escapes with one or two digits (\x0, \x1F) and allows
@@ -213,9 +228,12 @@ export function transformRegexp(originalRegexp, flags) {
       // JavaScript m flag: m would also make the ^ and $ that \A and \z
       // rewrite to line-based (a regexp could not mix the two), and m counts
       // \r, \u2028 and \u2029 as line breaks while Ruby counts only \n.
-      // Ruby's ^ matches at the start of the string or after a \n; its $
-      // before a \n or at the end of the string.
-      char = char === "^" ? "(?:^|(?<=\\n))" : "(?=\\n|$)";
+      // Onigmo's ^ matches at the start of the string or after a newline
+      // that is not the last character; its $ before a newline or at the
+      // end of the string. All of it stays zero-width, as Ruby is, and
+      // each form is group-wrapped: Ruby quantifies anchors (/a$$?b/),
+      // which the u flag forbids on a bare (?=...|...).
+      char = char === "^" ? "(?:^|(?<=\\n)(?!$))" : "(?:(?=\\n|$))";
     } else if (char === "[") {
       depth += 1;
       // Skip additional ['s. This is important for expressions, that are valid in Ruby
