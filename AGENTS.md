@@ -298,7 +298,14 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   job. For a before/after, compile the corpus in several separate processes
   and keep the min per stage (+-1% on the total, +-3% on parse), and swap the
   file in with `git show HEAD:<file>`
-  instead of timing two runs of the same tree.
+  instead of timing two runs of the same tree. A min-of-three of those can
+  still sit 3-4% apart when the changed code is compile-time cold (the
+  untouched parse stage moved +5.7% between runs of the same tree); decide
+  it by bounding the change's cost directly: import both versions of the
+  pure-JS module into one node process (check the base out to a tmp/ file)
+  and feed them the same real-input set - the regexp transpiler's whole
+  corpus delta measured that way was 0.04 ms over 168 literals, 0.003% of
+  the 1.5 s compile, and the rerun then reported the new tree 11% faster.
 - `tasks/codesize.mjs <ref>` and `tasks/performance.mjs <ref>` check the ref
   out and back (`git checkout --recurse-submodules`): run them on a clean
   tree - a modified tracked file aborts the checkout with a node error stack -
