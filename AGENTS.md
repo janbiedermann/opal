@@ -204,6 +204,42 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   covers this with its fourth case, ASCII strings ending in `𠀀` (U+20000, a
   surrogate pair in JS; the `あ` case alone cannot see that cost); keep that
   case when measuring string changes.
+- The vendored js-yaml (stdlib/dependencies/js-yaml, 5.5.0 fork, built dist
+  linked into stdlib/yaml.rb through `require 'dependencies/js-yaml/dist/
+  js-yaml.mjs'` + `Opal.esm[...]`, the prism shape) is Rubyfied at the source:
+  `src/common/ruby.ts` feature-detects `globalThis.Opal` and the mapTag then
+  builds `new Map()` containers - under Opal 2 a plain Map IS a Ruby Hash,
+  `class Hash < \`Map\`` leaves Hash.prototype === Map.prototype and
+  $$is_hash on it, exactly what corelib's own `let hash = new Map()` sites
+  return. The traps: `Reflect.construct(Map, [], Opal.Hash)` does NOT work -
+  Opal.Hash.prototype is the auto-created Function artifact, not $$prototype,
+  so the object lands on that dead proto (no Map methods, no Hash methods,
+  not instanceof Map); and raw `Map.set(obj_key, v)` stores keys that inspect
+  prints but Hash#[] cannot read - corelib's key model keeps object keys (a
+  Ruby nil from `~:`, complex keys) in a side `$$keys` map, so pairs go
+  through the public `Opal.hash_put`/`Opal.hash_get` seam (primitives still
+  hit the plain Map fast path). Null scalars answer `Opal.nil`; YAMLException
+  returns a `YAML::SyntaxError` instance from its constructor, since a bare
+  JS error escapes every Ruby rescue and every throw site goes through it.
+  `npm run build` + `node --test test/core/**/*.test.mjs` (317 pass) prove the
+  plain-JS paths untouched: the RUBY branch only lives under Opal. yaml.rb
+  itself keeps the mergeTag (Psych folds `<<`, js-yaml 5's CORE_SCHEMA does
+  not) and returns nil for blank/comment-only documents, which js-yaml 5
+  raises "expected a document" for. Specs: spec/opal/stdlib/yaml/.
+- A file under stdlib/ that the load-path walk embeds into the exe/drill
+  payload (tasks/drill/bundle.mjs, `.rb/.mjs/.js` under opal/ and stdlib/,
+  node_modules skipped): a full npm clone there drags its test/benchmark/
+  support trees in (~660 kB for js-yaml); pruning that is a packaging TODO.
+- Measure YAML.load with tmp/yaml_bench/{bench_load,small,big}.yml (bench
+  0.5 kB + 160 kB lockfile-style): direct-Hash js-yaml beats the old 3.6.1 +
+  native.rb conversion path by ~35% on the big file (7.7 -> 5.1 ms) and ~20%
+  on the small; with the native conversion kept it had been +9% slower.
+- The generated `lib/opal/language-server/{baked_index,corelib_sources}.mjs`
+  hold the whole stdlib as one-line JSON: any repo-wide grep hits them;
+  exclude them, and re-run `node tasks/language-server/update_baked_index.mjs`
+  after touching stdlib sources or the staleness gate fails the lsp suite.
+- `null:` as a YAML key is a null *scalar* key (nil), not the string "null" -
+  two spellings of it in one mapping are a duplicate-key error, as in Psych.
 - Measure a JavaScript construct *inside* the Opal runtime, not in a clean V8:
   corelib extends `Array.prototype` and `String.prototype`, and V8 then drops the
   fast path of several builtins (the comment at `opal/corelib/array.rb:14-22`

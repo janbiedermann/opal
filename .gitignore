@@ -9,6 +9,7 @@ build/
 /cdn
 /exe/*.exe
 /node_modules
+/stdlib/dependencies/js-yaml/node_modules
 /gh-pages
 /tmp
 .ruby-gemset
