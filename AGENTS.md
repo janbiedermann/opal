@@ -752,6 +752,13 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   forwarding to `new(io, level = ...)` handed it the empty Hash, which then
   reached node:zlib as the compression level. Guard with
   `kwargs.empty? ? new(*args) : new(*args, **kwargs)`.
+- A `# opal_runtime_mode: true` file must end with a top-level expression
+  *outside* its `module ::Opal` block (the `::Opal` idiom in
+  `opal/runtime/*.rb`): if the file's top level is a lone module node, the
+  module-body `return` wraps the whole spliced body - `return` + newline is
+  a bare JS return by ASI and every def/assignment in the file goes silently
+  dead (typeof Opal.load_parser answered undefined; the module marked
+  loaded, its function never run).
 - An x-string cannot sit in assignment position, in either direction:
   `x = %x{ var t = 1; t }` splices the body into an expression (`(self.b = var t
   = 1; t)` - SyntaxError), and a statement x-string under a memoized `begin`

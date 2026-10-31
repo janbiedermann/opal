@@ -30,3 +30,4 @@ require 'runtime/misc'
 require 'runtime/dir_file_io'
 
 require 'runtime/helpers'
+require 'runtime/eval'
