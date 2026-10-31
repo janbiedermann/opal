@@ -155,8 +155,8 @@ export function stripExtended(regexp) {
   return out;
 }
 
-// Returns [jsRegexpSource, jsFlags]. `warn` receives a warning message.
-export function transformRegexp(originalRegexp, flags, warn = () => {}) {
+// Returns [jsRegexpSource, jsFlags].
+export function transformRegexp(originalRegexp, flags) {
   flags = flags || "";
 
   // JS has no extended mode
@@ -185,8 +185,6 @@ export function transformRegexp(originalRegexp, flags, warn = () => {}) {
   let inside = false;
   let currInside = false;
   let newRegexp = "";
-  let lineBasedRegexp = false;
-  let stringBasedRegexp = false;
   let unicodeCharacterClass = false;
   let quantifier = false;
 
@@ -201,9 +199,7 @@ export function transformRegexp(originalRegexp, flags, warn = () => {}) {
 
     if (escaping) {
       escaping = false;
-      if (char === "A" || char === "z") {
-        stringBasedRegexp = true;
-      } else if (char === "p" || char === "P" || char === "u") {
+      if (char === "p" || char === "P" || char === "u") {
         unicodeCharacterClass = 1;
       }
     } else if (char === "\\") {
@@ -213,8 +209,13 @@ export function transformRegexp(originalRegexp, flags, warn = () => {}) {
       // any character, including newlines
       char = "[\\s\\S]";
     } else if (depth === 0 && (char === "^" || char === "$")) {
-      // Line based regexp
-      lineBasedRegexp = true;
+      // Ruby's line-based anchors, spelled out instead of switching on the
+      // JavaScript m flag: m would also make the ^ and $ that \A and \z
+      // rewrite to line-based (a regexp could not mix the two), and m counts
+      // \r, \u2028 and \u2029 as line breaks while Ruby counts only \n.
+      // Ruby's ^ matches at the start of the string or after a \n; its $
+      // before a \n or at the end of the string.
+      char = char === "^" ? "(?:^|(?<=\\n))" : "(?=\\n|$)";
     } else if (char === "[") {
       depth += 1;
       // Skip additional ['s. This is important for expressions, that are valid in Ruby
@@ -283,16 +284,6 @@ export function transformRegexp(originalRegexp, flags, warn = () => {}) {
   }
 
   applyOutsideTransform();
-
-  // Set multiline flag to denote that ^ and $ should match both at borders of file
-  // and at the borders of line. This will break if both \A and ^ are used in a single
-  // regexp.
-  if (lineBasedRegexp) flags = addFlag(flags, "m");
-
-  // Let's check for this case and warn appropriately
-  if (lineBasedRegexp && stringBasedRegexp) {
-    warn(`warning: Both \\A or \\z and ^ or $ used in a regexp /${originalRegexp}/. In Opal this will cause undefined behavior.`);
-  }
 
   return [newRegexp, flags];
 }

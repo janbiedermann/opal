@@ -38,7 +38,7 @@ module ::Opal
 
   # Transform a regular expression from Ruby syntax to JS syntax.
   def self.transform_regexp(regexp, flags)
-    `Opal.esm['runtime/regexp_transpiler'].transformRegexp(regexp, flags, function(msg) { Opal.Kernel.$warn(msg); })`
+    `Opal.esm['runtime/regexp_transpiler'].transformRegexp(regexp, flags)`
   end
 
   # Removes the whitespace and comments of an extended (x) regular expression.

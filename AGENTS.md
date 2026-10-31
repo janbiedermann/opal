@@ -167,7 +167,10 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   class/module/file scope, because def/iter var lines re-run per call; two
   source-text occurrences of one regexp pattern are two literals with two
   slots). Only `n`/`e`/`s` are dropped, with a warning.
-  Ruby's line-anchored `^`/`$` and Ruby `/m` (dotAll) work too. But a `/x`
+  Ruby's line-anchored `^`/`$` compile to explicit groups - `(?:^|(?<=\n))` and
+  `(?=\n|$)` - never to the JS `m` flag, which would also line-anchor the `^`/`$`
+  that `\A`/`\z` rewrite to and count `\r`/`\u2028` as breaks Ruby does not.
+  Ruby `/m` (dotAll) works too. But a `/x`
   pattern that interpolates another Regexp (`space = / /` then `#{space}{2}`,
   as upstream's lockfile parser does) breaks at run time: `$regexp` inserts
   the interpolated source unguarded, the x-transpile drops that space and

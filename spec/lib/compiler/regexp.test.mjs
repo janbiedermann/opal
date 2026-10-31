@@ -55,6 +55,26 @@ describe("unicode properties", () => {
   });
 });
 
+describe("anchors", () => {
+  it("writes Ruby's line anchors as explicit line-boundary assertions", () => {
+    assert.deepEqual(t("^x", ""), ["(?:^|(?<=\\n))x", "u"]);
+    assert.deepEqual(t("require$", ""), ["require(?=\\n|$)", "u"]);
+    // the m flag is not used: it would line-anchor \A and \z and count
+    // \r, \u2028 and \u2029 as breaks; and Ruby /m only means dotAll
+    assert.deepEqual(t("a^b$", "m"), ["a(?:^|(?<=\\n))b(?=\\n|$)", "u"]);
+  });
+
+  it("keeps \\A, \\z and \\Z string anchors, also when ^ and $ are present", () => {
+    assert.deepEqual(t("\\Ax\\Z", ""), ["^x(?:\\n?$)", "u"]);
+    assert.deepEqual(t("(^|[^\\w])require\\(? *\\z", ""), ["((?:^|(?<=\\n))|[^\\w])require\\(? *$", "u"]);
+  });
+
+  it("leaves the anchors of character classes and escapes literal", () => {
+    assert.deepEqual(t("[a$^]", ""), ["[a$^]", "u"]);
+    assert.deepEqual(t("x\\^y\\$z", ""), ["x\\^y\\$z", "u"]);
+  });
+});
+
 describe("unicode escapes", () => {
   it("keeps the braces of \\u{...}", () => {
     assert.deepEqual(t("\\u{1F600}", ""), ["\\u{1F600}", "u"]);
