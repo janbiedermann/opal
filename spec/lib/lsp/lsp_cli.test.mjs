@@ -771,13 +771,13 @@ describe("the opal-language-server command", () => {
 
   test("the compile gate runs on save and surfaces Opal-only warnings", async () => {
     const client = await handshake();
-    await openDoc(client, "file:///p5_o.rb", "x = /foo/o\n");
+    await openDoc(client, "file:///p5_o.rb", "x = /foo/n\n");
     client.send({ jsonrpc: "2.0", method: "textDocument/didSave",
       params: { textDocument: { uri: "file:///p5_o.rb" } } });
     const saved = await client.next();
     assert.equal(saved.method, "textDocument/publishDiagnostics");
     const dropped = saved.params.diagnostics.find((d) => d.code === "compile-warning");
-    assert.match(dropped.message, /Skipping the 'o' Regexp flag/); // §2 gate 2's own example
+    assert.match(dropped.message, /Skipping the 'n' Regexp flag/); // §2 gate 2's own example
     // the parse gate's warning is republished, not duplicated
     assert.equal(saved.params.diagnostics.filter((d) => d.code === "unused_local_variable").length, 1);
     client.send({ jsonrpc: "2.0", method: "exit" });
@@ -823,35 +823,17 @@ describe("the opal-language-server command", () => {
     client.send({ jsonrpc: "2.0", method: "exit" });
   });
 
-  test("a quickfix drops the /o flag and the warning stops on the next save", async () => {
+  test("the supported /o flag raises no compile-warning on save", async () => {
     const client = await handshake();
-    await openDoc(client, "file:///p5b_o.rb", "x = /foo/o\nputs x\n");
+    await openDoc(client, "file:///p5b_o.rb", "x = /foo/o\n");
     client.send({ jsonrpc: "2.0", method: "textDocument/didSave",
       params: { textDocument: { uri: "file:///p5b_o.rb" } } });
     const saved = await client.next();
-    const warning = saved.params.diagnostics.find((d) => d.code === "compile-warning");
-    // the warning spans its source line, so a caret inside the line pairs with it
-    assert.deepEqual(warning.range, { start: { line: 0, character: 0 }, end: { line: 0, character: 10 } });
-
-    const answer = await request(client, 72, "textDocument/codeAction", {
-      textDocument: { uri: "file:///p5b_o.rb" },
-      range: { start: { line: 0, character: 6 }, end: { line: 0, character: 6 } },
-      context: { diagnostics: [warning] },
-    });
-    const fix = answer.result[0];
-    assert.match(fix.title, /Drop the \/o flag/);
-    assert.deepEqual(fix.edit.changes["file:///p5b_o.rb"],
-      [{ range: { start: { line: 0, character: 9 }, end: { line: 0, character: 10 } }, newText: "" }]);
-
-    // apply the fix client-side: the warning is gone on the next save
-    client.send({ jsonrpc: "2.0", method: "textDocument/didChange",
-      params: { textDocument: { uri: "file:///p5b_o.rb", version: 2 },
-        contentChanges: [{ text: "x = /foo/\nputs x\n" }] } });
-    await client.next(); // the edit's publish
-    client.send({ jsonrpc: "2.0", method: "textDocument/didSave",
-      params: { textDocument: { uri: "file:///p5b_o.rb" } } });
-    const resaved = await client.next();
-    assert.equal(resaved.params.diagnostics.filter((d) => d.code === "compile-warning").length, 0);
+    assert.equal(saved.method, "textDocument/publishDiagnostics");
+    // /o is Opal-supported (it memoizes the interpolation): the compile gate
+    // is clean while the parse gate's own warning is still republished
+    assert.equal(saved.params.diagnostics.filter((d) => d.code === "compile-warning").length, 0);
+    assert.equal(saved.params.diagnostics.filter((d) => d.code === "unused_local_variable").length, 1);
     client.send({ jsonrpc: "2.0", method: "exit" });
   });
 
@@ -859,7 +841,7 @@ describe("the opal-language-server command", () => {
 
   test("textDocument/diagnostic answers all three gates on demand", async () => {
     const client = await handshake();
-    await openDoc(client, "file:///p6_pull.rb", "Thread.new { 1 }\nx = /a/o\nputs x\n");
+    await openDoc(client, "file:///p6_pull.rb", "Thread.new { 1 }\nx = /a/n\nputs x\n");
     const answer = await request(client, 80, "textDocument/diagnostic", { textDocument: { uri: "file:///p6_pull.rb" } });
     assert.equal(answer.result.kind, "full");
     const codes = answer.result.items.map((d) => d.code);
