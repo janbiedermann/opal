@@ -1,8 +1,8 @@
 require 'spec_helper'
-require 'ruby2_keywords'
 
-# The methods are in the corelib; requiring the library keeps them.
-describe "require 'ruby2_keywords'" do
+# ruby2_keywords is corelib-only, as in CRuby: the former stdlib shim is
+# gone, and these methods must stay.
+describe "ruby2_keywords (corelib)" do
   it "keeps the corelib's Module#ruby2_keywords" do
     klass = Class.new { def m(*args) = args }
     klass.send(:ruby2_keywords, :m).should == nil

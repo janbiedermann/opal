@@ -47,8 +47,7 @@ const NODE_FILES = [
 export function writeRunner(filename, files, env) {
   const seed = randomSeed(env);
   mkdirSync(join(ROOT, "tmp"), { recursive: true });
-  writeFileSync(join(ROOT, filename), `        require 'opal/platform' # in node ENV is replaced
-        require 'opal-parser'
+  writeFileSync(join(ROOT, filename), `        require 'opal-parser'
         ${envData(env)}
         srand(${seed})
 

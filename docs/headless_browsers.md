@@ -45,12 +45,13 @@ By default headless browser runner explicitly sets exit code to 1 when there was
       from -e:1:1:in `undefined'
     1
 
-You can change final exit code by using `Kernel#exit`, but make sure to require `opal/platform` in your code.
+You can change final exit code by using `Kernel#exit` (the platform is
+part of the boot, no require needed).
 
-    $ drill -Rchrome -ropal/platform -e "exit(0)"; echo $?
+    $ drill -Rchrome -e "exit(0)"; echo $?
     0
 
-    $ drill -Rchrome -ropal/platform -e "exit(1)"; echo $?
+    $ drill -Rchrome -e "exit(1)"; echo $?
     1
 
 ## Known limitations

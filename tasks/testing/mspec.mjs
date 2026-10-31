@@ -86,8 +86,7 @@ export function writeRunner(filename, filters, specs, env) {
   const seed = randomSeed(env);
 
   mkdirSync(join(ROOT, "tmp"), { recursive: true });
-  writeFileSync(join(ROOT, filename), `require 'opal/platform' # in node ENV is replaced
-${envData(env)}
+  writeFileSync(join(ROOT, filename), `${envData(env)}
 
 require 'opal/full'
 require 'spec_helper'

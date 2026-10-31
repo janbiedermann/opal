@@ -431,8 +431,9 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   Use `PATTERN='spec/ruby/core/time/*_spec.rb'`; under PATTERN the
   `Time#_dump`/`Time._load` marshal specs fail (they are excluded by the normal
   selection) - pre-existing, not a regression.
-- Files reached only through an `autoload` (like `corelib/set.rb` and
-  `corelib/struct.rb`) are in none of the `tasks/codesize.mjs` bundles; measure
+- Files reached only through an `autoload` (like `opal/set.rb` - the target
+  of `autoload :Set, 'set'` - and `corelib/struct.rb`) are in none of the
+  `tasks/codesize.mjs` bundles; measure
   their size with `node exe/opal --no-cache -c` on a script that requires or
   uses the class and diff the byte count. `--no-cache` also matters there:
   `exe/opal` caches compiled corelib, so probing an edit without it shows the

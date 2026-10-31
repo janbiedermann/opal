@@ -9,7 +9,7 @@
 ::Object.autoload :Rational, 'corelib/rational'
 ::Object.require 'corelib/time'
 ::Object.autoload :Struct, 'corelib/struct'
-::Object.autoload :Set, 'corelib/set'
+::Object.autoload :Set, 'set'
 ::Object.autoload :Dir, 'corelib/dir'
 ::Object.autoload :ENV, 'corelib/env'
 ::Object.require 'corelib/process'
