@@ -503,7 +503,14 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   newer: one step, no postject/npx/codesign, and the config's `output` names
   the executable instead of a blob. Below 26 the old
   `--experimental-sea-config` + postject path runs, and it needs a build with
-  the SEA fuse, which the system `node-22` lacks.
+  the SEA fuse, which the system `node-22` lacks (the CLI exits 69, and the
+  `cli.test.mjs` sea case returns early). The startup snapshot's cut is
+  `SNAPSHOT_CUT`, a *literal* match for the boot line top.mjs emits for a
+  `load: true` require (`Opal.queue(()=>{ Opal.load_normalized("opal") });`,
+  the `nodejs` name it keyed off is gone); miss it and `snapshotEntry`
+  answers null, so the exe silently falls back to the code cache. Probe the
+  path headless with `echo 'puts ARGV' | ~/.nvm/versions/node/v26*/bin/node
+  exe/opal --compile-to-exe node -o tmp/app` (exe/opal takes no `-e`).
 - Inside a single-file executable, every `require()` compiled into the bundle
   is Node's embedder require, which answers only built-in modules
   ("No such built-in module: <path>") - a userland path on disk is not

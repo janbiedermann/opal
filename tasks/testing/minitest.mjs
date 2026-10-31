@@ -30,7 +30,6 @@ const OPAL_FILES = [
 ];
 
 const NODE_FILES = [
-  "nodejs",
   "opal-parser",
   "opal/test_dir.rb",
   "opal/test_env.rb",
@@ -70,7 +69,6 @@ export async function minitestCruby(platform = "nodejs", env = process.env) {
     files = [...OPAL_FILES];
     includes = [];
   }
-  if (platform === "nodejs") files.push("nodejs");
   const filename = `tmp/minitest_cruby_${platform}.rb`;
   return withHttpServer(() => {
     writeRunner(filename, files, env);

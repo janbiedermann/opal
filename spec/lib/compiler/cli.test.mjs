@@ -44,7 +44,7 @@ describe("CLI", () => {
 
   test("a Node.js executable gets Node.js's platform and no source map", () => {
     const cli = new CLI({ exe_type: "node", evals: ["puts 1"], requires: ["set"] });
-    assert.deepEqual(cli.requires, ["opal", "nodejs", "set"]);
+    assert.deepEqual(cli.requires, ["opal", "set"]);
     assert.equal(cli.noSourceMap, true);
     assert.deepEqual(new CLI({ evals: ["puts 1"] }).requires, ["opal"]);
     // (a startup snapshot, else the code cache, goes into the executable;
@@ -106,7 +106,7 @@ describe("CLI", () => {
       writeFileSync(join(dir, "b.txt"), "");
       const program = join(dir, "program.js");
       // (the source arrives through stdin: -e belongs to drill now)
-      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-o", program], { encoding: "utf8", input: 'p Dir.glob("*.{rb,txt}").sort' });
+      const build = spawnSync(process.execPath, [EXE, "--no-source-map", "-o", program], { encoding: "utf8", input: 'p Dir.glob("*.{rb,txt}").sort' });
       assert.equal(build.status, 0, build.stderr);
       const npm = bundleNpmPackages(readFileSync(program, "utf8"), { cwd: dir, nodePath: "" });
       assert.deepEqual([npm.packages, npm.missing], [[], []]);
@@ -127,7 +127,7 @@ describe("CLI", () => {
     const dir = mkdtempSync(join(tmpdir(), "opal-nodejs-platform-"));
     try {
       const out = join(dir, "program.js");
-      const build = spawnSync(process.execPath, [EXE, "-rnodejs", "--no-source-map", "-o", out], { encoding: "utf8", input: "puts ARGV.inspect" });
+      const build = spawnSync(process.execPath, [EXE, "--no-source-map", "-o", out], { encoding: "utf8", input: "puts ARGV.inspect" });
       assert.equal(build.status, 0, build.stderr);
       const env = { ...process.env };
       delete env.NODE_PATH;

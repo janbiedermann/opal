@@ -72,7 +72,7 @@ $ ./hello world
 ```
 
 The executable gets Node.js's platform (`ARGV`, `ENV`, `STDIN`, `File`,
-`Dir`, ... as with `require 'nodejs'`) and leaves out the source map. It
+`Dir`, ...) and leaves out the source map. It
 starts from a startup snapshot: the corelib and the platform are booted when
 the executable is built, and the other libraries (given with `-r` or
 required by the program) and the program itself run at start (a `puts 1`

@@ -1,7 +1,6 @@
 # backtick_javascript: true
 
 require 'test/unit'
-require 'nodejs'
 
 class TestNodejsError < Test::Unit::TestCase
 

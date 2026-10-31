@@ -1,5 +1,4 @@
 require 'test/unit'
-require 'nodejs'
 
 class TestNodejsPathname < Test::Unit::TestCase
   def self.windows_platform?
