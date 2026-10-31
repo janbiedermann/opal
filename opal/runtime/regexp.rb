@@ -69,7 +69,9 @@ module ::Opal
 
           part = part.$$source != null ? part.$$source : part.source;
         }
-        if (part == '') part = '(?:)';
+        // Only an empty string stands for "no pattern here": a == would
+        // also take the number 0, turning /#{0}/ into an empty pattern.
+        if (part === '') part = '(?:)';
         parts[i] = part;
       }
 
