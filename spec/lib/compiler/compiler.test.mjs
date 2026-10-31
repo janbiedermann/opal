@@ -37,6 +37,43 @@ describe("regexp", () => {
     includes("%r{^/{4,}$}", "/^\\/{4,}$/");
     includes('/\\\\"/', '/\\\\"/');
   });
+
+  test("interpolates an /o literal only once, without warning", () => {
+    const out = compiled("X = /#{pat}+\\z/o");
+    assert.match(out, /\(\$rxo\$\d+ \?\?= \$regexp\(\[self\.\$pat\(\), "\+\\\\z"\]\)\)/);
+    assert.match(out, /var [^\n]*\$rxo\$\d+/);
+    assert.ok(!/\$rxo\$\d+ = nil/.test(out)); // declared bare: nil would defeat ??=
+    assert.deepEqual(compiled.warnings, []);
+  });
+
+  test("the /o memo slot lives in the enclosing scope, not the method", () => {
+    const out = compiled("class Foo\n def m\n /#{x}/o\n end\nend");
+    assert.match(out, /\(\$rxo\$\d+ \?\?= \$regexp\(\[self\.\$x\(\)\]\)\)/);
+    // the slot sits in the class-body var line, which runs when the class
+    // body runs - not on every call of the method
+    const decl = out.match(/var [^\n]*\$rxo\$\d+/);
+    assert.ok(decl.index < out.indexOf("$x()"));
+    assert.deepEqual(compiled.warnings, []);
+  });
+
+  test("each /o literal gets its own slot", () => {
+    const out = compiled("X = /#{a}/o\nY = /#{b}/o");
+    const slots = new Set([...out.matchAll(/\((\$rxo\$\d+) \?\?=/g)].map((m) => m[1]));
+    assert.equal(slots.size, 2);
+  });
+
+  test("an /o literal without interpolation needs no memo", () => {
+    const out = compiled("X = /foo/o");
+    assert.ok(!out.includes("??="));
+    assert.match(out, /\/foo\/u/);
+    assert.deepEqual(compiled.warnings, []);
+  });
+
+  test("still warns for the flags it cannot compile, just not for /o", () => {
+    compiled("X = /foo/on");
+    assert.equal(compiled.warnings.length, 1);
+    assert.match(compiled.warnings[0], /Skipping the 'n' Regexp flag/);
+  });
 });
 
 test("requiring calls #require", () => includes("require 'pippo'", 'self.$require("pippo")'));

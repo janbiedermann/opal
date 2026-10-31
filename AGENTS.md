@@ -162,7 +162,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   runtime may use `?.`, `??`, `??=`, class fields, `Object.hasOwn`, `Array.at`,
   `Object.groupBy`, `Promise.withResolvers` and the RegExp `v` flag.
 - Opal transpiles the Ruby `/x` (extended) regexp flag - statically through
-  `opal/runtime/regexp_transpiler.mjs`; only `/o` is dropped, with a warning.
+  `opal/runtime/regexp_transpiler.mjs`; `/o` is honored as a per-literal memo
+  (`($rxo$N ??= $regexp([...]))`, the slot a bare temp of the nearest enclosing
+  class/module/file scope, because def/iter var lines re-run per call; two
+  source-text occurrences of one regexp pattern are two literals with two
+  slots). Only `n`/`e`/`s` are dropped, with a warning.
   Ruby's line-anchored `^`/`$` and Ruby `/m` (dotAll) work too. But a `/x`
   pattern that interpolates another Regexp (`space = / /` then `#{space}{2}`,
   as upstream's lockfile parser does) breaks at run time: `$regexp` inserts
