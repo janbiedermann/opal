@@ -49,7 +49,6 @@ AllCops:
     - 'stdlib/open-uri.rb'
     - 'stdlib/stringio.rb'
     - 'stdlib/source_map/*.rb'
-    - 'stdlib/racc/parser.rb'
     - 'stdlib/e2mmap.rb'
     - 'stdlib/matrix.rb'
     - 'stdlib/matrix/*.rb'

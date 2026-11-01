@@ -672,6 +672,13 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   over itself): `bundle exec` emulates it with Kernel#system (sync spawn,
   stdio inherited) + exit($?.exitstatus); Process.spawn/system/trap all
   exist in the node platform.
+- `stdlib/racc/parser.rb` (the Racc runtime that racc-generated gem parsers
+  `require 'racc/parser'` for) was removed from stdlib: such gems must
+  `gem install racc` (pure Ruby, found by `find_feature`'s `try_activate`), and
+  without it the require raises LoadError. The DCE roots (`_racc_do_parse_rb`,
+  `/^_reduce_\d+$/`) and the `targeted_patches` `_reduce_NNN` rewrite stay for
+  those gems' generated parsers. Same for the non-standard `Buffer`
+  (`stdlib/buffer{,/view,/array}.rb`), which had no users at all.
 - `gem compile` (D7) writes `<gem_dir>/compiled/<full_name>/<digest>/` and
   `BasicSpecification#full_require_paths` prepends that directory when the
   digest matches, so the `.js` wins the directory search (`gem which` shows
