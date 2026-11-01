@@ -23,6 +23,9 @@ if (Opal.platform.name == "node") {
     // open-uri and digest
     platform.modules = { child_process, crypto, fs, os, path, url, zlib };
 
+    // Random numbers
+    platform.crypto_get_random_values = (buffer) => crypto.randomFillSync(buffer);
+
     // Helpers
 
     // IO helper function to raise correct Ruby Error instead of platform specific error

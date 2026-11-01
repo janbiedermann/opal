@@ -30,8 +30,8 @@ import { ROOT } from "../testing/common.mjs";
 import { compilerKey } from "../ruby/bundle.mjs";
 
 // The tree beside the exe wins (lib/opal/drill/paths.mjs); this map only
-// answers when no tree is found. node_modules stays out: stdlib/nodejs's
-// vendored npm packages are JavaScript dependencies, not Ruby sources.
+// answers when no tree is found. node_modules stays out: the vendored npm
+// packages under stdlib are JavaScript dependencies, not Ruby sources.
 function drillSources() {
   const sources = {};
   const walk = (dir, rel) => {

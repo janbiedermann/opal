@@ -69,6 +69,9 @@ if (!platform.env_keys) {
   platform.env_set = (key, value)=>env[key]=value;
 }
 
+// Crypto
+// platform.crypto_get_random_values = not_implemented;
+
 // Syscalls
 // For new platforms implement accodingly.
 // platform.chdir = not_implemented;

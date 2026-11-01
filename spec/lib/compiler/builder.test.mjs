@@ -98,7 +98,6 @@ describe("Builder", () => {
 
   test("uses relative paths and front slashes as module names", () => {
     assert.ok(newBuilder().build("stringio", { requirable: true }).toString().includes('Opal.modules["stringio"]'));
-    assert.ok(newBuilder().build("opal/platform", { requirable: true }).toString().includes('Opal.modules["opal/platform"]'));
   });
 
   test("preserves the output order", () => {

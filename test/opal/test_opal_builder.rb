@@ -1,5 +1,4 @@
 require 'test/unit'
-require 'nodejs'
 require 'opal-builder'
 
 class TestNodejsOpalBuilder < Test::Unit::TestCase

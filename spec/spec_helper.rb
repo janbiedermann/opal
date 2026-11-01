@@ -46,4 +46,3 @@ end
 # To make MSpec happy
 require 'thread'
 require 'corelib/math'
-require 'ruby2_keywords' # Must be required, otherwise Hash specs will occasionally fail if executed in 'wrong' order.

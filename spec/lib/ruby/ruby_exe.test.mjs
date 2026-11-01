@@ -288,7 +288,8 @@ describe("the ruby command", () => {
   });
 
   test("a plain .js library without an Opal module loads for its side effects", () => {
-    // js-yaml-3-6-1.js is this kind of file: it only sets a global
+    // vendored UMD-style JS libraries used to be this kind of file: they
+    // only set a global
     writeFileSync(join(DIR, "sideeffect.js"), "Opal.const_set(Opal.Object, 'SIDE_EFFECT', 'ran');");
     const r = ruby("-I", DIR, "-e", "require 'sideeffect'; require 'sideeffect'; puts SIDE_EFFECT");
     assert.equal(r.out, "ran\n", r.err);

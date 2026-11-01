@@ -59,7 +59,7 @@ describe("exe/drill", () => {
   });
 
   test("runs the provided source through pipes", () => {
-    assert.equal(run(["--no-source-map", "-ropal/platform", "-e", "puts gets.reverse"], "foo\n").stdout.trim(), "oof");
+    assert.equal(run(["--no-source-map", "-e", "puts gets.reverse"], "foo\n").stdout.trim(), "oof");
   });
 
   test("passes the program arguments", () => {

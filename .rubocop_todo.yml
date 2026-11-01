@@ -225,7 +225,6 @@ Style/GlobalStdStream:
 Style/HashLikeCase:
   Exclude:
     - 'lib/opal/fragment.rb'
-    - 'stdlib/buffer.rb'
 
 # Offense count: 1
 # This cop supports safe autocorrection (--autocorrect).

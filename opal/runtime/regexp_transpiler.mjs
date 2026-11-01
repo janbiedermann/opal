@@ -45,7 +45,9 @@ const REGEXP_EQUIVALENTS = new Map(Object.entries({
 const REGEXP_EQUIVALENTS_OUTSIDE = new Map(Object.entries({
   "\\A": "^",
   "\\z": "$",
-  "\\Z": "(?:\\n?$)",
+  // a lookahead, not (?:\n?$): that would consume the trailing newline the
+  // match could otherwise capture (Ruby's \Z is zero-width)
+  "\\Z": "(?=\\n?$)",
   "\\-": "-",
   "\\R": "(?:\\r|\\n|\\r\\n|\\f|\\u0085|\\u2028|\\u2029)",
 }));
@@ -53,8 +55,21 @@ const REGEXP_EQUIVALENTS_OUTSIDE = new Map(Object.entries({
 const ESCAPES_REGEXP = /(\\.|\[:[a-z]*:\])/g;
 const OUTSIDE_ESCAPES_REGEXP = /(\\.)/g;
 
+// Escapes the u flag forbids a quantifier on; wrapped in (?:...) below.
+const ASSERTION_ESCAPES = new Set(["\\A", "\\z", "\\Z", "\\b", "\\B"]);
+
 function transformByReAndHash(regexp, transformer, hash) {
-  return regexp.replace(transformer, (i) => hash.get(i) || i);
+  return regexp.replace(transformer, (match, _group, offset, string) => {
+    let mapped = hash.get(match) ?? match;
+    // Ruby quantifies its anchors (a\A?b or a\b?b is valid Onigmo); the u
+    // flag rejects a quantifier directly on ^, $, \b or a (?=...), so wrap
+    // those when one follows. (The ^/$ of the character scan are already
+    // emitted as groups.)
+    if (ASSERTION_ESCAPES.has(match) && "?*+{".includes(string[offset + match.length])) {
+      mapped = `(?:${mapped})`;
+    }
+    return mapped;
+  });
 }
 
 // Ruby writes hex escapes with one or two digits (\x0, \x1F) and allows
@@ -155,8 +170,8 @@ export function stripExtended(regexp) {
   return out;
 }
 
-// Returns [jsRegexpSource, jsFlags]. `warn` receives a warning message.
-export function transformRegexp(originalRegexp, flags, warn = () => {}) {
+// Returns [jsRegexpSource, jsFlags].
+export function transformRegexp(originalRegexp, flags) {
   flags = flags || "";
 
   // JS has no extended mode
@@ -185,8 +200,6 @@ export function transformRegexp(originalRegexp, flags, warn = () => {}) {
   let inside = false;
   let currInside = false;
   let newRegexp = "";
-  let lineBasedRegexp = false;
-  let stringBasedRegexp = false;
   let unicodeCharacterClass = false;
   let quantifier = false;
 
@@ -201,9 +214,7 @@ export function transformRegexp(originalRegexp, flags, warn = () => {}) {
 
     if (escaping) {
       escaping = false;
-      if (char === "A" || char === "z") {
-        stringBasedRegexp = true;
-      } else if (char === "p" || char === "P" || char === "u") {
+      if (char === "p" || char === "P" || char === "u") {
         unicodeCharacterClass = 1;
       }
     } else if (char === "\\") {
@@ -213,8 +224,16 @@ export function transformRegexp(originalRegexp, flags, warn = () => {}) {
       // any character, including newlines
       char = "[\\s\\S]";
     } else if (depth === 0 && (char === "^" || char === "$")) {
-      // Line based regexp
-      lineBasedRegexp = true;
+      // Ruby's line-based anchors, spelled out instead of switching on the
+      // JavaScript m flag: m would also make the ^ and $ that \A and \z
+      // rewrite to line-based (a regexp could not mix the two), and m counts
+      // \r, \u2028 and \u2029 as line breaks while Ruby counts only \n.
+      // Onigmo's ^ matches at the start of the string or after a newline
+      // that is not the last character; its $ before a newline or at the
+      // end of the string. All of it stays zero-width, as Ruby is, and
+      // each form is group-wrapped: Ruby quantifies anchors (/a$$?b/),
+      // which the u flag forbids on a bare (?=...|...).
+      char = char === "^" ? "(?:^|(?<=\\n)(?!$))" : "(?:(?=\\n|$))";
     } else if (char === "[") {
       depth += 1;
       // Skip additional ['s. This is important for expressions, that are valid in Ruby
@@ -283,16 +302,6 @@ export function transformRegexp(originalRegexp, flags, warn = () => {}) {
   }
 
   applyOutsideTransform();
-
-  // Set multiline flag to denote that ^ and $ should match both at borders of file
-  // and at the borders of line. This will break if both \A and ^ are used in a single
-  // regexp.
-  if (lineBasedRegexp) flags = addFlag(flags, "m");
-
-  // Let's check for this case and warn appropriately
-  if (lineBasedRegexp && stringBasedRegexp) {
-    warn(`warning: Both \\A or \\z and ^ or $ used in a regexp /${originalRegexp}/. In Opal this will cause undefined behavior.`);
-  }
 
   return [newRegexp, flags];
 }

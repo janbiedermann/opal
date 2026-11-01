@@ -30,7 +30,6 @@ const OPAL_FILES = [
 ];
 
 const NODE_FILES = [
-  "nodejs",
   "opal-parser",
   "opal/test_dir.rb",
   "opal/test_env.rb",
@@ -48,8 +47,7 @@ const NODE_FILES = [
 export function writeRunner(filename, files, env) {
   const seed = randomSeed(env);
   mkdirSync(join(ROOT, "tmp"), { recursive: true });
-  writeFileSync(join(ROOT, filename), `        require 'opal/platform' # in node ENV is replaced
-        require 'opal-parser'
+  writeFileSync(join(ROOT, filename), `        require 'opal-parser'
         ${envData(env)}
         srand(${seed})
 
@@ -70,7 +68,6 @@ export async function minitestCruby(platform = "nodejs", env = process.env) {
     files = [...OPAL_FILES];
     includes = [];
   }
-  if (platform === "nodejs") files.push("nodejs");
   const filename = `tmp/minitest_cruby_${platform}.rb`;
   return withHttpServer(() => {
     writeRunner(filename, files, env);

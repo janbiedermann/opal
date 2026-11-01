@@ -38,7 +38,7 @@ module ::Opal
 
   # Transform a regular expression from Ruby syntax to JS syntax.
   def self.transform_regexp(regexp, flags)
-    `Opal.esm['runtime/regexp_transpiler'].transformRegexp(regexp, flags, function(msg) { Opal.Kernel.$warn(msg); })`
+    `Opal.esm['runtime/regexp_transpiler'].transformRegexp(regexp, flags)`
   end
 
   # Removes the whitespace and comments of an extended (x) regular expression.
@@ -69,7 +69,9 @@ module ::Opal
 
           part = part.$$source != null ? part.$$source : part.source;
         }
-        if (part == '') part = '(?:)';
+        // Only an empty string stands for "no pattern here": a == would
+        // also take the number 0, turning /#{0}/ into an empty pattern.
+        if (part === '') part = '(?:)';
         parts[i] = part;
       }
 
