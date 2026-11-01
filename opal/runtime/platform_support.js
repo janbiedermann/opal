@@ -124,6 +124,54 @@
   }
 
   //
+  // HTTP client
+  //
+  // One seam for the HTTP client (stdlib/net/http.rb), provided wherever
+  // fetch and AbortController exist - Node.js (undici) and every browser -
+  // rather than written per driver. Like crypto_get_random_values it is not
+  // defaulted in unknown.js: a platform without it has no seam, and the
+  // Ruby side asks function presence (Net::HTTP::Client.available?).
+  //
+  // request: {url, method, headers: {}, body: string|ArrayBufferView|undefined,
+  //           timeout: ms, redirect: "manual"|"follow"}
+  // resolves {status, statusText, headers: [[name, value], ...], body: ArrayBuffer}
+  // rejects  the fetch error (undici keeps the real failure in .cause), or,
+  //          for a timed-out fetch, an error marked httpTimedOut. The body
+  //          stays an ArrayBuffer: the Ruby side labels the bytes BINARY
+  //          through IO::Buffer, one character per byte.
+
+  if (typeof(Opal.global.fetch) === "function" && typeof(Opal.global.AbortController) === "function") {
+    $platform.http_request = async (request) => {
+      const {url, method = "GET", headers, body, redirect = "manual"} = request;
+      const timeout = typeof(request.timeout) === "number" ? request.timeout : 30_000;
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(()=>{
+        timedOut = true;
+        controller.abort(new Error("timed out"));
+      }, timeout);
+      // node: the timer must not hold the event loop open past the fetch
+      if (typeof(timer.unref) === "function") timer.unref();
+      try {
+        const response = await fetch(String(url), {method, headers, body, redirect, signal: controller.signal});
+        return {
+          status: response.status,
+          statusText: response.statusText,
+          headers: [...response.headers.entries()],
+          body: await response.arrayBuffer(),
+        };
+      } catch (error) {
+        // engines that reject with their own AbortError instead of the
+        // reason handed to abort() still get the timeout marked
+        if (timedOut && error) error.httpTimedOut = true;
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  //
   // Console
   //
 

@@ -17,6 +17,7 @@ const OPAL_FILES = [
   "opal/test_keyword.rb",
   "opal/test_base64.rb",
   "opal/test_openuri.rb",
+  "opal/test_net_http_client.rb",
   "opal/test_uri.rb",
   "opal/unsupported_and_bugs.rb",
   "opal/test_matrix.rb",

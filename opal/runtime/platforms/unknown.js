@@ -72,6 +72,12 @@ if (!platform.env_keys) {
 // Crypto
 // platform.crypto_get_random_values = not_implemented;
 
+// HTTP client
+// platform_support.js provides platform.http_request wherever fetch and
+// AbortController exist; a platform without them has no seam and
+// Net::HTTP::Client.available? answers false.
+// platform.http_request = not_implemented;
+
 // Syscalls
 // For new platforms implement accodingly.
 // platform.chdir = not_implemented;
