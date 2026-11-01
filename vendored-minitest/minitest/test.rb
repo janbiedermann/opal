@@ -105,7 +105,7 @@ module Minitest
       with_info_handler do
         time_it do
           capture_exceptions do
-            before_setup; setup; after_setup
+            before_setup.__await__; setup.__await__; after_setup.__await__
 
             self.send(self.name).await
           end.await
