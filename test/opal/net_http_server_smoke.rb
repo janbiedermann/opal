@@ -1,11 +1,11 @@
 # backtick_javascript: true
 # End-to-end smoke test for Net::HTTPServer, without rack.
 #
-# Run from an app directory that has the ws npm package (the checks
-# connect to localhost and use the cwd's node_modules):
-#
-#   cd /path/to/an/app-whose-node_modules-has-ws
 #   /path/to/opal/exe/ruby /path/to/opal/test/opal/net_http_server_smoke.rb
+#
+# The HTTP checks drive the server with Net::HTTP::Client (the new
+# client) and the WebSocket check with node's own WebSocket client -
+# third-party-client interop is ws_client_check.js's job.
 #
 # (exe/ruby bundles the whole stdlib, so no -I is needed; rebuild it
 # with `node tasks/ruby.mjs` after stdlib changes.)
@@ -19,13 +19,8 @@ module Kernel
   end
 end
 
-require 'net/http_server'
-
-%x{
-  const smoke_http = require('node:http');
-  try { module.paths.push(process.cwd() + '/node_modules'); } catch (e) {}
-  const smoke_ws = require('ws');
-}
+require 'net/http'
+require 'net/http/server'
 
 PORT = 3999
 $total = 0
@@ -52,36 +47,31 @@ def finish
 end
 
 def http_req(method, path, body, headers = nil, &done)
-  %x{
-    const r = smoke_http.request({
-      hostname: '127.0.0.1', port: #{PORT}, path: #{path}, method: #{method},
-      headers: (#{headers} === nil || #{headers} === undefined || #{headers} === null) ? {} : #{headers}
-    }, (res) => {
-      let data = '';
-      res.on('data', (d) => { data += d; });
-      res.on('end', () => { done.$call(res.statusCode, data); });
-    });
-    r.on('error', (e) => { done.$call(0, e.message); });
-    if (#{body} !== nil && #{body} !== undefined && #{body} !== null) { r.write(#{body}); }
-    r.end();
-  }
+  Net::HTTP::Client.request(method: method, url: "http://127.0.0.1:#{PORT}#{path}",
+    body: body, headers: headers)
+    .then {|res| done.call(res.code.to_i, res.body) }
+    .fail {|e| done.call(0, `String(e)`)}
 end
 
 def ws_check
   %x{
-    const ws = new smoke_ws('ws://127.0.0.1:' + #{PORT} + '/');
-    let echo = false, pub = false;
-    ws.on('open', () => { ws.send('echo-me'); });
-    ws.on('message', (m) => {
-      m = m.toString();
+    const ws = new WebSocket('ws://127.0.0.1:' + #{PORT} + '/');
+    let echo = false, pub = false, settled = false;
+    const settle = (info, ok) => {
+      if (settled) return;
+      settled = true;
+      try { ws.close(); } catch (e) {}
+      self.$ws_check_done(info, ok);
+    };
+    ws.addEventListener('open', () => { ws.send('echo-me'); });
+    ws.addEventListener('message', (e) => {
+      const m = String(e.data);
       if (m === 'echo-me') { echo = true; ws.send('pub'); }
       if (m === 'P:pub') { pub = true; }
+      if (echo && pub) settle('echo: true, pubsub: true', true);
     });
-    ws.on('error', (e) => { self.$ws_check_done(e.message, false); });
-    setTimeout(() => {
-      ws.close();
-      self.$ws_check_done('echo: ' + echo + ', pubsub: ' + pub, echo && pub);
-    }, 3000);
+    ws.addEventListener('error', (e) => { settle('error: ' + (e.message || 'closed'), false); });
+    setTimeout(() => { settle('echo: ' + echo + ', pubsub: ' + pub, echo && pub); }, 3000);
   }
 end
 
@@ -133,7 +123,7 @@ server.start do
         check('PUT body read (not only POST)', s3 == 200 && b3 == 'put-body')
         http_req('GET', '/query?x=1&y=2', nil) do |s4, b4|
           check('query string', s4 == 200 && b4 == 'x=1&y=2')
-          http_req('GET', '/header', nil, `({'x-test': 'hdr-value'})`) do |s5, b5|
+          http_req('GET', '/header', nil, {'x-test' => 'hdr-value'}) do |s5, b5|
             check('request header seen', s5 == 200 && b5 == 'hdr-value')
             http_req('GET', '/nope', nil) do |s6, b6|
               check('unknown route 404', s6 == 404 && b6 == 'not found')

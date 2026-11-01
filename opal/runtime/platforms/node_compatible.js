@@ -247,6 +247,179 @@ if (Opal.platform.name == "node") {
     platform.process_is_worker = () => cluster.isWorker;
     platform.process_fork = () => cluster.fork();
     platform.process_worker_pid = (worker) => worker.process.pid;
+
+    //
+    // HTTP server
+    //
+    // The transport seam of the stdlib server (stdlib/net/http/server.rb):
+    // the driver owns node's http/https/http2 modules, the request body
+    // buffering and the cluster IPC; the Ruby layer owns the request
+    // objects, the routing and the WebSocket protocol (against the
+    // vendored ws library, not here). A platform without these functions
+    // answers Net::HTTP::Server.supported? false.
+    //
+    // Raw handles: node's Server (opaque) and, per request, the raw
+    // (Server)Request/ServerResponse/socket objects the Ruby layer passes
+    // back to the primitives below.
+
+    // Opal strings can be boxed String objects (corelib's $str), which
+    // native APIs (node fs, cluster IPC, socket writes...) reject or
+    // mangle; normalize to a JavaScript primitive string.
+    function opal_js_string(v) {
+      if (typeof v === "string") { return v; }
+      if (v && v.$$is_string) { return v.toString(); }
+      return String(v);
+    }
+    function js_string_or_null(v) {
+      if (v == null || v === Opal.nil) { return null; }
+      return opal_js_string(v);
+    }
+
+    platform.http_server_create = (options) => {
+      const scheme = js_string_or_null(options.scheme) || "http";
+      if (scheme === "https" || scheme === "http2") {
+        // the Ruby layer validates the tls files before calling
+        const opts = {
+          key: fs.readFileSync(js_string_or_null(options.key_file)),
+          cert: fs.readFileSync(js_string_or_null(options.cert_file)),
+        };
+        const ca = js_string_or_null(options.ca_file);
+        if (ca) { opts.ca = fs.readFileSync(ca); }
+        if (scheme === "http2") {
+          opts.allowHTTP1 = true;
+          const server = require("node:http2").createSecureServer(opts);
+          server.opal_http2 = true;
+          return server;
+        }
+        return require("node:https").createServer(opts);
+      }
+      return require("node:http").createServer();
+    };
+
+    // cb(raw_req, raw_res, body): body is a Ruby String or Opal.nil.
+    // Bodies are buffered whole, as the Ruby Request wraps one StringIO.
+    platform.http_server_on_request = (handle, callback) => {
+      const deliver = (req, res) => {
+        if (req.headers["content-length"] || req.headers["transfer-encoding"]) {
+          let buffer = Buffer.from("");
+          req.on("data", (d) => { buffer = Buffer.concat([buffer, Buffer.from(d)]); });
+          req.on("end", () => callback.$call(req, res, buffer.toString()));
+          req.on("aborted", () => {});
+        } else {
+          callback.$call(req, res, Opal.nil);
+        }
+      };
+      if (handle.opal_http2) {
+        const http2 = require("node:http2");
+        handle.on("stream", (stream, headers) => {
+          deliver(new http2.Http2ServerRequest(stream, headers), new http2.Http2ServerResponse(stream));
+        });
+      } else {
+        handle.on("request", deliver);
+      }
+    };
+
+    // cb(raw_req, socket, head): the Ruby layer completes the WebSocket
+    // handshake with the vendored ws library.
+    platform.http_server_on_upgrade = (handle, callback) => {
+      handle.on("upgrade", (req, socket, head) => callback.$call(req, socket, head));
+    };
+
+    platform.http_server_listen = (handle, host, port, callback) => {
+      handle.listen(port, opal_js_string(host), () => {
+        if (callback !== undefined && callback !== null && callback !== Opal.nil) { callback.$call(); }
+      });
+    };
+
+    // the port actually listening (0 in, an ephemeral port out), or nil
+    platform.http_server_port = (handle) => {
+      const address = handle.address();
+      return address ? address.port : Opal.nil;
+    };
+
+    platform.http_server_close = (handle) => {
+      handle.close();
+    };
+
+    // request primitives: the name/value pairs, names lower cased (node
+    // lowercases header names), duplicated headers joined with ", ".
+    platform.http_req_method = (raw) => String(raw.method);
+    platform.http_req_path = (raw) => {
+      const u = raw.url, qi = u.indexOf("?");
+      return qi > 0 ? u.slice(0, qi) : u;
+    };
+    platform.http_req_query = (raw) => {
+      const u = raw.url, qi = u.indexOf("?");
+      return qi > 0 ? u.slice(qi + 1) : "";
+    };
+    platform.http_req_headers = (raw) => {
+      const pairs = [], h = raw.headers;
+      for (const k in h) {
+        let v = h[k];
+        if (Array.isArray(v)) { v = v.join(", "); }
+        if (v !== undefined && v !== null) { pairs.push([k, String(v)]); }
+      }
+      return pairs;
+    };
+
+    // response primitives: headers arrive as a JS array of [name, value]
+    // pairs; the raw of a rejected upgrade request is a plain socket,
+    // which gets the status line written by hand.
+    platform.http_res_write_status = (raw, status, headers) => {
+      if (typeof raw.setHeader === "function") {
+        raw.statusCode = status;
+        for (const h of headers) {
+          let v = h[1];
+          if (v.$$is_array) { v = v.join("\n"); }
+          raw.setHeader(h[0], v);
+        }
+      } else {
+        let out = "HTTP/1.1 " + status + "\r\nConnection: close\r\n";
+        for (const h of headers) {
+          let v = h[1];
+          if (v.$$is_array) { v = v.join("\n"); }
+          out += h[0] + ": " + opal_js_string(v) + "\r\n";
+        }
+        out += "\r\n";
+        raw.write(out);
+      }
+    };
+
+    platform.http_res_write_chunk = (raw, chunk) => {
+      raw.write(opal_js_string(chunk));
+    };
+
+    platform.http_res_end = (raw) => {
+      raw.end();
+    };
+
+    // cluster IPC: the pubsub channel of the Ruby server layer travels as
+    // {c, m} payloads of primitive strings.
+    platform.ipc_send = (channel, message) => {
+      process.send({ c: opal_js_string(channel), m: opal_js_string(message) });
+    };
+    platform.ipc_on_worker_message = (callback) => {
+      process.on("message", (message) => {
+        if (message && message.c !== undefined && message.m !== undefined) {
+          callback.$call(message.c, message.m);
+        }
+      });
+    };
+    // cb(worker_handle, channel, message) - the controller relay
+    platform.ipc_on_cluster_message = (callback) => {
+      cluster.on("message", (worker, message) => {
+        if (message && message.c !== undefined && message.m !== undefined) {
+          callback.$call(worker, message.c, message.m);
+        }
+      });
+    };
+    platform.ipc_worker_send = (worker, channel, message) => {
+      worker.send({ c: opal_js_string(channel), m: opal_js_string(message) });
+    };
+    platform.ipc_worker_kill = (worker) => {
+      worker.kill();
+    };
+
     platform.process_spawn = function () {
       let res,
         opts = arguments[arguments.length - 1],

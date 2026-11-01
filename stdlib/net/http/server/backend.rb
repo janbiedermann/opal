@@ -1,309 +1,254 @@
 # backtick_javascript: true
+# helpers: platform
+
+# The server's transport half: the Ruby side of the platform seam
+# (Opal.platform.http_server_* etc, see opal/runtime/platforms), and the
+# WebSocket protocol against the vendored ws library
+# (stdlib/dependencies/ws - the OPAL_HTTP_TRANSPORT pattern), which this
+# layer drives: handleUpgrade for the handshake, send/close for frames.
+# The platform only surfaces the raw upgrade event; everything WebSocket
+# is here.
+#
+# The vendored library travels as a string constant (ws_source.rb) and is
+# run with new Function - only here, only on the node-reachable listen
+# path - because its module top level is node builtins all the way down:
+# a browser page that merely loads the payload must never evaluate it.
+#
+# The pubsub channels (WebSocket#subscribe and Server#publish) are a
+# Ruby map of channel -> the Net::HTTP::Server::WebSocket connections
+# subscribed, so cluster relay and publishing are Ruby code and the seam
+# only carries frames.
+
 require 'stringio'
-
-%x{
-  const node_process = require('node:process');
-  const node_http = require('node:http');
-  const node_https = require('node:https');
-  const node_http2 = require('node:http2');
-  const node_fs = require('node:fs');
-  const node_text_decoder = new TextDecoder();
-
-  // ws is only needed for WebSocket support; the plain HTTP server
-  // works without it
-  let node_ws = null;
-  try {
-    node_ws = require('ws');
-  } catch (e) {
-    try {
-      module.paths.push(node_process.cwd() + '/node_modules');
-      node_ws = require('ws');
-    } catch (e2) { /* no WebSockets without the 'ws' npm package */ }
-  }
-
-
-  // normalize boxed Opal strings to JavaScript primitive strings
-  function opal_js_string(v) {
-    if (typeof v === 'string') { return v; }
-    if (v && v.$$is_string) { return v.toString(); }
-    return String(v);
-  }
-
-  // pubsub channels of this process: channel name -> Set of sockets
-  const node_ws_channels = new Map();
-  function node_ws_subscribe(channel, ws) {
-    let c = node_ws_channels.get(channel);
-    if (!c) { c = new Set(); node_ws_channels.set(channel, c); }
-    c.add(ws);
-  }
-  function node_ws_unsubscribe(channel, ws) {
-    const c = node_ws_channels.get(channel);
-    if (c) { c.delete(ws); if (c.size === 0) { node_ws_channels.delete(channel); } }
-  }
-
-  function node_req_path(raw) {
-    const u = raw.url, qi = u.indexOf('?');
-    return qi > 0 ? u.slice(0, qi) : u;
-  }
-  function node_req_query(raw) {
-    const u = raw.url, qi = u.indexOf('?');
-    return qi > 0 ? u.slice(qi + 1) : '';
-  }
-}
+require 'dependencies/ws/ws_source'
 
 module Net
   module HTTP
     class Server
-      # The default backend, using the node.js http/https/http2 modules
-      # and the 'ws' npm package for WebSockets.
-      module Backends
-        module Node
-          class << self
-            def new(server)
-              Backend.new(server)
+      class Backend
+        def initialize(server)
+          @server = server
+          @http_server = nil
+          @ws_server = nil
+          @ws_library = nil
+          # channel name -> Array of Ruby WebSocket connections
+          @channels = {}
+        end
+
+        # -- listen and close ---------------------------------------------
+
+        # the vendored ws (stdlib/dependencies/ws, README there), run
+        # through new Function with the tree's own require: node bundles,
+        # the exe programs and single-file executables all answer its
+        # builtins from here, and no browser ever gets this far
+        def ws_library
+          return @ws_library if @ws_library
+          %x{
+            var req = (typeof require === "function") ? require : nil;
+            if (req === nil) #{raise NotImplementedError, 'the vendored WebSocket library needs node'};
+            var mod = {exports: {}};
+            new Function("require", "module", "exports", String(#{self.class::WS_SOURCE}))(req, mod, mod.exports);
+            #@ws_library = mod.exports;
+          }
+          @ws_library
+        end
+
+        def listen(host, port, scheme, tls, callback = nil)
+          tls ||= {}
+          ws_lib = ws_library
+          handle = `$platform.http_server_create({
+            scheme: #{scheme},
+            key_file: #{tls[:key_file]},
+            cert_file: #{tls[:cert_file]},
+            ca_file: #{tls[:ca_file]},
+          })`
+          `$platform.http_server_on_request(#{handle}, #{callback_request})`
+          `$platform.http_server_on_upgrade(#{handle}, #{callback_upgrade})`
+          # noServer: the Ruby server core decides which upgrades to accept
+          @ws_server = `new (#{ws_lib}.WebSocketServer)({noServer: true})`
+          @http_server = handle
+          `$platform.http_server_listen(#{handle}, #{host}, #{port}, #{callback})`
+          handle
+        end
+
+        def close(handle)
+          `$platform.http_server_close(#{handle})`
+          if @ws_server
+            begin
+              `#@ws_server.close()`
+            rescue StandardError
+              nil
             end
-          end
-
-          class Backend
-          def initialize(server)
-            @server = server
-            @ws_server = nil
-            @http_server = nil
-          end
-
-          # -- listen and close -------------------------------------------
-
-          def listen(host, port, scheme, tls, callback = nil)
-            %x{
-              let options = {};
-              if (scheme === 'https' || scheme === 'http2') {
-                options.key = node_fs.readFileSync(#{tls[:key_file]});
-                options.cert = node_fs.readFileSync(#{tls[:cert_file]});
-                if (#{!!tls[:ca_file]}) { options.ca = node_fs.readFileSync(#{tls[:ca_file]}); }
-              }
-
-              function handle_req(req, res) {
-                if (req.headers['content-length'] || req.headers['transfer-encoding']) {
-                  let buffer = Buffer.from('');
-                  req.on('data', (d) => { buffer = Buffer.concat([buffer, Buffer.from(d)]); });
-                  req.on('end', () => {
-                    self.$handle_http_request(req, res, buffer.toString());
-                  });
-                  req.on('aborted', () => {});
-                } else {
-                  self.$handle_http_request(req, res, Opal.nil);
-                }
-              }
-
-              let server;
-              if (scheme === 'https') {
-                server = node_https.createServer(options, handle_req);
-              } else if (scheme === 'http2') {
-                options.allowHTTP1 = true;
-                server = node_http2.createSecureServer(options);
-                server.on('stream', (stream, headers) => {
-                  handle_req(new node_http2.Http2ServerRequest(stream, headers),
-                             new node_http2.Http2ServerResponse(stream));
-                });
-              } else {
-                server = node_http.createServer(handle_req);
-              }
-
-              if (node_ws !== null) {
-                #@ws_server = new node_ws.WebSocketServer({ noServer: true });
-              }
-
-              server.on('upgrade', (req, socket, head) => {
-                self.$handle_upgrade_request(req, socket, head);
-              });
-
-              server.listen(#{port}, #{host}, () => {
-                if (callback !== nil && callback !== null) { callback.$call(); }
-              });
-              #@http_server = server;
-            }
-            @http_server
-          end
-
-          def close(handle)
-            %x{
-              handle.close();
-              if (#@ws_server !== nil && #@ws_server !== null && typeof #@ws_server.close === 'function') {
-                try { #@ws_server.close(); } catch (e) {}
-              }
-            }
             @ws_server = nil
           end
+          @channels = {}
+          nil
+        end
 
-          # -- request primitives -----------------------------------------
+        # the port actually listening (an ephemeral one when 0 was asked)
+        def listening_port(handle)
+          port = `$platform.http_server_port(#{handle})`
+          port.nil? ? nil : port
+        end
 
-          def request_method(raw)
-            `String(raw.method)`
+        # -- request primitives -------------------------------------------
+
+        def request_method(raw)
+          `$platform.http_req_method(raw)`
+        end
+
+        def request_path(raw)
+          `$platform.http_req_path(raw)`
+        end
+
+        def request_query(raw)
+          `$platform.http_req_query(raw)`
+        end
+
+        # the seam answers JavaScript pairs; the Ruby API is a Hash with
+        # lower-case names (Rack-style upcasing happens in the Rack layer)
+        def request_headers(raw)
+          pairs = `$platform.http_req_headers(raw)`
+          headers = {}
+          `pairs`.each { |pair| headers[pair[0]] = pair[1] }
+          headers
+        end
+
+        # -- response primitives ------------------------------------------
+
+        def write_status(status, headers, raw)
+          pairs = headers.map { |name, value| [name, value] }
+          `$platform.http_res_write_status(#{raw}, #{status}, #{pairs})`
+          nil
+        end
+
+        def write_chunk(chunk, raw)
+          `$platform.http_res_write_chunk(#{raw}, #{chunk})`
+          nil
+        end
+
+        def end_response(raw)
+          `$platform.http_res_end(#{raw})`
+          nil
+        end
+
+        # -- WebSocket primitives ------------------------------------------
+
+        # the raw of a WebSocket is the vendored ws's socket object, so
+        # these are plain calls on it - no platform knowledge here
+        def ws_send(raw, data)
+          `raw.send(typeof data === "object" && data.$$is_string ? data.toString() : data)`
+          nil
+        end
+
+        def ws_close(raw, code)
+          `code === nil || code === undefined ? raw.close() : raw.close(code)`
+          nil
+        end
+
+        def ws_pending(raw)
+          `raw.readyState > 1 ? -1 : (raw.bufferedAmount || 0)`
+        end
+
+        # -- pubsub ---------------------------------------------------------
+
+        # called through WebSocket#subscribe/#unsubscribe; the Ruby
+        # connection is what a publish hands frames to
+        def subscribe(ws, channel)
+          ((@channels[channel] ||= []) << ws)
+          true
+        end
+
+        def unsubscribe(ws, channel)
+          list = @channels[channel]
+          return false unless list
+          list.delete(ws)
+          @channels.delete(channel) if list.empty?
+          true
+        end
+
+        # a closed connection is out of every channel
+        def forget(ws)
+          @channels.each_value do |list|
+            list.delete(ws)
           end
+          @channels.reject! { |_channel, list| list.empty? }
+          nil
+        end
 
-          def request_path(raw)
-            `node_req_path(raw)`
-          end
-
-          def request_query(raw)
-            `node_req_query(raw)`
-          end
-
-          def request_headers(raw)
-            headers = {}
-            %x{
-              const h = raw.headers;
-              for (const k in h) {
-                let v = h[k];
-                if (Array.isArray(v)) { v = v.join(', '); }
-                if (v !== undefined && v !== null) { headers['$[]='](k, String(v)); }
-              }
-            }
-            headers
-          end
-
-          # -- response primitives ----------------------------------------
-
-          def write_status(status, headers, raw)
-            %x{
-              if (typeof raw.setHeader === 'function') {
-                raw.statusCode = status;
-                for (const h of headers) {
-                  let v = h[1];
-                  if (v.$$is_array) { v = v.join('\n'); }
-                  raw.setHeader(h[0], v);
-                }
-              } else {
-                // raw socket of a rejected upgrade request
-                let out = 'HTTP/1.1 ' + status + '\r\nConnection: close\r\n';
-                for (const h of headers) {
-                  let v = h[1];
-                  if (v.$$is_array) { v = v.join('\n'); }
-                  out += h[0] + ': ' + v + '\r\n';
-                }
-                out += '\r\n';
-                raw.write(out);
-              }
-            }
-            nil
-          end
-
-          def write_chunk(chunk, raw)
-            %x{
-              raw.write(typeof chunk === 'object' && chunk.$$is_string ? chunk.toString() : chunk);
-            }
-            nil
-          end
-
-          def end_response(raw)
-            `raw.end()`
-          end
-
-          # -- WebSocket primitives ---------------------------------------
-
-          def ws_send(raw, data)
-            %x{
-              raw.send(opal_js_string(data));
-            }
-            nil
-          end
-
-          def ws_close(raw, code)
-            %x{
-              if (code !== nil && code !== null) { raw.close(code); } else { raw.close(); }
-            }
-            nil
-          end
-
-          def ws_subscribe(raw, channel)
-            `node_ws_subscribe(opal_js_string(channel), raw)`
-          end
-
-          def ws_unsubscribe(raw, channel)
-            `node_ws_unsubscribe(opal_js_string(channel), raw)`
-          end
-
-          def ws_pending(raw)
-            `raw.readyState > 1 ? -1 : (raw.bufferedAmount || 0)`
-          end
-
-          # -- pubsub ------------------------------------------------------
-
-          def publish(channel, message)
-            %x{
-              const msg = opal_js_string(message);
-              let clients = node_ws_channels.get(channel);
-              if (clients) {
-                for (const client of clients) {
-                  if (client.readyState === 1) {
-                    client.send(msg);
-                  } else if (client.readyState > 1) {
-                    clients.delete(client);
-                  }
-                }
-                if (clients.size === 0) { node_ws_channels.delete(channel); }
-              }
-            }
-            nil
-          end
-
-          # publish called by the cluster machinery when the message came
-          # from another process
-          def publish_local(channel, message)
-            publish(channel, message)
-          end
-
-          # -- upgrade -----------------------------------------------------
-
-          def accept_upgrade(rb_req, rb_res, handles)
-            %x{
-              #@ws_server.handleUpgrade(rb_req.$raw(), handles.socket, handles.head, (ws) => {
-                ws.subscribe = (channel) => { node_ws_subscribe(channel, ws); };
-                ws.unsubscribe = (channel) => { node_ws_unsubscribe(channel, ws); };
-                #@server.$handle_ws_open(ws, rb_res.$websocket_options());
-                ws.on('message', (message) => {
-                  if (ws.rb_ws) {
-                    #@server.$handle_ws_message(ws.rb_ws, node_text_decoder.decode(message));
-                  }
-                });
-                ws.on('close', (code) => {
-                  if (ws.rb_ws) {
-                    #@server.$handle_ws_close(ws.rb_ws, code);
-                  }
-                });
-                ws.on('drain', () => {
-                  if (ws.rb_ws) {
-                    #@server.$handle_ws_drain(ws.rb_ws);
-                  }
-                });
-              });
-            }
-            nil
-          end
-
-          private
-
-          # called from JS: body is a String or Opal.nil
-          def handle_http_request(req, res, body)
-            body = StringIO.new(body) unless body.nil?
-            request = Request.new(self, req, body)
-            response = Response.new(self, request, res)
-            @server.call_request(request, response)
-          end
-
-          # called from JS
-          def handle_upgrade_request(req, socket, head)
-            request = Request.new(self, req, nil)
-            response = Response.new(self, request, socket, upgrade: true)
-            if @ws_server
-              handles = %x{ ({socket: socket, head: head}) }
-              @server.call_upgrade(request, response, handles)
+        # deliver to this process's subscribers
+        def publish_local(channel, message)
+          list = @channels[channel]
+          return nil unless list
+          list.dup.each do |ws|
+            if ws.open?
+              ws.write(message)
             else
-              response.status = 426
-              response.write 'Upgrade Required: no ws npm package'
-              response.finish
+              unsubscribe(ws, channel)
             end
           end
+          nil
+        end
+
+        # -- upgrade --------------------------------------------------------
+
+        def accept_upgrade(rb_req, rb_res, handles)
+          %x{
+            #@ws_server.handleUpgrade(rb_req.$raw(), handles.socket, handles.head, (ws) => {
+              #@server.$handle_ws_open(ws, rb_res.$websocket_options());
+              ws.on('message', (message) => {
+                if (ws.rb_ws) {
+                  #@server.$handle_ws_message(ws.rb_ws, new TextDecoder().decode(message));
+                }
+              });
+              ws.on('close', (code) => {
+                if (ws.rb_ws) {
+                  #@server.$handle_ws_close(ws.rb_ws, code);
+                }
+              });
+              ws.on('drain', () => {
+                if (ws.rb_ws) {
+                  #@server.$handle_ws_drain(ws.rb_ws);
+                }
+              });
+            });
+          }
+          nil
+        end
+
+        private
+
+        # seam callbacks: called from JavaScript with the raw handles
+        def callback_request
+          @callback_request ||= proc do |raw_req, raw_res, body|
+            handle_http_request(raw_req, raw_res, body)
+          end
+        end
+
+        def callback_upgrade
+          @callback_upgrade ||= proc do |raw_req, socket, head|
+            handle_upgrade_request(raw_req, socket, head)
+          end
+        end
+
+        # body is a String or nil
+        def handle_http_request(raw_req, raw_res, body)
+          body = StringIO.new(body) unless body.nil?
+          request = Request.new(self, raw_req, body)
+          response = Response.new(self, request, raw_res)
+          @server.call_request(request, response)
+        end
+
+        def handle_upgrade_request(raw_req, socket, head)
+          request = Request.new(self, raw_req, nil)
+          response = Response.new(self, request, socket, upgrade: true)
+          if @ws_server
+            handles = `({socket: socket, head: head})`
+            @server.call_upgrade(request, response, handles)
+          else
+            response.status = 426
+            response.write 'Upgrade Required: no WebSocket support'
+            response.finish
           end
         end
       end

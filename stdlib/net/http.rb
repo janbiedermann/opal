@@ -8,7 +8,7 @@
 # browsers; the transport (fetch + AbortController) lives in the platform
 # drivers (opal/runtime), not here.
 #
-# The async server is a separate entry point: require 'net/http_server'.
+# The async server is a separate entry point: require 'net/http/server'.
 #
 # See ASYNC_HTTP.md for the design and docs/async.md for the Promise/await
 # patterns this API expects callers to use.

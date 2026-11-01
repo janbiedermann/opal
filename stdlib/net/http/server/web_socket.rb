@@ -57,12 +57,12 @@ module Net
         # Net::HTTPServer#publish delivers a message to all connections
         # subscribed to a channel.
         def subscribe(channel)
-          @backend.ws_subscribe(@raw, channel)
+          @backend.subscribe(self, channel)
           self
         end
 
         def unsubscribe(channel)
-          @backend.ws_unsubscribe(@raw, channel)
+          @backend.unsubscribe(self, channel)
           self
         end
 
