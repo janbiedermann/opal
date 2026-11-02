@@ -1,4 +1,6 @@
 # frozen_string_literal: true
+# backtick_javascript: true
+# await: open_file_with_flock
 
 # Opal's RubyGems: the part of RubyGems that installs, finds and activates
 # gems, without the parts a JavaScript runtime cannot do.
@@ -670,7 +672,9 @@ module Gem
     # is usually extension-less, so the port evaluates the source itself -
     # what load does - against the toplevel binding. (Kernel#load works
     # wherever the named feature resolves, or where the loader is exe/ruby's.)
-    eval(File.read(bin), TOPLEVEL_BINDING, bin)
+    # String(...) inside the JavaScript: node's read answers a boxed String
+    # object and JS eval of a non-primitive argument is a silent no-op.
+    eval(`String(#{File.read(bin)})`, TOPLEVEL_BINDING, bin)
   end
 
   ##
@@ -838,6 +842,10 @@ module Gem
 
   def self.open_file_with_lock(path, &block)
     file_lock = "#{path}.lock"
+    # Opal (async pass): the locked body is often an adopted async block (it
+    # awaits the network, as Bundler's install run does); open_file_with_flock
+    # joins the block's Promise around its yield, so the lock wraps the whole
+    # awaited body and the caller's async tail adopts the result.
     open_file_with_flock(file_lock, &block)
   ensure
     require "fileutils"
@@ -875,7 +883,9 @@ module Gem
 
     begin
       io.puts Process.pid
-      yield io
+      # Opal: the locked body may be an adopted async block, whose Promise the
+      # yield answers; __await__ joins it here, inside the lock.
+      yield(io).__await__
     ensure
       io.close unless io.closed?
     end
