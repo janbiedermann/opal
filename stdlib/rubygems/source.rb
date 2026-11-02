@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: download, fetch_path, cache_update_path, versions, compact_index_versions, load_specs, load_marshal_specs, load_compact_index_specs, new_dependency_resolver_set
 
 require_relative "text"
 require_relative "uri"

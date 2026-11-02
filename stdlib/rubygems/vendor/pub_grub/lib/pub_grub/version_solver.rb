@@ -1,3 +1,4 @@
+# await: work, solve, propagate, choose_package_version_from, next_package_and_version, no_versions_incompatibility_for, incompatibilities_for
 require_relative 'partial_solution'
 require_relative 'term'
 require_relative 'incompatibility'
@@ -30,7 +31,12 @@ module Gem::PubGrub
         Term.new(VersionConstraint.any(root), false)
       ], cause: :root)
 
-      propagate(root)
+      # Opal: propagate(root) reaches the source - and the source methods
+      # await the network, which a constructor cannot. The propagation is
+      # deferred to the first solve (see prime); the root incompatibility
+      # itself is plain data and stays here.
+      @root = root
+      @primed = false
     end
 
     def solved?
@@ -57,6 +63,7 @@ module Gem::PubGrub
     end
 
     def solve
+      prime
       while work; end
 
       solution.decisions
@@ -65,6 +72,14 @@ module Gem::PubGrub
     alias_method :result, :solve
 
     private
+
+    # Opal: the constructor's propagate(root) moved here - it awaits the
+    # source, so it runs at the start of the first solve instead.
+    def prime
+      return if @primed
+      @primed = true
+      propagate(@root)
+    end
 
     def propagate(initial_package)
       changed = [initial_package]

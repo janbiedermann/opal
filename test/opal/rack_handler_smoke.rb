@@ -6,10 +6,10 @@
 # (the upgrade convention answers with status 0, which Lint would
 # rightly reject).
 #
-# Run from a directory whose node_modules has the ws npm package:
-#
-#   cd /path/to/an/app-whose-node_modules-has-ws
 #   /path/to/opal/exe/ruby /path/to/opal/test/opal/rack_handler_smoke.rb
+#
+# The HTTP checks drive the handler with Net::HTTP::Client and the
+# WebSocket check uses node's own WebSocket client.
 
 # running as a plain script appends an exit at the end of the program,
 # which would cut the event loop short; finish with process.exit.
@@ -38,6 +38,7 @@ unless URI::RFC3986_Parser.method_defined?(:make_regexp)
 end
 
 require 'rack/handler/up'
+require 'net/http'
 
 # Rack::Lint's own regexes (lint.rb HOST_PATTERN/URI_ISH) use Onigmo
 # constructs with no JavaScript counterpart - named subexpression
@@ -147,26 +148,22 @@ $http_steps = [
    proc { $http_status == 404 && $http_body == 'nope' }],
 ]
 
+$http_retries = 8
+
 def http_req(index)
-  what, method, path, body, _assert = $http_steps[index]
-  %x{
-    const go = (tries) => {
-      const r = require('node:http').request(
-        { hostname: '127.0.0.1', port: #{HTTP_PORT}, path: #{path}, method: #{method} },
-        (res) => {
-          let data = '';
-          res.on('data', (d) => { data += d; });
-          res.on('end', () => { self.$on_http(#{index}, res.statusCode, data); });
-        });
-      r.on('error', (e) => {
-        if (tries > 0) { setTimeout(() => go(tries - 1), 250); }
-        else { self.$on_http(#{index}, 0, e.message); }
-      });
-      if (#{body} !== nil && #{body} !== undefined && #{body} !== null) { r.write(#{body}); }
-      r.end();
-    };
-    go(8);
-  }
+  _what, method, path, body, _assert = $http_steps[index]
+  # the retries cover the window between run() and the socket actually
+  # listening
+  Net::HTTP::Client.request(method: method, url: "http://127.0.0.1:#{HTTP_PORT}#{path}", body: body)
+    .then {|res| on_http(index, res.code.to_i, res.body) }
+    .fail {|e|
+      if $http_retries > 0
+        $http_retries -= 1
+        `new Promise((resolve) => setTimeout(resolve, 250))`.then { http_req(index) }
+      else
+        on_http(index, 0, `String(e)`)
+      end
+    }
 end
 
 def on_http(index, status, body)
@@ -192,33 +189,33 @@ end
 def ws_check
   %x{
     const go = (tries) => {
-      const ws = new (require('ws'))('ws://127.0.0.1:' + #{WS_PORT} + '/');
+      const ws = new WebSocket('ws://127.0.0.1:' + #{WS_PORT} + '/');
       let echo = false, pub = false, done = false;
       const fail = (msg) => {
         if (done) return; done = true;
-        ws.close();
+        try { ws.close(); } catch (e) {}
         self.$on_ws(msg, false);
       };
       const step = () => {
         if (done) return;
         if (echo && pub) {
           done = true;
-          ws.close();
+          try { ws.close(); } catch (e) {}
           self.$on_ws('echo: true, pubsub: true', true);
         }
       };
-      ws.on('open', () => { ws.send('client-check'); });
-      ws.on('message', (m) => {
-        m = m.toString();
+      ws.addEventListener('open', () => { ws.send('client-check'); });
+      ws.addEventListener('message', (e) => {
+        const m = String(e.data);
         if (m === 'client-check') { echo = true; }
         if (m === 'sent to a_channel: client-check') { pub = true; }
         step();
       });
-      ws.on('error', (e) => {
+      ws.addEventListener('error', (e) => {
         if (tries > 0) { setTimeout(() => go(tries - 1), 250); }
-        else { fail(e.message); }
+        else { fail(e.message || 'error'); }
       });
-      ws.on('close', () => { if (!done && !(echo && pub)) fail('closed early'); });
+      ws.addEventListener('close', () => { if (!done && !(echo && pub)) fail('closed early'); });
       setTimeout(() => { fail('echo: ' + echo + ', pubsub: ' + pub); }, 4000);
     };
     go(8);

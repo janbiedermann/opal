@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: available_specs, tuples_for, load_specs, fetch_spec, search_for_dependency, suggest_gems_from_name
 
 # Opal: upstream's require of rubygems/remote_fetcher below, the HTTP layer,
 # stayed out while that layer was unwritten (M5's first half) and came back with
@@ -173,13 +174,20 @@ class Gem::SpecFetcher
     tuples, errors = search_for_dependency(dependency, matching_platform)
 
     specs = []
-    tuples.each do |tup, source|
-      spec = source.fetch_spec(tup)
-      spec.content_address = tup.content_address if tup.content_address
-    rescue Gem::Exception => e # see the note at the top of the file
-      errors << Gem::SourceFetchProblem.new(source, e)
-    else
-      specs << [spec, source]
+    # Opal: fetch_spec awaits the network; an each block around it would
+    # compile to an async arrow that Array#each never waits for, so the loop
+    # walks the tuple array and the awaits stay in this frame.
+    i = 0
+    while i < tuples.length
+      tup, source = tuples[i]
+      begin
+        spec = source.fetch_spec(tup)
+        spec.content_address = tup.content_address if tup.content_address
+        specs << [spec, source]
+      rescue Gem::Exception => e # see the note at the top of the file
+        errors << Gem::SourceFetchProblem.new(source, e)
+      end
+      i += 1
     end
 
     [specs, errors]
@@ -276,33 +284,42 @@ class Gem::SpecFetcher
     errors = []
     list = {}
 
-    @sources.each_source do |source|
-      names = case type
-              when :latest
-                tuples_for source, :latest
-              when :released
-                tuples_for source, :released
-              when :complete
-                names =
-                  tuples_for(source, :prerelease, true) +
-                  tuples_for(source, :released)
+    # Opal: tuples_for awaits the network. each_source is a plain Array#each,
+    # so a block around those awaits would be an async arrow no one joins;
+    # the walk is a while loop over the SourceList's own array instead.
+    sources = @sources.sources
+    i = 0
+    while i < sources.length
+      source = sources[i]
+      i += 1
+      begin
+        names = case type
+                when :latest
+                  tuples_for source, :latest
+                when :released
+                  tuples_for source, :released
+                when :complete
+                  names =
+                    tuples_for(source, :prerelease, true) +
+                    tuples_for(source, :released)
 
-                names.sort
-              when :abs_latest
-                names =
-                  tuples_for(source, :prerelease, true) +
-                  tuples_for(source, :latest)
+                  names.sort
+                when :abs_latest
+                  names =
+                    tuples_for(source, :prerelease, true) +
+                    tuples_for(source, :latest)
 
-                names.sort
-              when :prerelease
-                tuples_for(source, :prerelease)
-              else
-                raise Gem::Exception, "Unknown type - :#{type}"
+                  names.sort
+                when :prerelease
+                  tuples_for(source, :prerelease)
+                else
+                  raise Gem::Exception, "Unknown type - :#{type}"
+        end
+
+        list[source] = names
+      rescue Gem::Exception => e # see the note at the top of the file
+        errors << Gem::SourceFetchProblem.new(source, e)
       end
-    rescue Gem::Exception => e # see the note at the top of the file
-      errors << Gem::SourceFetchProblem.new(source, e)
-    else
-      list[source] = names
     end
 
     [list, errors]

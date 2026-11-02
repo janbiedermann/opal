@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: install_gems, install_gem, resolve_dependencies, sorted_requests, install, show_lookup_failure
 
 # Opal: the install command, as upstream writes it, with four things taken out
 # because the machinery behind them is out of scope (§1) or of a later
@@ -191,7 +192,13 @@ You can use `i` command instead of `install`.
   def install_gems # :nodoc:
     exit_code = 0
 
-    get_all_gem_names_and_versions.each do |gem_name, gem_version|
+    # Opal: install_gem awaits the network (resolve/install), so this walk
+    # is an index loop; an each block around those awaits would be dropped.
+    entries = get_all_gem_names_and_versions
+    i = 0
+    while i < entries.length
+      gem_name, gem_version = entries[i]
+      i += 1
       gem_version ||= options[:version]
       domain = options[:domain]
       domain = :local unless options[:suggest_alternate]

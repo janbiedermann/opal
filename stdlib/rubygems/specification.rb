@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: search_for_dependency
 
 #
 #--
@@ -1080,12 +1081,19 @@ class Gem::Specification < Gem::BasicSpecification
   # newest remote version.
 
   def self.outdated_and_latest_version
-    return enum_for __method__ unless block_given?
-
-    # TODO: maybe we should switch to rubygems' version service?
+    # Opal: search_for_dependency awaits the network. There is no lazy
+    # Enumerator here (no fibers), and the caller's block cannot join an
+    # async walk either, so the pairs are computed into an array: a block
+    # receives them as they are found, and the blockless answer is that
+    # array for a caller that does .each on it.
     fetcher = Gem::SpecFetcher.fetcher
+    pairs = []
 
-    latest_specs(true).each do |local_spec|
+    specs = latest_specs(true)
+    i = 0
+    while i < specs.length
+      local_spec = specs[i]
+      i += 1
       dependency =
         Gem::Dependency.new local_spec.name, ">= #{local_spec.version}"
 
@@ -1094,9 +1102,13 @@ class Gem::Specification < Gem::BasicSpecification
 
       latest_remote = remotes.sort.last
 
-      yield [local_spec, latest_remote] if
-        latest_remote && local_spec.version < latest_remote
+      if latest_remote && local_spec.version < latest_remote
+        pairs << [local_spec, latest_remote]
+        yield pairs[-1] if block_given?
+      end
     end
+
+    return pairs unless block_given?
 
     nil
   end
@@ -1203,12 +1215,19 @@ class Gem::Specification < Gem::BasicSpecification
   # against the server's index.
 
   def self.outdated_and_latest_version
-    return enum_for __method__ unless block_given?
-
-    # TODO: maybe we should switch to rubygems' version service?
+    # Opal: search_for_dependency awaits the network. There is no lazy
+    # Enumerator here (no fibers), and the caller's block cannot join an
+    # async walk either, so the pairs are computed into an array: a block
+    # receives them as they are found, and the blockless answer is that
+    # array for a caller that does .each on it.
     fetcher = Gem::SpecFetcher.fetcher
+    pairs = []
 
-    latest_specs(true).each do |local_spec|
+    specs = latest_specs(true)
+    i = 0
+    while i < specs.length
+      local_spec = specs[i]
+      i += 1
       dependency =
         Gem::Dependency.new local_spec.name, ">= #{local_spec.version}"
 
@@ -1217,9 +1236,13 @@ class Gem::Specification < Gem::BasicSpecification
 
       latest_remote = remotes.sort.last
 
-      yield [local_spec, latest_remote] if
-        latest_remote && local_spec.version < latest_remote
+      if latest_remote && local_spec.version < latest_remote
+        pairs << [local_spec, latest_remote]
+        yield pairs[-1] if block_given?
+      end
     end
+
+    return pairs unless block_given?
 
     nil
   end

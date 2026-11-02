@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: load_specs, add_source, prepend_source, append_source, update, execute
 
 require_relative "../command"
 require_relative "../remote_fetcher"
@@ -297,9 +298,14 @@ To remove a source use the --remove argument:
   end
 
   def update # :nodoc:
-    Gem.sources.each_source do |src|
-      src.load_specs :released
-      src.load_specs :latest
+    # Opal: load_specs awaits the network, so this walk of the SourceList
+    # is an index loop instead of the each_source block.
+    sources = Gem.sources.sources
+    i = 0
+    while i < sources.length
+      sources[i].load_specs :released
+      sources[i].load_specs :latest
+      i += 1
     end
 
     say "source cache successfully updated"

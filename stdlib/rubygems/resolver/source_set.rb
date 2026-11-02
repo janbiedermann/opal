@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: get_set, find_all, dependency_resolver_set
 
 ##
 # The SourceSet chooses the best available method to query a remote index.

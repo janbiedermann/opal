@@ -1,7 +1,7 @@
 # backtick_javascript: true
 require 'logger'
 require 'stringio'
-require 'net/http_server'
+require 'net/http/server'
 
 module Rack
   module Handler
@@ -10,9 +10,8 @@ module Rack
     #   Rack::Handler::Up.run(app, port: 3000, workers: 4)
     #
     # Options: host, port, scheme ('http'/'https'/'http2'), ca_file,
-    # cert_file, key_file, workers, logger, backend (defaults to the
-    # node backend; a Net::HTTPServer backend module can be passed to
-    # replace it).
+    # cert_file, key_file, workers, logger. The transport is the
+    # platform seam of the Net::HTTPServer.
     #
     # rack.hijack is not implemented; instead rack.upgrade follows the
     # iodine/WebSocket draft spec: on an upgrade request the env gets
@@ -115,8 +114,7 @@ module Rack
           scheme:  @options[:scheme] || 'http',
           tls:     tls_options,
           workers: @options[:workers],
-          logger:  @logger,
-          backend: backend_class
+          logger:  @logger
         )
         @server.on_request { |req, res| call(req, res) }
         @server.on_ws      { |req, res| call_upgrade(req, res) }
@@ -138,13 +136,6 @@ module Rack
         key  = @options[:key_file]
         return nil unless cert && key
         { key_file: key, cert_file: cert, ca_file: ca }
-      end
-
-      def backend_class
-        backend = @options[:backend]
-        return Net::HTTPServer::Backends::Node if backend.nil? || backend.to_s == 'node'
-        return backend if backend.is_a?(Module)
-        raise "unknown backend: #{backend}"
       end
 
       # -- plain HTTP requests -------------------------------------------

@@ -1,3 +1,4 @@
+# await: run
 # The `gem` command: install, uninstall and inspect gems in a repository.
 #
 # tasks/gem.mjs builds it into exe/gem: a standalone Node.js program bundling

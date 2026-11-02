@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: show_gems, show_remote_gems, detect, decode_content_addressable_tuples
 
 require_relative "local_remote_options"
 require_relative "spec_fetcher"
@@ -67,7 +68,13 @@ module Gem::QueryUtils
 
     terminate_interaction(check_installed_gems(gem_names)) if check_installed_gems?
 
-    gem_names.each {|n| show_gems(n) }
+    # Opal: show_gems awaits the network on the remote arm, so this walk
+    # is an index loop.
+    i = 0
+    while i < gem_names.length
+      show_gems gem_names[i]
+      i += 1
+    end
   end
 
   private

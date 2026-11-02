@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: resolve, sorted_requests, download, install, install_into, install_hooks, preload_spec_dependencies, spec_dependencies_for
 
 # Opal: upstream requires its vendored tsort here as Gem::TSort and mixes that
 # in; this port uses the tsort library of stdlib/tsort.rb under its own name
@@ -124,6 +125,9 @@ class Gem::RequestSet
     @specs               = nil
     @vendor_set          = nil
     @source_set          = nil
+    # Opal: per-request spec dependencies, prefetched after resolve so the
+    # TSort walk in sorted_requests can stay synchronous (tsort_each_child).
+    @dependencies_by_request = {}
 
     yield self if block_given?
   end
@@ -163,20 +167,31 @@ class Gem::RequestSet
 
     @prerelease = options[:prerelease]
 
+    # Opal: spec.download and spec.spec await the network, so both walks over
+    # sorted_requests are index loops and the awaits stay in this frame.
     requests = []
 
     # Opal: upstream hands the downloads to a pool of Thread::Queue workers
     # (Gem.configuration.concurrent_downloads). There are no threads here and
     # installs run sequentially (GEMS.md D13), so the same downloads just happen
     # one after another before anything is written.
-    sorted_requests.each do |req|
+    sorted = sorted_requests
+    i = 0
+    while i < sorted.length
+      req = sorted[i]
+      i += 1
       req.spec.download options unless req.installed?
     end
 
     # Install requested gems after they have been downloaded
-    sorted_requests.each do |req|
-      if req.installed? && @always_install.none? {|spec| spec == req.spec.spec }
-        req.spec.spec.build_extensions unless options[:build_extension] == false
+    sorted = sorted_requests
+    i = 0
+    while i < sorted.length
+      req = sorted[i]
+      i += 1
+      req_spec = req.spec.spec.__await__
+      if req.installed? && @always_install.none? {|spec| spec == req_spec }
+        req_spec.build_extensions unless options[:build_extension] == false
         yield req, nil if block_given?
         next
       end
@@ -188,7 +203,7 @@ class Gem::RequestSet
           end
         rescue Gem::RuntimeRequirementNotMetError => e
           suggestion = "There are no versions of #{req.request} compatible with your Ruby & RubyGems"
-          suggestion += ". Maybe try installing an older version of the gem you're looking for?" unless @always_install.include?(req.spec.spec)
+          suggestion += ". Maybe try installing an older version of the gem you're looking for?" unless @always_install.include?(req_spec)
           e.suggestion = suggestion
           raise
         end
@@ -226,7 +241,13 @@ class Gem::RequestSet
     options[:only_install_dir] = true
     @prerelease = options[:prerelease]
 
-    sorted_requests.each do |request|
+    # Opal: spec.install awaits (it downloads first), so this walk is an
+    # index loop.
+    sorted = sorted_requests
+    i = 0
+    while i < sorted.length
+      request = sorted[i]
+      i += 1
       spec = request.spec
 
       if existing.find {|s| s.full_name == spec.full_name }
@@ -252,12 +273,18 @@ class Gem::RequestSet
   # Call hooks on installed gems
 
   def install_hooks(requests, options)
-    specs = requests.map do |request|
+    # Opal: request.spec.spec may fetch the full spec over the network for
+    # an IndexSpecification; the map block cannot await, so this is a loop.
+    specs = []
+    i = 0
+    while i < requests.length
+      request = requests[i]
+      i += 1
       case request
-      when Gem::Resolver::ActivationRequest then
-        request.spec.spec
+      when Gem::Resolver::ActivationRequest
+        specs << request.spec.spec.__await__
       else
-        request
+        specs << request
       end
     end
 
@@ -345,6 +372,11 @@ class Gem::RequestSet
 
     @requests = resolver.resolve
 
+    # Opal: the sorted walk below runs through TSort, whose callbacks cannot
+    # await, so the per-request spec dependencies - a network read for an
+    # IndexSpecification - are fetched now, while this frame can await.
+    preload_spec_dependencies
+
     @errors = set.errors
 
     @requests
@@ -362,8 +394,32 @@ class Gem::RequestSet
     @sorted_requests ||= strongly_connected_components.flatten
   end
 
+  ##
+  # Opal-only: fetch each request's spec dependencies while the network can
+  # still be awaited, for tsort_each_child (see its note).
+
+  def preload_spec_dependencies # :nodoc:
+    i = 0
+    while i < @requests.length
+      req = @requests[i]
+      i += 1
+      @dependencies_by_request[req] = spec_dependencies_for(req)
+    end
+  end
+
+  def spec_dependencies_for(req)
+    req.spec.dependencies
+  end
+
   def specs
-    @specs ||= @requests.map(&:full_spec)
+    # Opal: full_spec fetches over the network for an IndexSpecification.
+    out = []
+    i = 0
+    while i < @requests.length
+      out << @requests[i].full_spec.__await__
+      i += 1
+    end
+    @specs ||= out
   end
 
   def specs_in(dir)
@@ -378,8 +434,11 @@ class Gem::RequestSet
     @requests.each(&block)
   end
 
+  # Opal: spec dependencies are a network read for an IndexSpecification,
+  # and the TSort walk cannot await, so this reads the map filled by
+  # preload_spec_dependencies right after resolve.
   def tsort_each_child(node) # :nodoc:
-    node.spec.dependencies.each do |dep|
+    (@dependencies_by_request[node] || []).each do |dep|
       next if dep.type == :development && !@development
 
       match = @requests.find do |r|

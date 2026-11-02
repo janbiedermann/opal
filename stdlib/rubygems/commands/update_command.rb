@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: update_gems, update_gem, which_to_update, highest_remote_name_tuple, fetch_remote_gems, search_for_dependency, install, update_rubygems, rubygems_target_version
 
 # Opal: the update command as upstream writes it, minus the cooldown plumbing
 # (rubygems/cooldown.rb is not ported, M5 - the filters below answer with the
@@ -340,7 +341,12 @@ command to remove old versions.
   end
 
   def update_gems(gems_to_update)
-    gems_to_update.uniq.sort.each do |name_tuple|
+    # Opal: update_gem awaits the network; an each block would not join it.
+    entries = gems_to_update.uniq.sort
+    i = 0
+    while i < entries.length
+      name_tuple = entries[i]
+      i += 1
       update_gem name_tuple.name, name_tuple.version
     end
 
@@ -384,7 +390,13 @@ command to remove old versions.
   def which_to_update(highest_installed_gems, gem_names)
     result = []
 
-    highest_installed_gems.each do |_l_name, l_spec|
+    # Opal: highest_remote_name_tuple awaits the network, so this Hash
+    # walk is an index loop.
+    entries = highest_installed_gems.to_a
+    i = 0
+    while i < entries.length
+      _l_name, l_spec = entries[i]
+      i += 1
       next if !gem_names.empty? &&
               gem_names.none? {|name| name == l_spec.name }
 

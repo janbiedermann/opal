@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: prefetch_now, versions, fetch_info
 
 ##
 # The global rubygems pool, available via the Compact Index API.
@@ -80,8 +81,13 @@ class Gem::Resolver::APISet < Gem::Resolver::Set
     needed = @to_fetch
     @to_fetch = []
 
-    needed.sort.each do |name|
-      versions(name)
+    # Opal: versions(name) awaits the compact index fetch; the each block
+    # would never join those Promises, so this walk is an index loop.
+    sorted = needed.sort
+    i = 0
+    while i < sorted.length
+      versions(sorted[i])
+      i += 1
     end
   end
 

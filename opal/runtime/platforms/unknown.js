@@ -72,6 +72,19 @@ if (!platform.env_keys) {
 // Crypto
 // platform.crypto_get_random_values = not_implemented;
 
+// HTTP client
+// platform_support.js provides platform.http_request wherever fetch and
+// AbortController exist; a platform without them has no seam and
+// Net::HTTP::Client.available? answers false.
+// platform.http_request = not_implemented;
+
+// HTTP server
+// The seam of stdlib/net/http/server.rb (http_server_create/on_request/
+// on_upgrade/listen/port/close, http_req_*/http_res_* and the cluster
+// ipc_* functions): only a platform with a real network listener
+// provides it; browsers and unknown platforms leave it out and
+// Net::HTTP::Server.supported? answers false.
+
 // Syscalls
 // For new platforms implement accodingly.
 // platform.chdir = not_implemented;

@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: resolve_dependencies, install, resolve, add_always_install
 
 require_relative "../rubygems"
 # Opal: rubygems/cooldown.rb, the --cooldown supply-chain filter, is not ported

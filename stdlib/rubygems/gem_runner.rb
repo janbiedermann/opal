@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: run
 
 #--
 # Copyright 2006 by Chad Fowler, Rich Kilmer, Jim Weirich and others.

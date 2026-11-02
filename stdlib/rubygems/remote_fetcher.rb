@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: request, fetch_http, fetch_https, fetch_path, cache_update_path, download, download_to_cache, spec_for_dependency, send
 
 # RemoteFetcher handles the details of fetching gems and gem information from
 # a remote source.
@@ -6,14 +7,20 @@
 # Opal: upstream does the HTTP through Gem::Request - a Net::HTTP connection
 # taken from a per-host pool, with certificate files, a proxy and its own
 # timeouts. None of that is here: #request below builds one of the
-# Gem::Net::HTTP request objects and hands it to Gem::HTTPTransport, described
-# in vendored_net_http.rb, which keeps one Node Worker (and with it one set of
-# keep-alive connections) and does the TLS and the timeout. So:
+# Gem::Net::HTTP request objects and runs it through Net::HTTP::Client, the
+# async client of the stdlib (stdlib/net/http.rb) - so everything on this
+# file's network chain is async (see docs/async.md): the auto-await list on
+# the header above awaits the calls that cross the network, and each of
+# those methods answers a PromiseV2 to its caller. The transport (fetch +
+# AbortController + TLS + the timeout) lives in the platform seam, which
+# also means:
 #
 # * #initialize keeps the same shape, but +proxy+ and +dns+ are not acted on -
-#   a proxy comes from HTTP_PROXY / HTTPS_PROXY / NO_PROXY, which the transport
-#   hands to Node (see Gem::HTTPTransport.enable_env_proxy);
-# * there is no #proxy_for / #pools_for, and #close_all only stops the Worker;
+#   a proxy comes from HTTP_PROXY / HTTPS_PROXY / NO_PROXY, which the client
+#   turns on for Node with Net::HTTP::Client.enable_env_proxy;
+# * there is no #proxy_for / #pools_for, and #close_all only stops the older
+#   transport Bundler still runs (Gem::HTTPTransport; the client keeps no
+#   Ruby-side state);
 # * +s3+ stays in REMOTE_SCHEMES so the code paths that name it read as they do
 #   upstream, but #fetch_s3 refuses: signing an S3 request is what
 #   Gem::S3URISigner does, and it is not ported (§1);
@@ -25,8 +32,9 @@
 # * the rescue lists drop SocketError (Opal has no Socket, and naming a missing
 #   constant in a rescue list stops the rescue itself); the
 #   OpenSSL::SSL::SSLError splat stays and stays empty, because
-#   Gem::HAVE_OPENSSL is nil here - Node does the TLS and the transport answers
-#   a fetch that never completed as a FetchError already.
+#   Gem::HAVE_OPENSSL is nil here - Node does the TLS and the client answers
+#   a fetch that never completed as a Net::HTTP::ConnectionError already,
+#   which #request turns into a FetchError like the old transport did.
 
 require_relative "../rubygems"
 require_relative "vendored_net_http"
@@ -335,13 +343,17 @@ class Gem::RemoteFetcher
   end
 
   ##
-  # Performs a request of type +request_class+ on +uri+ returning a
-  # Gem::Net::HTTP response object.
+  # Performs a request of type +request_class+ on +uri+ answering a
+  # Gem::Net::HTTP response object (a PromiseV2 of one, since the client is
+  # async).
   #
   # Opal: upstream asks a Gem::Request for a connection out of a pool; this
   # builds the request the way Request#fetch does - the userinfo as basic auth,
-  # the User-Agent, the keep-alive pair and If-Modified-Since - and gives it to
-  # the transport, which keeps its connections on the Worker rather than here.
+  # the User-Agent, the keep-alive pair and If-Modified-Since - and runs it
+  # through Net::HTTP::Client, whose connection cache and TLS live in the
+  # platform (and outlast this method). The client's own errors become the
+  # FetchError upstream's callers rescue around a read, keeping the message
+  # shape the older transport answered.
 
   def request(uri, request_class, last_modified = nil)
     request = request_class.new uri.request_uri
@@ -362,17 +374,31 @@ class Gem::RemoteFetcher
 
     yield request if block_given?
 
-    Gem::HTTPTransport.fetch(request_url(uri),
-      method: request.http_method_name, headers: request.headers)
+    ::Net::HTTP::Client.request(
+      method: request.http_method_name,
+      url: request_url(uri),
+      headers: request.headers
+    )
+  rescue ::Net::HTTP::TimeoutError => e
+    raise FetchError.new("TimeoutError: #{e.message}", uri)
+  rescue ::Net::HTTP::ConnectionError => e
+    # the client's message already carries the error name, what undici said
+    # and the cause's code - "TypeError: fetch failed (ECONNREFUSED)" - the
+    # same envelope the Worker transport answered
+    raise FetchError.new(e.message, uri)
   end
 
   def https?(uri)
     uri.scheme.casecmp("https").zero?
   end
 
-  # Opal: upstream closes the pooled connections; the Worker is the only thing
-  # to stop, and the transport remembers it.
+  # Opal: upstream closes the pooled connections. The client keeps nothing on
+  # the Ruby side to close (the connection cache belongs to the platform); the
+  # older transport Bundler still runs has a Worker to stop, and the
+  # remote_fetcher specs' close-then-refetch round trip stays meaningful for
+  # it.
   def close_all
+    ::Net::HTTP::Client.close
     Gem::HTTPTransport.close
   end
 

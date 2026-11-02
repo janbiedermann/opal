@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: find_all, metadata_satisfied?
 
 ##
 # A set of gems for installation sourced from remote sources and local .gem
@@ -65,10 +66,18 @@ class Gem::Resolver::InstallerSet < Gem::Resolver::Set
       s.version.prerelease? && !s.local?
     end unless dependency.prerelease?
 
-    found = found.select do |s|
-      Gem::Source::SpecificFile === s.source ||
-        Gem::Platform.match_spec?(s)
+    # Opal: IndexSpecification#installable_platform? awaits (the base class
+    # reads the fetched full spec); select's block could not join it, so
+    # this is an index loop. __await__ passes the synchronous answers of the
+    # other specification kinds through untouched.
+    kept = []
+    i = 0
+    while i < found.length
+      s = found[i]
+      i += 1
+      kept << s if Gem::Source::SpecificFile === s.source || s.installable_platform?.__await__
     end
+    found = kept
 
     found = found.sort_by do |s|
       [s.version, Gem::Platform.sort_priority(s.platform)]
@@ -84,19 +93,33 @@ class Gem::Resolver::InstallerSet < Gem::Resolver::Set
     end
 
     unless @force
-      found_matching_metadata = found.reverse.find do |spec|
-        metadata_satisfied?(spec)
+      # Opal: metadata_satisfied? awaits - for an IndexSpecification the
+      # required_*_version readers fetch the full spec over the network -
+      # so find's block could not join those awaits; this walks the
+      # reversed array with find's first-match semantics instead.
+      candidates = found.reverse
+      found_matching_metadata = nil
+      i = 0
+      while i < candidates.length
+        if metadata_satisfied?(candidates[i])
+          found_matching_metadata = candidates[i]
+          break
+        end
+        i += 1
       end
 
       if found_matching_metadata.nil?
-        ensure_required_ruby_version_met(newest.spec)
-        ensure_required_rubygems_version_met(newest.spec)
+        # Opal: IndexSpecification#spec fetches, so the full spec is read
+        # and awaited once here before the checks that only see it.
+        newest_spec = newest.spec.__await__
+        ensure_required_ruby_version_met(newest_spec)
+        ensure_required_rubygems_version_met(newest_spec)
       else
         newest = found_matching_metadata
       end
     end
 
-    @always_install << newest.spec
+    @always_install << newest.spec.__await__
   end
 
   ##
@@ -244,8 +267,11 @@ class Gem::Resolver::InstallerSet < Gem::Resolver::Set
   private
 
   def metadata_satisfied?(spec)
-    spec.required_ruby_version.satisfied_by?(Gem.ruby_version) &&
-      spec.required_rubygems_version.satisfied_by?(Gem.rubygems_version)
+    # Opal: the required_* readers are async on an IndexSpecification (they
+    # fetch the full spec) and plain values on the other kinds, so both
+    # reads go through __await__, which resolves either.
+    spec.required_ruby_version.__await__.satisfied_by?(Gem.ruby_version) &&
+      spec.required_rubygems_version.__await__.satisfied_by?(Gem.rubygems_version)
   end
 
   def ensure_required_ruby_version_met(spec) # :nodoc:

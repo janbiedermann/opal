@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: download, install
 
 ##
 # A Resolver::Specification contains a subset of the information
@@ -111,8 +112,12 @@ class Gem::Resolver::Specification
 
     gem = download options
 
+    # Opal: #spec is async on an IndexSpecification (it fetches the full
+    # spec); read it once, awaited, for the two reads below.
+    full_spec = spec.__await__
+
     installer = Gem::Installer.at gem, options.merge(
-      content_address: (spec.content_address if Gem::ContentAddress.content_addressed?(spec, validate_ruby_abi: false))
+      content_address: (full_spec.content_address if Gem::ContentAddress.content_addressed?(full_spec, validate_ruby_abi: false))
     )
 
     yield installer if block_given?
@@ -125,14 +130,19 @@ class Gem::Resolver::Specification
 
     Gem.ensure_gem_subdirectories dir
 
-    source.download spec, dir
+    # Opal: source.download fetches over the network, and #spec is async on
+    # an IndexSpecification.
+    source.download spec.__await__, dir
   end
 
   ##
   # Returns true if this specification is installable on this platform.
 
   def installable_platform?
-    Gem::Platform.match_spec? spec
+    # Opal: the platform check reads the full spec, which an
+    # IndexSpecification fetches, so this answer is a Promise; callers
+    # await it (see InstallerSet#add_always_install).
+    Gem::Platform.match_spec? spec.__await__
   end
 
   def local? # :nodoc:

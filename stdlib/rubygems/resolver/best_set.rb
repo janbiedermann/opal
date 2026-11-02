@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: pick_sets, dependency_resolver_set
 
 ##
 # The BestSet chooses the best available method to query a remote index.
@@ -20,8 +21,13 @@ class Gem::Resolver::BestSet < Gem::Resolver::ComposedSet
   # Picks which sets to use for the configured sources.
 
   def pick_sets # :nodoc:
-    @sources.each_source do |source|
-      @sets << source.dependency_resolver_set(@prerelease)
+    # Opal: dependency_resolver_set probes the source over the network, so
+    # this walk is an index loop - the each_source block could not await.
+    sources = @sources.sources
+    i = 0
+    while i < sources.length
+      @sets << sources[i].dependency_resolver_set(@prerelease)
+      i += 1
     end
   end
 

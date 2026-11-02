@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: available_specs, ensure_loaded, find_all
 
 ##
 # The global rubygems pool represented via the traditional
@@ -19,15 +20,10 @@ class Gem::Resolver::IndexSet < Gem::Resolver::Set
 
     @all = Hash.new {|h,k| h[k] = [] }
 
-    list, errors = @f.available_specs :complete
-
-    @errors.concat errors
-
-    list.each do |uri, specs|
-      specs.each do |n|
-        @all[n.name] << [uri, n]
-      end
-    end
+    # Opal: upstream fetches the whole available_specs list in the
+    # constructor; that read now awaits the network, and a constructor
+    # cannot await, so the list loads once, lazily, from find_all.
+    @loaded = false
 
     @specs = {}
   end
@@ -41,6 +37,8 @@ class Gem::Resolver::IndexSet < Gem::Resolver::Set
 
     return res unless @remote
 
+    ensure_loaded
+
     name = req.dependency.name
 
     @all[name].each do |uri, n|
@@ -52,6 +50,29 @@ class Gem::Resolver::IndexSet < Gem::Resolver::Set
 
     res
   end
+
+  private
+
+  # Opal: the constructor's fetch, moved to an awaited step. available_specs
+  # already collects per-source problems in its second answer, so this, like
+  # upstream's constructor, does not raise on a dead source.
+  def ensure_loaded
+    return if @loaded
+
+    list, errors = @f.available_specs :complete
+
+    @loaded = true
+
+    @errors.concat errors
+
+    list.each do |uri, specs|
+      specs.each do |n|
+        @all[n.name] << [uri, n]
+      end
+    end
+  end
+
+  public
 
   def pretty_print(q) # :nodoc:
     q.group 2, "[IndexSet", "]" do

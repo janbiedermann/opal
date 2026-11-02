@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: outdated_and_latest_version
 
 require_relative "../command"
 require_relative "../local_remote_options"
