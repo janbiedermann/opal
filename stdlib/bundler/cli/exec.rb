@@ -1,4 +1,6 @@
 # frozen_string_literal: true
+# backtick_javascript: true
+# await: __await__
 
 require_relative "../current_ruby"
 
@@ -75,15 +77,23 @@ module Bundler
       $0 = file
       Process.setproctitle(process_title(file, args)) if Process.respond_to?(:setproctitle)
       Kernel.require "opal-parser" # Opal: the loaded file compiles in this process
-      require_relative "../setup"
+      # Opal (async pass): bundler/setup's file body resolves and activates
+      # the bundle through the async resolver and answers that Promise from
+      # the require (Opal.load_normalized); join it here (kernel_load then
+      # becomes an async frame, and cli.rb's poisoned run name joins it from
+      # the command dispatch), or the binstub below runs before the bundle
+      # is activated and its Gem.activate_and_load_bin_path misses the gems.
+      require_relative("../setup").__await__
       TRAPPED_SIGNALS.each {|s| trap(s, "DEFAULT") }
       # Opal: Kernel#load hands the path to Opal.load, whose normalize drops
       # the leading "/" - an absolute binstub path then gets searched as a
       # relative one and answered with a ".rb" miss (exe/ruby's own loader
       # compensates; the plain platform one does not). Upstream load means
       # "run this file now", so the port reads it and evaluates it against
-      # the toplevel binding.
-      eval(File.read(file), TOPLEVEL_BINDING, file)
+      # the toplevel binding. String(...) inside the JavaScript: node's read
+      # answers a boxed String object and JS eval of a non-primitive argument
+      # is a silent no-op.
+      eval(`String(#{File.read(file)})`, TOPLEVEL_BINDING, file)
     rescue SystemExit, SignalException
       raise
     rescue Exception # rubocop:disable Lint/RescueException

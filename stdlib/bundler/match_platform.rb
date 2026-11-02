@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: materialized_for_installation
 
 module Bundler
   module MatchPlatform
@@ -39,8 +40,16 @@ module Bundler
     def self.select_best_local_platform_match(specs, force_ruby: false, locked_platforms: nil)
       local = Bundler.local_platform
       matching = select_all_platform_match(specs, local, force_ruby: force_ruby)
-      matching = matching.filter_map {|spec| spec.materialized_for_installation(locked_platforms) }
-      matching = prefer_content_addressable(matching)
+      # Opal: materialized_for_installation reads source.specs, which awaits
+      # the remote index; the filter_map block becomes an index loop.
+      materialized = []
+      i = 0
+      while i < matching.length
+        m = matching[i].materialized_for_installation(locked_platforms)
+        materialized << m if m
+        i += 1
+      end
+      matching = prefer_content_addressable(materialized)
 
       Gem::Platform.sort_best_platform_match(matching, local)
     end

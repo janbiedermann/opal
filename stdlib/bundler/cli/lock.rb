@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: add_checksums, normalize_platforms, to_lock, write_lock, remotely!, temporary
 
 module Bundler
   class CLI::Lock

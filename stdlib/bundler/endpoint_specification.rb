@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch_spec, _remote_specification
 
 module Bundler
   # used for Creating Specifications from the Gemcutter Endpoint
@@ -155,9 +156,12 @@ module Bundler
 
     private
 
+    # Opal: the fetch awaits the network, so the ||= memo becomes an explicit
+    # memo (the Promise would be what ||= stores) read through __await__.
     def _remote_specification
+      return @_remote_specification if @_remote_specification
       suffix = @content_address || @platform
-      @_remote_specification ||= @spec_fetcher.fetch_spec([@name, @version, suffix])
+      @_remote_specification = @spec_fetcher.fetch_spec([@name, @version, suffix]).__await__
     end
 
     def local_specification_path

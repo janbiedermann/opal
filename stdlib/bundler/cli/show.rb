@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: specs, spec_for_gem
 
 module Bundler
   class CLI::Show
@@ -11,9 +12,18 @@ module Bundler
     end
 
     def run
-      Bundler.ui.silence do
+      # Opal (async pass): the lock read joins the async resolver (whose
+      # "Resolving dependencies..." report must stay silenced); the UI level
+      # wrappers are sync frames, so the level is switched around the joined
+      # reads here rather than through the silence block.
+      ui = Bundler.ui
+      old_level = ui.level
+      ui.level = "silent"
+      begin
         Bundler.definition.validate_runtime!
-        Bundler.load.lock
+        Bundler.load.lock.__await__
+      ensure
+        ui.level = old_level
       end
 
       if gem_name
@@ -24,7 +34,10 @@ module Bundler
           # into it.
           path = Bundler::SharedHelpers.program_path || File.expand_path("../../..", __dir__)
         else
-          spec = spec_for_gem(gem_name)
+          # Opal (async pass): spec_for_gem walks the resolved specs (an async
+          # memo joining the resolver's report); join it so the report stays
+          # inside the silenced frame above.
+          spec = spec_for_gem(gem_name).__await__
           return unless spec
           path = spec.full_gem_path
           unless File.directory?(path)

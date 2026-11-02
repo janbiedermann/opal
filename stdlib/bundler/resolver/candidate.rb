@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: to_specs
 
 require_relative "spec_group"
 
@@ -37,6 +38,8 @@ module Bundler
       def to_specs(package, most_specific_locked_platform)
         return [] if package.meta?
 
+        # Opal: SpecGroup#to_specs awaits the specs' dependencies (the async
+        # quick fetch), so the poisoned name joins it here.
         @spec_group.to_specs(package.force_ruby_platform?, most_specific_locked_platform)
       end
 

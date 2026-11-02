@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: request
 
 require "rubygems/remote_fetcher"
 

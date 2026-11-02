@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: apply_func
 
 module Bundler
   # Opal: upstream's Worker is a pool of Thread-backed queue consumers. Opal
@@ -9,6 +10,12 @@ module Bundler
   # (raising the job's exception, wrapped on the way, exactly as the threads
   # did). Callers that enqueue a batch and then drain get the same values,
   # one at a time. The size argument is kept for the interface.
+  #
+  # Opal (async pass): the job function is often an adopted block that awaits
+  # the network (a JS async arrow), so its answer is a Promise; deq awaits it
+  # through apply_func, which makes deq async - its callers drain the queue
+  # from await-aware frames, keeping the sequential order the interface
+  # promises.
   class Worker
     POISON = Object.new
 

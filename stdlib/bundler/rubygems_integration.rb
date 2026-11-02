@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch_path, cache_update_path, attempts, fetch_specs, fetch_all_remote_specs
 
 require "rubygems" unless defined?(Gem)
 

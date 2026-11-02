@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: install, remove
 
 # Opal: upstream autoloads Injector from the bundler root; this port resolves
 # requires at compile time, so the file names it here.

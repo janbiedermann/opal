@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: specs_for, resolve, materialized_for_all_platforms, lock
 
 # Opal: Runtime landed with M8.2 because `bundle list`, `Bundler.load` and the
 # install layer ask it for specs, cache and clean; M8.3a made its setup half
@@ -97,7 +98,11 @@ module Bundler
     def self.definition_method(meth)
       define_method(meth) do
         raise ArgumentError, "no definition when calling Runtime##{meth}" unless @definition
-        @definition.send(meth)
+        # Opal (async pass): some of the Definition methods delegated by name
+        # (specs, requested_specs) await the remote index, and no await can
+        # sit at a send; __await__ joins the Promise of an async definition
+        # method and passes a sync one straight through.
+        @definition.send(meth).__await__
       end
     end
     private_class_method :definition_method
@@ -185,7 +190,7 @@ module Bundler
       spec_cache_paths     = []
       spec_gemspec_paths   = []
       spec_extension_paths = []
-      specs_to_keep = Bundler.rubygems.add_default_gems_to(specs).values
+      specs_to_keep = Bundler.rubygems.add_default_gems_to(specs.__await__).values
 
       current_bundler = Bundler.rubygems.find_bundler(Bundler.gem_version)
       if current_bundler

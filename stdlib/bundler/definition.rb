@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: resolve, start_resolution, reresolve_without, resolver, specs, specs_for, materialize, missing_specs, missing_specs_for, missing_specs?, install_needed?, refetch_needed?, resolve_remotely!, setup_domain!, converge_specs, converge_locked_specs, resolution_base, new_resolution_base, new_resolver, new_resolver_for_full_update, unlocked_resolution_base, additional_base_requirements_to_force_updates, start, for, filter_specs, incomplete_for_platform?, incomplete_specs_for_platform, add_extra_platforms!, add_originally_invalid_platforms!, normalize_platforms!, remove_invalid_platforms!, expand_gems_to_unlock!, base_requirements, to_lock, write_lock, lock, generate, raise_incomplete!, source_requirements, precompute_source_requirements_for_indirect_dependencies?, non_dependency_api_warning, dependency_api_available?
 
 require_relative "lockfile_parser"
 require_relative "worker"
@@ -114,8 +115,13 @@ module Bundler
         @locked_bundler_version = @locked_gems.bundler_version
         @locked_ruby_version = @locked_gems.ruby_version
         @locked_deps = @locked_gems.dependencies
-        Override.attach(@locked_gems.specs, @overrides)
-        @originally_locked_specs = SpecSet.new(@locked_gems.specs)
+        # Opal: "specs" is on this file's await list (Definition#specs and the
+        # async Source#specs readers), but this is the LockfileParser's plain
+        # Array reader, and an await here would turn initialize async - which
+        # no constructor can join. Read it through send, so no await lands.
+        parser_specs = @locked_gems.send(:specs)
+        Override.attach(parser_specs, @overrides)
+        @originally_locked_specs = SpecSet.new(parser_specs)
         @originally_locked_sources = @locked_gems.sources
         @locked_checksums = @locked_gems.checksums
 
@@ -162,7 +168,14 @@ module Bundler
         @gems_to_unlock = @explicit_unlocks.any? ? @explicit_unlocks : @dependencies.map(&:name)
       else
         eager_unlock = @explicit_unlocks.map {|name| Dependency.new(name, ">= 0") }
-        @gems_to_unlock = @locked_specs.for(eager_unlock, platforms).map(&:name).uniq
+        # Opal (async pass): SpecSet#for now awaits the source index, and
+        # initialize is not an async join point (a class new cannot join an
+        # async body). The expansion is deferred to expand_gems_to_unlock!,
+        # run at the top of the first awaited entry (resolve/setup_domain!),
+        # before any read of the expanded set; converge_dependencies only
+        # appends, and every consumer treats the set membership-wise.
+        @gems_to_unlock = []
+        @pending_eager_unlock = eager_unlock
       end
 
       @dependency_changes = converge_dependencies
@@ -194,6 +207,7 @@ module Bundler
     # @return [Boolean] Whether fetching remote information will be necessary or not
     #
     def setup_domain!(options = {})
+      expand_gems_to_unlock!
       prefer_local! if options[:"prefer-local"]
 
       sources.cached!
@@ -345,7 +359,18 @@ module Bundler
     # are reused when resolving dependencies
     #
     # @return [SpecSet] resolved dependencies
+    # Opal: the deferred half of initialize's non-conservative unlock
+    # expansion (SpecSet#for awaits, which a constructor cannot join).
+    def expand_gems_to_unlock!
+      return unless @pending_eager_unlock
+
+      expanded = @locked_specs.for(@pending_eager_unlock, platforms).map(&:name).uniq
+      @pending_eager_unlock = nil
+      @gems_to_unlock = (@gems_to_unlock + expanded).uniq
+    end
+
     def resolve
+      expand_gems_to_unlock!
       return @resolve if @resolve
 
       @resolve = if Bundler.frozen_bundle?
@@ -775,10 +800,11 @@ module Bundler
         resolve.delete(partially_missing_specs)
       end
 
+      # Opal: the reresolve_without/resolver reads await, and a poisoned name
+      # in a loop-do block would compile it to an async arrow Kernel#loop
+      # drops, so this is a real while loop in this async frame.
       incomplete_specs = resolve.incomplete_specs
-      loop do
-        break if incomplete_specs.empty?
-
+      while !incomplete_specs.empty?
         Bundler.ui.debug("The lockfile does not have all gems needed for the current platform though, Bundler will still re-resolve dependencies")
         sources.remote!
         reresolve_without(incomplete_specs)
@@ -823,12 +849,18 @@ module Bundler
 
       @resolved_bundler_version = result.find {|spec| spec.name == "bundler" }&.version
 
-      @new_platforms.each do |platform|
-        incomplete_specs = result.incomplete_specs_for_platform(current_dependencies, platform)
+      # Opal: the resolver reader awaits, and a poisoned name inside an each
+      # block would compile it to an async arrow the iterator drops, so this
+      # walk is an index loop in this async frame.
+      new_platforms = @new_platforms
+      p = 0
+      while p < new_platforms.length
+        incomplete_specs = result.incomplete_specs_for_platform(current_dependencies, new_platforms[p])
 
         if incomplete_specs.any?
           resolver.raise_incomplete! incomplete_specs
         end
+        p += 1
       end
 
       if @most_specific_non_local_locked_platform
@@ -849,16 +881,32 @@ module Bundler
     end
 
     def precompute_source_requirements_for_indirect_dependencies?
-      if sources.non_global_rubygems_sources.all?(&:dependency_api_available?)
-        true
-      else
-        non_dependency_api_warning
-        false
+      # Opal (async pass): a source's dependency_api_available? joins the
+      # fetchers' availability probe (the compact-index check reaches the
+      # network), and an all? block around that join would be an async arrow
+      # Kernel#all? drops, so this walk is an index loop.
+      all = sources.non_global_rubygems_sources
+      i = 0
+      while i < all.length
+        unless all[i].dependency_api_available?
+          non_dependency_api_warning
+          return false
+        end
+        i += 1
       end
+      true
     end
 
     def non_dependency_api_warning
-      non_api_sources = sources.non_global_rubygems_sources.reject(&:dependency_api_available?)
+      # Opal (async pass): index loop over the joined dependency_api_available?
+      # reads (see precompute_source_requirements_for_indirect_dependencies?).
+      all = sources.non_global_rubygems_sources
+      non_api_sources = []
+      i = 0
+      while i < all.length
+        non_api_sources << all[i] unless all[i].dependency_api_available?
+        i += 1
+      end
       non_api_source_names = non_api_sources.map {|d| "  * #{d}" }.join("\n")
 
       # Opal: no mutable String#<<, the message concatenates.
@@ -973,7 +1021,13 @@ module Bundler
       locked_index = Index.new
       locked_index.use(@locked_specs.select {|s| s.replace_source_with!(source) })
 
-      !locked_index.subset?(source.specs)
+      # Opal: this whole cluster (converge_paths/converge_locals ->
+      # specs_changed?) only ever sees path and git sources, and it runs
+      # inside iterator blocks and near initialize, where an await would
+      # strand a Promise - the path source's #specs memo settles before any
+      # of these reads (the all_requirements walk joins it), so the sync
+      # reader is read through send, off the await list.
+      !locked_index.subset?(source.send(:specs))
     rescue PathError, GitError => e
       Bundler.ui.debug "Assuming that #{source} has not changed since fetching its specs errored (#{e})"
       false
@@ -1201,7 +1255,15 @@ module Bundler
       converged = []
       deps = []
 
-      specs.each do |s|
+      # Opal: the source.specs reader (meth specs, awaited here for the
+      # Path/Gemspec fast sources, a pass-through for a sync one) poisons this
+      # block, so the each walk is an index loop in this frame. specs is a
+      # SpecSet, whose [] is name-keyed, so the walk runs on to_a.
+      entries = specs.to_a
+      i = 0
+      while i < entries.length
+        s = entries[i]
+        i += 1
         name = s.name
         next if @gems_to_unlock.include?(name)
 
@@ -1264,7 +1326,9 @@ module Bundler
     end
 
     def source_requirements
-      @source_requirements ||= find_source_requirements
+      # Opal: find_source_requirements walks the sources' spec_names, which
+      # join the async index reads; the memo stores the settled value.
+      @source_requirements ||= find_source_requirements.__await__
     end
 
     def preload_git_source_worker
@@ -1311,7 +1375,9 @@ module Bundler
       # specs will be available later when the resolver knows where to
       # look for that gemspec (or its dependencies)
       source_requirements = if precompute_source_requirements_for_indirect_dependencies?
-        all_requirements = source_map.all_requirements(excluded)
+        # Opal: a source's spec_names/unmet_deps join the async index reads,
+        # so all_requirements is async - join it here.
+        all_requirements = source_map.all_requirements(excluded).__await__
         { default: default_source }.merge(all_requirements)
       else
         { default: Source::RubygemsAggregate.new(sources, source_map, excluded) }.merge(source_map.direct_requirements)

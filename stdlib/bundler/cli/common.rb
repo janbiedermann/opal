@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: specs, select_spec, select_spec_with_match_type
 
 module Bundler
   module CLI::Common
@@ -96,7 +97,12 @@ module Bundler
       specs = []
       regexp = Regexp.new(name) if regex_match
 
-      Bundler.definition.specs.each do |spec|
+      # Opal (async pass): Definition#specs joins the resolver (its "Resolving
+      # dependencies..." report must stay in the caller's silenced frame), so
+      # the memo is read through __await__ here and the walk stays an ordinary
+      # each - the block itself holds no await.
+      all = Bundler.definition.specs.__await__
+      all.each do |spec|
         return spec if spec.name == name
         specs << spec if regexp && spec.name.match?(regexp)
       end

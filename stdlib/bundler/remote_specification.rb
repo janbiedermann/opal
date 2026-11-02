@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch_spec, _remote_specification, method_missing
 
 module Bundler
   # Represents a lazily loaded gem specification, where the full specification
@@ -96,8 +97,10 @@ module Bundler
       end
     end
 
+    # Opal (async pass): dependencies joins the async quick fetch, so it is
+    # async too - __await__ joins the (possibly warm) Promise here.
     def runtime_dependencies
-      dependencies.select(&:runtime?)
+      dependencies.__await__.select(&:runtime?)
     end
 
     def git_version
@@ -111,14 +114,18 @@ module Bundler
       nil
     end
 
+    # Opal: the quick-index fetch awaits the network, so the ||= memo becomes
+    # an explicit memo read through __await__ (the Promise would be what the
+    # ||= stores); method_missing and fetch_platform join it the same way.
     def _remote_specification
-      @_remote_specification ||= @spec_fetcher.fetch_spec([@name, @version, @original_platform])
+      return @_remote_specification if @_remote_specification
+      @_remote_specification = @spec_fetcher.fetch_spec([@name, @version, @original_platform]).__await__
       @_remote_specification || raise(GemspecError, "Gemspec data for #{full_name} was" \
         " missing from the server!")
     end
 
     def method_missing(method, *args, &blk)
-      _remote_specification.send(method, *args, &blk)
+      _remote_specification.send(method, *args, &blk).__await__
     end
 
     def respond_to?(method, include_all = false)

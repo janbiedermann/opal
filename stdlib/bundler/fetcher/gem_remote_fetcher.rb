@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: *__await__*
 
 require "rubygems/remote_fetcher"
 
@@ -14,11 +15,15 @@ module Bundler
         super
       end
 
+      # Opal: the superclass request awaits the async client, so the super
+      # answer is adopted here; the await list names __await__ rather than
+      # request, since the name would also match this very method's own
+      # calls of it (self-poisoning).
       def request(*args)
         super do |req|
           req.delete("User-Agent") if headers["User-Agent"]
           yield req if block_given?
-        end
+        end.__await__
       end
     end
   end

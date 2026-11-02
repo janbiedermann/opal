@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: __await__
 
 module Bundler
   class Settings
@@ -147,7 +148,11 @@ module Bundler
       end
       return unless block_given?
       begin
-        yield
+        # Opal (async pass): a temporary-scoped block may be adopted async
+        # (the CLI wraps command dispatch, which awaits the fetchers); join
+        # its Promise so the settings restore below still runs after the
+        # awaited block, and an async failure still reaches the caller.
+        yield.__await__
       ensure
         existing.each {|k, v| set_key(k, v, @temporary, nil) }
       end

@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: specs_for, specs
 
 require "json"
 

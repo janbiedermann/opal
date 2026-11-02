@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: __await__
 
 module Bundler
   class Index
@@ -92,15 +93,29 @@ module Bundler
     end
 
     def unmet_dependency_names
-      dependency_names.select do |name|
+      # Opal: dependency_names joins the async quick fetch; its Promise is
+      # adopted back by this async frame's return value after the read below.
+      names = dependency_names.__await__
+      names.select do |name|
         search(name).empty?
       end
     end
 
     def dependency_names
       names = []
-      each do |spec|
-        spec.dependencies.each do |dep|
+      # Opal (async pass): a Stub/RemoteSpecification's dependencies join the
+      # async quick fetch, and an each block around that await would be an
+      # async arrow Kernel#each drops, so this walk is an index loop.
+      entries = to_a
+      i = 0
+      while i < entries.length
+        spec = entries[i]
+        i += 1
+        deps = spec.dependencies.__await__
+        j = 0
+        while j < deps.length
+          dep = deps[j]
+          j += 1
           next if dep.type == :development
           names << dep.name
         end
@@ -122,9 +137,16 @@ module Bundler
     # Duplicate specs saved in `@duplicates`.
     def merge!(other)
       return unless other
-      other.each do |spec|
+      # Opal (async pass): dependencies_eql? joins the async quick fetch (a
+      # Stub/Remote's runtime dependencies), and an each block around it would
+      # be an async arrow Kernel#each drops, so this is an index loop.
+      entries = other.to_a
+      i = 0
+      while i < entries.length
+        spec = entries[i]
+        i += 1
         if existing = find_by_spec(spec)
-          unless dependencies_eql?(existing, spec)
+          unless dependencies_eql?(existing, spec).__await__
             Bundler.ui.warn "Local specification for #{spec.full_name} has different dependencies than the remote gem, ignoring it"
             next
           end

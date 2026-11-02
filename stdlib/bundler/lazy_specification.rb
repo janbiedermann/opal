@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: materialize, specs, runtime_dependencies, validate_dependencies, choose_compatible
 
 require_relative "force_platform"
 
@@ -149,7 +150,10 @@ module Bundler
     end
 
     def materialized_for_installation(locked_platforms = nil)
-      @materialization = materialize_for_installation(locked_platforms)
+      # Opal: the materialize walk reads source.specs, which awaits the
+      # remote index; __await__ here keeps @materialization the spec, not a
+      # Promise.
+      @materialization = materialize_for_installation(locked_platforms).__await__
 
       self unless incomplete?
     end
@@ -212,7 +216,15 @@ module Bundler
     end
 
     def find_compatible_platform_spec(specs, locked_platforms: nil)
-      candidate_platforms(locked_platforms: locked_platforms).each do |plat|
+      # Opal (async pass): choose_compatible joins the (async) quick fetch for
+      # its dependency validation, and an each block around it would be an
+      # async arrow Kernel#each drops, so this is an index loop that keeps the
+      # return-early semantics.
+      plats = candidate_platforms(locked_platforms: locked_platforms)
+      i = 0
+      while i < plats.length
+        plat = plats[i]
+        i += 1
         candidates = MatchPlatform.select_best_platform_match(specs, plat)
         spec = choose_compatible(candidates, fallback_to_non_installable: false)
         return spec if spec

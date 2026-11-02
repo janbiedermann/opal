@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: spec_for_gem, lock, specs
 
 module Bundler
   class CLI::Info
@@ -9,12 +10,19 @@ module Bundler
     end
 
     def run
-      Bundler.ui.silence do
+      # Opal (async pass): see the same switch in bundler/cli/show.rb#run -
+      # the lock read joins the async resolver and must stay silenced.
+      ui = Bundler.ui
+      old_level = ui.level
+      ui.level = "silent"
+      begin
         Bundler.definition.validate_runtime!
-        Bundler.load.lock
+        Bundler.load.lock.__await__
+      ensure
+        ui.level = old_level
       end
 
-      spec = spec_for_gem(gem_name)
+      spec = spec_for_gem(gem_name).__await__
 
       if spec
         return print_gem_path(spec) if @options[:path]
@@ -53,6 +61,9 @@ module Bundler
     def print_gem_info(spec)
       metadata = spec.metadata
       name = spec.name
+      # Opal: the Reverse Dependencies walk below reads Definition#specs,
+      # which joins the async index; the memo is read once, awaited, here.
+      reverse_deps = gem_dependencies.__await__
       # Opal: corelib's String#<< raises rather than mutating, so this
       # builder concatenates; the answer is upstream's line for line.
       gem_info = String.new
@@ -68,7 +79,7 @@ module Bundler
       gem_info += "\tMailing List: #{metadata["mailing_list_uri"]}\n" if metadata.key?("mailing_list_uri")
       gem_info += "\tPath: #{spec.full_gem_path}\n"
       gem_info += "\tDefault Gem: yes\n" if spec.respond_to?(:default_gem?) && spec.default_gem?
-      gem_info += "\tReverse Dependencies: \n\t\t#{gem_dependencies.join("\n\t\t")}" if gem_dependencies.any?
+      gem_info += "\tReverse Dependencies: \n\t\t#{reverse_deps.join("\n\t\t")}" if reverse_deps.any?
 
       if name != "bundler" && spec.installation_missing?
         return Bundler.ui.warn "The gem #{name} is missing. Gemspec information is still available though:\n#{gem_info}"

@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: call, install_serially, install_with_worker, process_specs, do_download, do_install, deq, download, install_from_spec
 
 require_relative "../worker"
 require_relative "gem_installer"
@@ -236,7 +237,9 @@ module Bundler
     end
 
     def require_tree_for_spec(spec)
-      tree = @spec_set.what_required(spec)
+      # Opal: SpecSet#what_required walks runtime dependencies, which join the
+      # async quick fetch; its Promise is joined here.
+      tree = @spec_set.what_required(spec).__await__
       gemfile_name = begin
         File.basename(SharedHelpers.default_gemfile)
       rescue GemfileNotFound

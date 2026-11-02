@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: inject, remove, lock, temporary, build_gem_lines
 
 module Bundler
   class Injector
@@ -97,11 +98,16 @@ module Bundler
     end
 
     def build_gem_lines(conservative_versioning)
+      # Opal (async pass): Definition#specs joins the resolver, and a map
+      # block around that join would be an async arrow Kernel#map drops, so
+      # the resolved specs are read once in this frame and the map below
+      # stays a sync block.
+      definition_specs = conservative_versioning ? @definition.specs.__await__ : nil
       @deps.map do |d|
         name = d.name.dump
 
         requirement = if conservative_versioning
-          ", \"#{conservative_version(@definition.specs[d.name][0])}\""
+          ", \"#{conservative_version(definition_specs[d.name][0])}\""
         else
           ", #{d.requirement.as_list.map(&:dump).join(", ")}"
         end
