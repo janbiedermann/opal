@@ -19,15 +19,8 @@ describe 'Bundler::Resolver primitives' do
     seen[Bundler::Resolver::Candidate.new("1.0", priority: 1)].should == nil
   end
 
-  it "merges equivalent spec groups only" do
-    one = Gem::Specification.new("g", "1.0")
-    group = Bundler::Resolver::SpecGroup.new([one])
-    twin = Bundler::Resolver::SpecGroup.new([Gem::Specification.new("g", "1.0")])
-    other = Bundler::Resolver::SpecGroup.new([Gem::Specification.new("g", "2.0")])
-    group.merge(twin).should == true
-    group.merge(other).should == false
-    # the equivalent spec dedupes through the union: specs are == by identity fields
-    group.specs.size.should == 1  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb:
+# SpecGroup#merge joins equivalent? (the async dependencies read).
 
   it "names packages and recognizes the metadata pseudo-gems" do
     empty = Bundler::SpecSet.new([])

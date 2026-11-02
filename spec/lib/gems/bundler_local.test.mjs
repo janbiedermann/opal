@@ -84,7 +84,8 @@ BUNDLED WITH
    4.1.0
 `;
 
-const PROBE = String.raw`require "json"
+const PROBE = String.raw`# await: specs, dependencies, expanded_dependencies, all_requirements
+require "json"
 require "opal-parser"
 require "bundler"
 
@@ -105,10 +106,21 @@ out["world_class"] = world.class.name
 out["world_deps"] = world.dependencies.map {|d| [d.name, d.requirement.to_s] }
 
 path_source = sl.add_path_source("path" => "pathgem")
-out["path_specs"] = path_source.specs.each.map {|s| [s.name, s.version.to_s, s.dependencies.map {|d| d.name } ] }
+# Opal: the await list would turn a map block reading #dependencies into an
+# async arrow the iterator drops, so this walk is an index loop.
+path_specs = path_source.specs.each.to_a
+out["path_specs"] = []
+pi = 0
+while pi < path_specs.length
+  s = path_specs[pi]
+  pi += 1
+  out["path_specs"] << [s.name, s.version.to_s, s.dependencies.map {|d| d.name } ]
+end
 
 locked_index = Bundler::Index.build {|i| parser.specs.each {|s| i.add s } }
 sm = Bundler::SourceMap.new(sl, parser.dependencies.values, locked_index)
+# Opal: all_requirements joins the sources' async spec_names reads; the
+# await list joins it at this call.
 out["all_requirements"] = sm.all_requirements.map {|name, source| [name, source.class.name] }.sort
 
 lock_with_path = "PATH\n  remote: pathgem\n  specs:\n    pathgem (0.1)\n\n" \
@@ -135,7 +147,8 @@ puts JSON.generate(out)
 // against the installed repository and the path gem, to_lock writes the
 // result, a Definition built from that lock needs no re-resolve, and an
 // unsatisfiable Gemfile reports the GemNotFound Bundler would.
-const RESOLVE_PROBE = String.raw`require "json"
+const RESOLVE_PROBE = String.raw`# await: resolve, specs, dependencies, to_lock, resolve_needed?
+require "json"
 require "bundler"
 
 out = {}
@@ -170,7 +183,8 @@ puts JSON.generate(out)
 // specs are already in the repository, the path source generates its
 // binstub), writes the lockfile - here install.lock, so the fixture lock
 // stays for the other probes - and that lock reads back with no re-resolve.
-const INSTALL_PROBE = String.raw`require "json"
+const INSTALL_PROBE = String.raw`# await: run, specs, dependencies, resolve_needed?
+require "json"
 require "bundler"
 
 out = {}

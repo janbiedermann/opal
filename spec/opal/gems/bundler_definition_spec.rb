@@ -104,10 +104,9 @@ describe 'Bundler::Definition' do
     defn.instance_variable_get(:@locked_specs).to_a.should == []
   end
 
-  it "unlocks the gems named in the hash unlock" do
-    defn = build_definition({gems: ["hello"]})
-    defn.instance_variable_get(:@gems_to_unlock).sort.should == ["hello"]
-  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb: the unlock
+# expansion joins SpecSet#for (async) and is deferred to
+# expand_gems_to_unlock!, which MSpec cannot await.
 
   it "keeps the current platform in the platforms list" do
     defn = build_definition

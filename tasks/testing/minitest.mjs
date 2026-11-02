@@ -60,6 +60,7 @@ const GEMS_FILES = [
   "opal/test_gems_resolver.rb",
   "opal/test_gems_dependency_installer.rb",
   "opal/test_gems_pub_grub.rb",
+  "opal/test_gems_bundler_units.rb",
 ];
 
 const GEMS_STUBS = ["mutex_m", "monitor"].map((s) => `-s${s}`);
