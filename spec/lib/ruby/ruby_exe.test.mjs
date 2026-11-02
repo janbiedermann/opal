@@ -252,11 +252,21 @@ describe("the ruby command", () => {
       assert.equal(built.status, 0, built.err);
 
       const at = script("install_helper.rb", `
-        Dir.chdir ARGV[0] do
+        # await: *await*
+        require "await"
+        # Opal: DependencyInstaller#install awaits the resolver, so the call
+        # is awaited; the awaits cannot sit in the block form of Dir.chdir
+        # (an async block the block form never joins), so the process moves
+        # into the repository and back around them.
+        saved = Dir.pwd
+        Dir.chdir ARGV[0]
+        begin
           installed = Gem::DependencyInstaller
             .new(domain: :local, install_dir: ENV["GEM_HOME"])
-            .install("helper")
+            .install("helper").await
           puts installed.map {|spec| spec.full_name }.sort.join(" ")
+        ensure
+          Dir.chdir saved
         end
       `);
       install = rubyIn(REPO, { GEM_HOME: HOME }, at, REPO);
