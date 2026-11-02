@@ -4,7 +4,7 @@
 # The server's transport half: the Ruby side of the platform seam
 # (Opal.platform.http_server_* etc, see opal/runtime/platforms), and the
 # WebSocket protocol against the vendored ws library
-# (stdlib/dependencies/ws - the OPAL_HTTP_TRANSPORT pattern), which this
+# (stdlib/dependencies/ws), which this
 # layer drives: handleUpgrade for the handshake, send/close for frames.
 # The platform only surfaces the raw upgrade event; everything WebSocket
 # is here.

@@ -5,8 +5,7 @@ LICENSE), esbuild-bundled to one CommonJS file. `ws_source.rb` is that
 same bundle as a Ruby string constant (`Net::HTTP::Server::Backend::
 WS_SOURCE`), and it is what actually ships: `net/http/server/backend.rb`
 runs the string through `new Function("require", "module", "exports",
-src)` on the listen path — the OPAL_HTTP_TRANSPORT pattern
-(`lib/opal/gems/http.cjs`).
+src)` on the listen path.
 
 Why a string and not a module (the js-yaml shape): the exe payloads and
 the drill browser page embed every stdlib file, and a JS/M module is
