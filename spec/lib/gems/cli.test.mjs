@@ -116,12 +116,12 @@ describe("the gem command", () => {
     assert.equal(r.status, 0);
   });
 
-  test("the bundle carries its transport, not a path to the checkout", () => {
-    // Gem::HTTPTransport runs the embedded source through new Function; the
-    // exe must fetch with no tree beside it, so nothing may bake the build
-    // checkout's path into the bundle.
+  test("the bundle carries no transport and bakes no checkout path", () => {
+    // The fetches run on Net::HTTP::Client over the platform seam, so the
+    // exe needs neither an embedded transport nor a tree beside it - and it
+    // must not name the build checkout either.
     const bundle = readFileSync(GEM, "utf8");
-    assert.match(bundle, /OPAL_HTTP_TRANSPORT/);
+    assert.doesNotMatch(bundle, /OPAL_HTTP_TRANSPORT|http\.cjs/);
     assert.ok(!bundle.includes(OPAL_ROOT), "the bundle must not name the checkout it was built in");
   });
 
@@ -389,8 +389,8 @@ describe("the gem command", () => {
   test("installs from a compact index over HTTP", async () => {
     // M5's exit test at the command line: a source of the port's own, in the
     // compact index shape the M5 specs answer with, serving the fixture gem.
-    // It also checks that a bundle reaches the transport, which it carries
-    // as embedded source (OPAL_HOME and its lookup are gone).
+    // It also checks that a bundle fetches over the async client's
+    // platform seam, with no transport and no tree beside it.
     const gemBytes = readFileSync(FIXTURE_GEM);
     const info = "0.1.0 \n";
     const routes = new Map([
