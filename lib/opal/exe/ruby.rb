@@ -52,13 +52,25 @@ module RubyCommand
         exit 0
       end
 
+      # Opal (async pass): a -r library's file body can be async (bundler/setup
+      # resolves the bundle) and require answers that body's Promise. Each
+      # require goes in as an Opal.queue item: a sync body still runs inline,
+      # and an async one's Promise makes the queue chain the script (run_script
+      # evals a queued program too) and the runtime's exit after it - keeping
+      # -r -> script -> exit order without suspending this frame.
       @requires.each do |lib|
-        begin
-          require lib
-        rescue ::LoadError => e
-          $stderr.puts "ruby: #{e.message} (#{e.class})"
-          exit 1
-        end
+        %x{
+          Opal.queue(function () {
+            return #{
+              begin
+                require lib
+              rescue ::LoadError => e
+                $stderr.puts "ruby: #{e.message} (#{e.class})"
+                exit 1
+              end
+            }
+          })
+        }
       end
 
       run_script(source, file)
@@ -168,8 +180,15 @@ module RubyCommand
     # the script's reported line numbers by one).
     def run_script(source, file)
       source = wrap_loop(source) if @loop_mode
+      # Opal (async pass): the await option poisons require in the program so
+      # a required file with an async body (bundler/setup resolves the bundle
+      # asynchronously) answers its Promise to the require and the program
+      # joins it before continuing - the shape CRuby's synchronous require
+      # gives. The require's own side effect still lands when the statement
+      # runs; the await only orders the async module body with the rest of
+      # the program.
       begin
-        js = RuntimeLoader.cached_compile(source, { file: file })
+        js = RuntimeLoader.cached_compile(source, { file: file, await: ["require"] })
       rescue Opal::SyntaxError => e
         $stderr.puts "#{file}: #{e.message}"
         exit 1
