@@ -386,6 +386,14 @@ if (Opal.platform.name == "node") {
     };
 
     platform.http_res_write_chunk = (raw, chunk) => {
+      // IO::Buffer carries its bytes as a DataView over an ArrayBuffer:
+      // hand them over untouched, since a UTF-16 string round trip would
+      // turn every character >= 0x80 into two bytes.
+      if (chunk && chunk.data_view) {
+        const dv = chunk.data_view;
+        raw.write(Buffer.from(dv.buffer, dv.byteOffset, dv.byteLength));
+        return;
+      }
       raw.write(opal_js_string(chunk));
     };
 
