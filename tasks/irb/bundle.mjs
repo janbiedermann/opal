@@ -48,9 +48,6 @@ export async function buildIrbBundle() {
   // from these).
   builder.buildStr("OPAL_COMPILED_BUNDLE = true\n", "(opal-compiled-bundle)", { no_export: true });
   builder.buildStr("OPAL_PROGRAM = \"irb\"\n", "(opal-program)", { no_export: true });
-  // The HTTP transport (Gem::HTTPTransport): embedded as source text, so
-  // the gem port's network half works with no tree beside the program.
-  builder.buildStr(`OPAL_HTTP_TRANSPORT = ${JSON.stringify(readFileSync(join(ROOT, "lib", "opal", "gems", "http.cjs"), "utf8"))}\n`, "(http-transport)", { no_export: true });
   builder.buildStr(`OPAL_COMPILER_KEY = ${JSON.stringify(compilerKey())}\n`, "(opal-compiler-key)", { no_export: true });
   builder.buildStr(readFileSync(join(ROOT, "lib", "opal", "exe", "irb.rb"), "utf8"), "lib/opal/exe/irb.rb");
   builder.buildStr("::Kernel.exit", "(exit)", { no_export: true });

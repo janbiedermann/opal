@@ -12,9 +12,8 @@ const parserFiles = [
   "exe/potch",
 ];
 
-// The JS of the toolchain - the compiler, and the pieces beside it that a
-// compiled program loads at run time (lib/opal/gems) - is linted with the
-// recommended rules.
+// The JS of the toolchain - the compiler, and the pieces beside it - is
+// linted with the recommended rules.
 const compilerFiles = [
   "lib/opal/compiler/**/*.mjs",
   "lib/opal/drill/**/*.mjs",
@@ -23,7 +22,6 @@ const compilerFiles = [
   "spec/lib/ruby/**/*.mjs",
   "spec/lib/irb/**/*.mjs",
   "spec/lib/lsp/**/*.mjs",
-  "lib/opal/gems/**/*.mjs",
   "spec/lib/gems/**/*.mjs",
   "tasks/compiler/**/*.mjs",
   "tasks/*.mjs",
