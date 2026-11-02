@@ -9,10 +9,10 @@
 # The platform only surfaces the raw upgrade event; everything WebSocket
 # is here.
 #
-# The vendored library travels as a string constant (ws_source.rb) and is
-# run with new Function - only here, only on the node-reachable listen
-# path - because its module top level is node builtins all the way down:
-# a browser page that merely loads the payload must never evaluate it.
+# The vendored library is a plain npm package (its module top level is
+# node builtins all the way down): stdlib requires its index.js under
+# OPAL_PLATFORM, and the guard inside index.js (README_OPAL.md beside
+# the package) keeps the spliced body inert in browser loads.
 #
 # The pubsub channels (WebSocket#subscribe and Server#publish) are a
 # Ruby map of channel -> the Net::HTTP::Server::WebSocket connections
@@ -20,7 +20,10 @@
 # only carries frames.
 
 require 'stringio'
-require 'dependencies/ws/ws_source'
+
+if OPAL_PLATFORM == "node"
+  require "dependencies/ws/index.js"
+end
 
 module Net
   module HTTP
@@ -37,20 +40,21 @@ module Net
 
         # -- listen and close ---------------------------------------------
 
-        # the vendored ws (stdlib/dependencies/ws, README there), run
-        # through new Function with the tree's own require: node bundles,
-        # the exe programs and single-file executables all answer its
-        # builtins from here, and no browser ever gets this far
+        # The vendored ws (stdlib/dependencies/ws, README_OPAL.md beside
+        # it): the guarded require at the top of this file makes the
+        # builder link the whole package graph (js_linker), and the entry's
+        # module.exports is published as Opal.esm["dependencies/ws/index.js"]
+        # - the same object read here. The NotImplementedError answers the
+        # state where the entry body never ran (the platform guard failed:
+        # a browser-shaped Opal); no browser ever reaches this point,
+        # listen only exists where the node seam does.
         def ws_library
           return @ws_library if @ws_library
-          %x{
-            var req = (typeof require === "function") ? require : nil;
-            if (req === nil) #{raise NotImplementedError, 'the vendored WebSocket library needs node'};
-            var mod = {exports: {}};
-            new Function("require", "module", "exports", String(#{self.class::WS_SOURCE}))(req, mod, mod.exports);
-            #@ws_library = mod.exports;
-          }
-          @ws_library
+          exports = `Opal.esm && Opal.esm["dependencies/ws/index.js"] && Opal.esm["dependencies/ws/index.js"].WebSocketServer ? Opal.esm["dependencies/ws/index.js"] : nil`
+          if exports.nil?
+            raise NotImplementedError, 'the vendored WebSocket library needs the node platform'
+          end
+          @ws_library = exports
         end
 
         def listen(host, port, scheme, tls, callback = nil)
