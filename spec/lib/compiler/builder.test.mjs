@@ -13,7 +13,7 @@ import { NullCache } from "../../../lib/opal/compiler/builder/cache.mjs";
 import { JsProcessor, RubyProcessor } from "../../../lib/opal/compiler/builder/processors.mjs";
 import { PathReader } from "../../../lib/opal/compiler/builder/path_reader.mjs";
 import { locateRootDir } from "../../../lib/opal/compiler/builder/project.mjs";
-import { link, LinkError } from "../../../lib/opal/compiler/builder/esm_linker.mjs";
+import { link, LinkError } from "../../../lib/opal/compiler/builder/js_linker.mjs";
 import { Fragment, Directive } from "../../../lib/opal/compiler/fragment.mjs";
 import { defaultPaths, OPAL_ROOT } from "../../../lib/opal/compiler/paths.mjs";
 import { VERSION } from "../../../lib/opal/compiler/version.mjs";
