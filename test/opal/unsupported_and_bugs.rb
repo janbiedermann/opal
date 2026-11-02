@@ -69,19 +69,13 @@ if %w[firefox safari].include?(::Opal.JS[:platform].JS[:name])
     bug :test_should_preserve_stack
     bug :test_should_set_stack
   end
-
-  # A refused cross-origin port makes the synchronous XHR throw outside the
-  # page and the BiDi runner loses the session.
-  class TestOpenURI
-    unsupported :test_open_http_error
-  end
 end
 
 # These are only supposed to work on node compatible platforms
 if %w[node nodejs].include?(::Opal.JS[:platform].JS[:name])
   # Some suites load only part of the tests; create the referenced test
   # classes so that the filters below apply when the tests are loaded later.
-  for name in %w[TestEtc TestFileUtils TestOpalFile TestOpenURI TestPathname]
+  for name in %w[TestEtc TestFileUtils TestOpalFile TestPathname]
     Object.const_set(name, Class.new(Test::Unit::TestCase)) unless Object.const_defined?(name)
   end
 
@@ -139,12 +133,6 @@ if %w[node nodejs].include?(::Opal.JS[:platform].JS[:name])
     bug :test_read_binary_utf8_file
     if ::Opal.JS[:platform].JS[:name] == "node"
       bug :test_read_binary_image
-    end
-  end
-
-  class TestOpenURI
-    if ::Opal.JS[:platform].JS[:name] == "node"
-      bug :test_open_http_image_png
     end
   end
 
