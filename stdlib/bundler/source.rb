@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: __await__, spec_names
 
 module Bundler
   class Source
@@ -11,7 +12,10 @@ module Bundler
     attr_reader :checksum_store
 
     def unmet_deps
-      specs.unmet_dependency_names
+      # Opal: Source#specs is an async memo (the remote index read); join its
+      # Promise, and the Index#unmet_dependency_names Promise it answers is
+      # adopted by this async frame's return.
+      specs.__await__.unmet_dependency_names
     end
 
     def version_message(spec, locked_spec = nil)
@@ -54,11 +58,13 @@ module Bundler
     def double_check_for(*); end
 
     def dependency_names_to_double_check
-      specs.dependency_names
+      specs.__await__.dependency_names
     end
 
     def spec_names
-      specs.spec_names
+      # Opal: the path source's local_specs joins the async gemspec
+      # validation, so specs is an async memo - join it here.
+      specs.__await__.spec_names
     end
 
     def include?(other)

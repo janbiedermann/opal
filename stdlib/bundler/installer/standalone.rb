@@ -1,12 +1,18 @@
 # frozen_string_literal: true
+# await: specs_for
 
 module Bundler
   class Standalone
     def initialize(groups, definition)
-      @specs = definition.specs_for(groups)
+      # Opal (async pass): specs_for awaits the remote index and initialize
+      # is not an async join point, so the read is deferred to generate.
+      @groups = groups
+      @definition = definition
     end
 
     def generate
+      @specs = @definition.specs_for(@groups)
+
       SharedHelpers.filesystem_access(bundler_path) do |p|
         FileUtils.mkdir_p(p)
       end

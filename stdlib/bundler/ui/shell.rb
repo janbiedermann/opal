@@ -180,6 +180,13 @@ module Bundler
         end * "\n"
       end
 
+      # Opal (async pass): the level/stream wrappers stay sync frames - a
+      # joined (async) wrapper would answer a Promise its sync callers (the
+      # spec-validation walks inside sync Index and Definition clusters)
+      # cannot join, and a detached join races the level restore with the
+      # caller's next output. Callers whose block body is adopted async and
+      # whose output must keep order switch the level around an awaited read
+      # instead (see bundler/cli/show.rb#run).
       def with_level(desired_level)
         old_level = @level
         @level = desired_level

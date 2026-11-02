@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: __await__
 
 module Bundler
   class Resolver
@@ -26,20 +27,38 @@ module Bundler
       end
 
       def to_specs(force_ruby_platform, most_specific_locked_platform)
-        @specs.map do |s|
-          lazy_spec = LazySpecification.from_spec(s)
+        # Opal (async pass): LazySpecification.from_spec reads the specs'
+        # dependencies, which join the async quick fetch for remote/stub
+        # candidates; a map block around that await would be an async arrow
+        # map never joins, so this walk is an index loop in this async frame.
+        out = []
+        i = 0
+        while i < @specs.length
+          lazy_spec = LazySpecification.from_spec(@specs[i]).__await__
           lazy_spec.force_ruby_platform = force_ruby_platform
           lazy_spec.most_specific_locked_platform = most_specific_locked_platform
-          lazy_spec
+          out << lazy_spec
+          i += 1
         end
+        out
       end
 
       def to_s
         sorted_spec_names.join(", ")
       end
 
+      # Opal: the deps of a RemoteSpecification arrive over the quick fetch
+      # (async), so the flat_map block becomes an index loop and the memo
+      # keeps a real Array, not a Promise.
       def dependencies
-        @dependencies ||= @specs.flat_map(&:expanded_dependencies).uniq.sort
+        return @dependencies if @dependencies
+        out = []
+        i = 0
+        while i < @specs.length
+          out.concat(@specs[i].expanded_dependencies.__await__)
+          i += 1
+        end
+        @dependencies = out.uniq.sort
       end
 
       def ==(other)
@@ -47,7 +66,11 @@ module Bundler
       end
 
       def merge(other)
-        return false unless equivalent?(other)
+        # Opal (async pass): equivalent? joins the async dependencies read,
+        # so its answer is a Promise - the guard would see it as truthy even
+        # for a non-equivalent group. __await__ unwraps it in this frame
+        # (making merge async); resolver.rb's all_specs_for joins the call.
+        return false unless equivalent?(other).__await__
 
         @specs |= other.specs
 
@@ -63,7 +86,7 @@ module Bundler
       private
 
       def equivalent?(other)
-        name == other.name && version == other.version && source == other.source && dependencies == other.dependencies
+        name == other.name && version == other.version && source == other.source && dependencies.__await__ == other.dependencies.__await__
       end
 
       def exemplary_spec

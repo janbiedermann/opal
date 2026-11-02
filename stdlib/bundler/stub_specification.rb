@@ -27,8 +27,32 @@ module Bundler
       stub.extension_dir = File.expand_path(path)
     end
 
+    # Opal (async pass): the stub answers its full spec from disk, and sync
+    # walkers (SpecSet's TSort ordering, the install path's file_name/remote
+    # reads) reach the delegate chain where no await can sit, so the whole
+    # method_missing chain stays synchronous here.
+    def method_missing(method, *args, &blk)
+      _remote_specification.send(method, *args, &blk)
+    end
+
+    def respond_to_missing?(method, include_all = false)
+      super || _remote_specification.respond_to?(method, include_all)
+    end
+
     def to_yaml
       _remote_specification.to_yaml
+    end
+
+    # Opal (async pass): the stub answers its full spec from disk, and sync
+    # walkers (SpecSet's TSort ordering, the installer) read dependencies
+    # where no await can sit, so the Stub dependency chain bypasses the
+    # (async-compiled) RemoteSpecification memo and reads it locally.
+    def dependencies
+      @dependencies ||= _remote_specification.dependencies
+    end
+
+    def runtime_dependencies
+      dependencies.select(&:runtime?)
     end
 
     # @!group Stub Delegates

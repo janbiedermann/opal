@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: install, specs, cache, temporary
 
 module Bundler
   class CLI::Install
@@ -51,7 +52,7 @@ module Bundler
         Bundler.load.cache(nil, options[:local]) if Bundler.app_cache.exist? && !options["no-cache"] && !Bundler.frozen_bundle?
       end
 
-      Bundler.ui.confirm "Bundle complete! #{dependencies_count_for(definition)}, #{gems_installed_for(definition)}."
+      Bundler.ui.confirm "Bundle complete! #{dependencies_count_for(definition)}, #{gems_installed_for(definition).__await__}."
       Bundler::CLI::Common.output_without_groups_message(:install)
 
       if Bundler.use_system_gems?

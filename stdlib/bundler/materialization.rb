@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: select_best_local_platform_match
 
 module Bundler
   #
@@ -15,8 +16,15 @@ module Bundler
       @locked_platforms = candidates&.map(&:platform)
     end
 
+    # Opal (async pass): the platform match runs materialized_for_installation,
+    # which awaits the remote index, so the specs memo is async. Its warm-memo
+    # readers below read the @specs ivar directly - a call of the async getter
+    # answers a Promise even when the memo is warm, and callers like
+    # SpecSet#missing_specs reach these methods through &:sym, where no await
+    # can sit. The memo warms inside SpecSet#materialize_dependencies' awaited
+    # complete? before any reader runs.
     def complete?
-      specs.any?
+      specs.__await__.any?
     end
 
     def specs
@@ -30,27 +38,29 @@ module Bundler
     end
 
     def dependencies
-      spec = materialized_spec || specs.first
-      overrides = specs.first.overrides if specs.first.is_a?(LazySpecification)
-      Override.rewrite_dependencies(overrides, spec.name, spec.runtime_dependencies).map {|d| [d, platform] }
+      spec = materialized_spec || @specs.first
+      overrides = @specs.first.overrides if @specs.first.is_a?(LazySpecification)
+      # Opal (async pass): a Remote/Stub's runtime_dependencies join the async
+      # quick fetch; join the Promise before rewriting.
+      Override.rewrite_dependencies(overrides, spec.name, spec.runtime_dependencies.__await__).map {|d| [d, platform] }
     end
 
     def materialized_spec
-      specs.reject(&:missing?).first&.materialization
+      @specs.reject(&:missing?).first&.materialization
     end
 
     def completely_missing_specs
-      return [] unless specs.all?(&:missing?)
+      return [] unless @specs.all?(&:missing?)
 
-      specs
+      @specs
     end
 
     def partially_missing_specs
-      specs.select(&:missing?)
+      @specs.select(&:missing?)
     end
 
     def incomplete_specs
-      return [] if complete?
+      return [] if @specs.any?
 
       @candidates || LazySpecification.new(dep.name, nil, nil)
     end

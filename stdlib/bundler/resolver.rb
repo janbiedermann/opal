@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: specs, solve, setup_solver, prepare_dependencies, find_names_to_relax, versions_for, select_all_versions, all_versions_for, all_specs_for, sorted_versions_for, all_versions_memo, filtered_versions_for, filter_invalid_self_dependencies, dependencies_for_package, cached_dependencies_for, base_requirements, to_specs, raise_not_found!, raise_all_versions_filtered_out!, raise_incomplete!, dependency_api_available?, merge
 
 module Bundler
   #
@@ -36,7 +37,7 @@ module Bundler
 
       Bundler.ui.info "Resolving dependencies...", true
 
-      solve_versions(root: root, logger: logger)
+      solve_versions(root: root, logger: logger).__await__
     end
 
     def setup_solver
@@ -45,7 +46,31 @@ module Bundler
 
       @cooldown_skipped_specs = {}
 
-      @all_specs = Hash.new do |specs, name|
+      # Opal: the default-proc memos upstream keeps here run inside Hash#[],
+      # where no await can sit (the spec search and the version lists reach
+      # the network through Source#specs), so the memos are the explicit
+      # *_for methods below over plain hashes.
+      @all_specs = {}
+      @all_versions = {}
+      @sorted_versions = {}
+      @cached_dependencies = {}
+
+      @sorted_versions[root] = [root_version]
+
+      root_dependencies = prepare_dependencies(@requirements, @packages)
+
+      @cached_dependencies[root] = { root_version => root_dependencies }
+
+      logger = Bundler::UI::Shell.new
+      logger.level = debug? ? "debug" : "warn"
+
+      [root, logger]
+    end
+
+    # Opal: Source#specs awaits the remote index, so the search runs in this
+    # async frame and the ||= memo keeps the Index result, never a Promise.
+    def all_specs_for(name)
+      @all_specs[name] ||= begin
         source = source_for(name)
         matches = source.specs.search(name)
 
@@ -56,45 +81,51 @@ module Bundler
           matches = filter_invalid_self_dependencies(matches, name)
         end
 
-        specs[name] = matches.sort_by {|s| [s.version, s.platform.to_s] }
+        matches.sort_by {|s| [s.version, s.platform.to_s] }
       end
+    end
 
-      @all_versions = Hash.new do |candidates, package|
-        candidates[package] = all_versions_for(package)
+    def all_versions_memo(package)
+      @all_versions[package] ||= all_versions_for(package)
+    end
+
+    def sorted_versions_for(package)
+      @sorted_versions[package] ||= filtered_versions_for(package).sort
+    end
+
+    def dependencies_for_package(package)
+      @cached_dependencies[package] ||= {}
+    end
+
+    def cached_dependencies_for(package, version)
+      deps_by_version = dependencies_for_package(package)
+      deps_by_version[version] ||= begin
+        # Opal: an EndpointSpecification's dependencies are local, a
+        # RemoteSpecification's come through the (async) quick fetch.
+        deps = version.dependencies.__await__.reject {|d| d.name == package.name }
+        deps = Override.rewrite_dependencies(@base.overrides, package.name, deps)
+        deps = apply_metadata_overrides(deps, package.name)
+        to_dependency_hash(deps, @packages)
       end
-
-      @sorted_versions = Hash.new do |candidates, package|
-        candidates[package] = filtered_versions_for(package).sort
-      end
-
-      @sorted_versions[root] = [root_version]
-
-      root_dependencies = prepare_dependencies(@requirements, @packages)
-
-      @cached_dependencies = Hash.new do |dependencies, package|
-        dependencies[package] = Hash.new do |versions, version|
-          deps = version.dependencies.reject {|d| d.name == package.name }
-          deps = Override.rewrite_dependencies(@base.overrides, package.name, deps)
-          deps = apply_metadata_overrides(deps, package.name)
-          versions[version] = to_dependency_hash(deps, @packages)
-        end
-      end
-
-      @cached_dependencies[root] = { root_version => root_dependencies }
-
-      logger = Bundler::UI::Shell.new
-      logger.level = debug? ? "debug" : "warn"
-
-      [root, logger]
     end
 
     def solve_versions(root:, logger:)
       solver = Gem::PubGrub::VersionSolver.new(source: self, root: root, strategy: Strategy.new(self), logger: logger)
       result = solver.solve
-      resolved_specs = result.flat_map {|package, version| version.to_specs(package, @most_specific_locked_platform) }
+      # Opal (async pass): Candidate#to_specs joins the async quick fetch for
+      # the spec dependencies, and a flat_map block around it would be an
+      # async arrow flat_map never joins, so this walk is an index loop.
+      resolved_specs = []
+      decisions = result.to_a
+      i = 0
+      while i < decisions.length
+        package, version = decisions[i]
+        i += 1
+        resolved_specs.concat(version.to_specs(package, @most_specific_locked_platform))
+      end
       check_replaced_gems(resolved_specs)
       Override.attach(resolved_specs, @base.overrides)
-      spec_set = SpecSet.new(resolved_specs).specs_with_additional_variants_from(@base.locked_specs)
+      spec_set = SpecSet.new(resolved_specs).specs_with_additional_variants_from(@base.locked_specs).__await__
       @cooldown_skipped = cooldown_skipped_summary(spec_set)
       spec_set
     rescue Gem::PubGrub::SolveFailure => e
@@ -188,15 +219,21 @@ module Bundler
         cause = incompatibility.cause
         incompatibility = cause.incompatibility
 
-        incompatibility.terms.each do |term|
+        # Opal: the all_specs memo read awaits the source index, so the
+        # terms.each block becomes an index loop in this async frame.
+        terms = incompatibility.terms
+        t = 0
+        while t < terms.length
+          term = terms[t]
+          t += 1
           package = term.package
           name = package.name
 
           if base_requirements[name]
             names_to_unlock << name
-          elsif package.ignores_prereleases? && @all_specs[name].any? {|s| s.version.prerelease? }
+          elsif package.ignores_prereleases? && all_specs_for(name).any? {|s| s.version.prerelease? }
             names_to_allow_prereleases_for << name
-          elsif package.prefer_local? && @all_specs[name].any? {|s| !s.is_a?(StubSpecification) }
+          elsif package.prefer_local? && all_specs_for(name).any? {|s| !s.is_a?(StubSpecification) }
             names_to_allow_remote_specs_for << name
           end
 
@@ -221,7 +258,7 @@ module Bundler
     end
 
     def versions_for(package, range = VersionRange.any)
-      range.select_versions(@sorted_versions[package])
+      range.select_versions(sorted_versions_for(package))
     end
 
     def no_versions_incompatibility_for(package, unsatisfied_term)
@@ -235,7 +272,7 @@ module Bundler
         custom_explanation = "the current Bundler version (#{Bundler::VERSION}) does not satisfy #{constraint}"
         extended_explanation = bundler_not_found_message(requirements)
       else
-        specs_matching_other_platforms = filter_matching_specs(@all_specs[name], requirements)
+        specs_matching_other_platforms = filter_matching_specs(all_specs_for(name), requirements)
 
         platforms_explanation = specs_matching_other_platforms.any? ? " for any resolution platforms (#{package.platforms.join(", ")})" : ""
         custom_explanation = "#{constraint} could not be found in #{repository_for(package)}#{platforms_explanation}"
@@ -259,13 +296,21 @@ module Bundler
     end
 
     def incompatibilities_for(package, version)
-      package_deps = @cached_dependencies[package]
-      sorted_versions = @sorted_versions[package]
-      package_deps[version].map do |dep_package, dep_constraint|
+      package_deps = dependencies_for_package(package)
+      sorted_versions = sorted_versions_for(package)
+      # Opal: computing one version's dependencies can await (a
+      # RemoteSpecification's come over the network), and a map block around
+      # it would be an async arrow map never joins, so this walk keeps the
+      # block's body inline in this async frame, as an index loop.
+      self_deps = cached_dependencies_for(package, version).to_a
+      out = []
+      j = 0
+      while j < self_deps.length
+        dep_package, dep_constraint = self_deps[j]
         low = high = sorted_versions.index(version)
 
         # find version low such that all >= low share the same dep
-        while low > 0 && package_deps[sorted_versions[low - 1]][dep_package] == dep_constraint
+        while low > 0 && cached_dependencies_for(package, sorted_versions[low - 1])[dep_package] == dep_constraint
           low -= 1
         end
         low =
@@ -276,7 +321,7 @@ module Bundler
           end
 
         # find version high such that all < high share the same dep
-        while high < sorted_versions.length && package_deps[sorted_versions[high]][dep_package] == dep_constraint
+        while high < sorted_versions.length && cached_dependencies_for(package, sorted_versions[high])[dep_package] == dep_constraint
           high += 1
         end
         high =
@@ -297,13 +342,15 @@ module Bundler
           "current #{dep_package} version is #{dep_constraint.constraint_string}"
         end
 
-        Gem::PubGrub::Incompatibility.new([self_term, dep_term], cause: :dependency, custom_explanation: custom_explanation)
+        out << Gem::PubGrub::Incompatibility.new([self_term, dep_term], cause: :dependency, custom_explanation: custom_explanation)
+        j += 1
       end
+      out
     end
 
     def all_versions_for(package)
       name = package.name
-      results = (@base[name] + filter_specs(@all_specs[name], package)).uniq {|spec| [spec.version.hash, spec.platform, spec.content_address] }
+      results = (@base[name] + filter_specs(all_specs_for(name), package)).uniq {|spec| [spec.version.hash, spec.platform, spec.content_address] }
 
       if name == "bundler" && !bundler_pinned_to_current_version?
         bundler_spec = Gem.loaded_specs["bundler"]
@@ -313,7 +360,16 @@ module Bundler
       locked_requirement = base_requirements[name]
       results = filter_matching_specs(results, locked_requirement) if locked_requirement
 
-      results.group_by(&:version).reduce([]) do |groups, (version, specs)|
+      # Opal: SpecGroup#merge reads #dependencies, which awaits the quick
+      # fetch for a RemoteSpecification, so this walk is an index loop in
+      # this async frame (the reduce block would be an async arrow
+      # Enumerable never joins).
+      groups = []
+      version_groups = results.group_by(&:version).to_a
+      g = 0
+      while g < version_groups.length
+        version, specs = version_groups[g]
+        g += 1
         platform_specs = package.platform_specs(specs)
 
         # If package is a top-level dependency,
@@ -324,34 +380,35 @@ module Bundler
         #   a dependency for a platform specific variant, so it will only need to have a valid version for that platform.
         #
         if package.top_level?
-          next groups if platform_specs.any?(&:empty?)
+          next if platform_specs.any?(&:empty?)
         else
-          next groups if platform_specs.all?(&:empty?)
+          next if platform_specs.all?(&:empty?)
         end
 
         ruby_specs = MatchPlatform.select_best_platform_match(specs, Gem::Platform::RUBY)
         ruby_group = Resolver::SpecGroup.new(ruby_specs)
 
         unless ruby_group.empty?
-          platform_specs.each do |s|
-            ruby_group.merge(Resolver::SpecGroup.new(s))
+          p = 0
+          while p < platform_specs.length
+            ruby_group.merge(Resolver::SpecGroup.new(platform_specs[p]))
+            p += 1
           end
 
           groups << Resolver::Candidate.new(version, group: ruby_group, priority: -1)
-          next groups if package.force_ruby_platform?
+          next if package.force_ruby_platform?
         end
 
         platform_specs = platform_specs.flatten.uniq
         platform_group = Resolver::SpecGroup.new((platform_specs + ruby_specs).uniq)
-        next groups if platform_group == ruby_group
+        next if platform_group == ruby_group
 
         groups << Resolver::Candidate.new(version, group: platform_group, priority: 1)
 
         platform_only_group = Resolver::SpecGroup.new(platform_specs)
         groups << Resolver::Candidate.new(version, group: platform_only_group, priority: 0) unless platform_only_group == platform_group
-
-        groups
       end
+      groups
     end
 
     def source_for(name)
@@ -385,7 +442,7 @@ module Bundler
     def raise_not_found!(package)
       name = package.name
       source = source_for(name)
-      specs = @all_specs[name]
+      specs = all_specs_for(name)
       matching_part = name
       requirement_label = SharedHelpers.pretty_dependency(package.dependency)
       cache_message = begin
@@ -442,7 +499,7 @@ module Bundler
     end
 
     def filtered_versions_for(package)
-      @gem_version_promoter.filter_versions(package, @all_versions[package])
+      @gem_version_promoter.filter_versions(package, all_versions_memo(package))
     end
 
     def raise_all_versions_filtered_out!(package)
@@ -588,9 +645,17 @@ module Bundler
 
     # Ignore versions that depend on themselves incorrectly
     def filter_invalid_self_dependencies(specs, name)
-      specs.reject do |s|
-        s.dependencies.any? {|d| d.name == name && !d.requirement.satisfied_by?(s.version) }
+      # Opal: a RemoteSpecification's dependencies come from the (async)
+      # quick fetch, so the reject block becomes an index loop here.
+      out = []
+      i = 0
+      while i < specs.length
+        s = specs[i]
+        i += 1
+        next if s.dependencies.__await__.any? {|d| d.name == name && !d.requirement.satisfied_by?(s.version) }
+        out << s
       end
+      out
     end
 
     def requirement_satisfied_by?(requirement, spec)
@@ -606,37 +671,52 @@ module Bundler
     end
 
     def prepare_dependencies(requirements, packages)
-      to_dependency_hash(requirements, packages).filter_map do |dep_package, dep_constraint|
+      # Opal: versions_for/select_all_versions read the version memos, which
+      # await the source index, so the filter_map block becomes an index loop
+      # keeping its next-with-value (filter_map skip) semantics inline.
+      out = {}
+      entries = to_dependency_hash(requirements, packages).to_a
+      i = 0
+      while i < entries.length
+        dep_package, dep_constraint = entries[i]
+        i += 1
         name = dep_package.name
 
-        next [dep_package, dep_constraint] if name == "bundler"
-
-        dep_range = dep_constraint.range
-        versions = versions_for(dep_package, dep_range)
-        if versions.empty?
-          if dep_package.ignores_prereleases? || dep_package.prefer_local?
-            @all_versions.delete(dep_package)
-            @sorted_versions.delete(dep_package)
-          end
-          dep_package.consider_prereleases! if dep_package.ignores_prereleases?
-          dep_package.consider_remote_versions! if dep_package.prefer_local?
+        unless name == "bundler"
+          dep_range = dep_constraint.range
           versions = versions_for(dep_package, dep_range)
+          if versions.empty?
+            if dep_package.ignores_prereleases? || dep_package.prefer_local?
+              @all_versions.delete(dep_package)
+              @sorted_versions.delete(dep_package)
+            end
+            dep_package.consider_prereleases! if dep_package.ignores_prereleases?
+            dep_package.consider_remote_versions! if dep_package.prefer_local?
+            versions = versions_for(dep_package, dep_range)
+          end
+
+          if versions.empty? && select_all_versions(dep_package, dep_range).any?
+            raise_all_versions_filtered_out!(dep_package)
+          end
+
+          unless versions.empty?
+            out[dep_package] = dep_constraint
+            next
+          end
+
+          next unless dep_package.current_platform?
+
+          raise_not_found!(dep_package)
+          next
         end
 
-        if versions.empty? && select_all_versions(dep_package, dep_range).any?
-          raise_all_versions_filtered_out!(dep_package)
-        end
-
-        next [dep_package, dep_constraint] unless versions.empty?
-
-        next unless dep_package.current_platform?
-
-        raise_not_found!(dep_package)
-      end.to_h
+        out[dep_package] = dep_constraint
+      end
+      out
     end
 
     def select_all_versions(package, range)
-      range.select_versions(@all_versions[package])
+      range.select_versions(all_versions_memo(package))
     end
 
     def other_specs_matching_message(specs, requirement)

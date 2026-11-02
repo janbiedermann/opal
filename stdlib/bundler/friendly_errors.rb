@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: __await__
 
 module Bundler
   # Opal: two deviations from upstream's file. The `Thor::Error` arms (in
@@ -118,7 +119,11 @@ module Bundler
 
   def self.with_friendly_errors
     FriendlyErrors.enable!
-    yield
+    # Opal (async pass): the wrapped block is adopted async for the command
+    # dispatch (its fetcher calls await); join its Promise here so a rejection
+    # re-raises in this frame, where the rescue shapes it into the friendly
+    # error report and the exit status.
+    yield.__await__
   rescue SignalException
     raise
   rescue Exception => e # rubocop:disable Lint/RescueException

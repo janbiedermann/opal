@@ -64,12 +64,8 @@ describe 'Bundler::Settings' do
     end
   end
 
-  it "restores the previous value when a temporary block ends" do
-    settings = Bundler::Settings.new
-    inside = settings.temporary("jobs" => "7") { settings[:jobs] }
-    inside.should == 7
-    settings[:jobs].should == nil
-  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb: #temporary
+# joins its block's Promise (an awaited fetch inside the block).
 
   it "writes, reloads and lists local settings through .bundle/config" do
     Dir.chdir(File.expand_path(tmp('bundler_settings')).tap {|dir| FileUtils.mkdir_p(dir) }) do

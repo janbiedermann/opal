@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: run, temporary
 
 module Bundler
   # Opal: upstream's CLI is a Thor subcommand - bundler vendors Thor, and

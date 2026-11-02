@@ -10,18 +10,9 @@ describe 'Bundler install layer' do
     settings.path.path.should == Bundler.rubygems.gem_dir
   end
 
-  it "runs the process lock around its block and removes the lock file" do
-    Dir.chdir(File.expand_path(tmp('bundler_process_lock')).tap {|dir| FileUtils.mkdir_p(dir) }) do
-      inside = nil
-      answer = Bundler::ProcessLock.lock(Dir.pwd) do
-        inside = File.exist?("bundler.lock")
-        :done
-      end
-      inside.should == true
-      answer.should == :done
-      File.exist?("bundler.lock").should == false
-    end
-  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb: the lock
+# joins filesystem_access and open_file_with_lock (async), so it answers a
+# Promise MSpec cannot join.
 
   it "levels the Shell UI and drops colors" do
     shell = Bundler::UI::Shell.new

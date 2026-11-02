@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch, attempts, dependency_specs, specs
 
 require_relative "base"
 # Opal: upstream reaches CGI.escape through cgi/escape, falling back to

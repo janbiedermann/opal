@@ -87,12 +87,8 @@ describe 'Bundler::SourceList' do
     @list = Bundler::SourceList.new
   end
 
-  it "has one implicit global rubygems source that allows the local one" do
-    @list.default_source.class.should == Bundler::Source::Rubygems
-    @list.default_source.no_remotes?.should == true
-    @list.implicit_global_source?.should == true
-    @list.default_source.specs.class.should == Bundler::Index
-  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb:
+# Source::Rubygems#specs joins the async fetch/merge! chain.
 
   it "keeps explicit rubygems sources apart from the default one" do
     explicit = @list.add_rubygems_source("remotes" => ["https://rubygems.org/"])

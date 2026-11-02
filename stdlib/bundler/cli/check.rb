@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: check!, missing_specs
 
 module Bundler
   class CLI::Check

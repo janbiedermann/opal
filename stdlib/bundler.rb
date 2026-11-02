@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: setup
 
 # Opal: the port's entry point to Bundler. Upstream reaches for a host
 # RubyGems wrapper (rubygems_ext), FileUtils, Pathname autoloads, an

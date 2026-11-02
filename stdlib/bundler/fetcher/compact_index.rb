@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch, fetch_gem_infos, in_parallel, info, available?, reset!, deq, bind_call
 
 require_relative "base"
 require_relative "../retry"
@@ -101,14 +102,37 @@ module Bundler
         @bundle_worker&.stop
         @bundle_worker = nil # reset it.  Not sure if necessary
         compact_index_client.reset!
-        names.map {|name| compact_index_client.info(name) }
+        # Opal: info awaits the network; an iterator block doing it would
+        # compile to an async arrow whose Promises the iterator drops, so
+        # this drain is an index loop in this frame.
+        out = []
+        i = 0
+        while i < names.length
+          out << compact_index_client.info(names[i])
+          i += 1
+        end
+        out
       end
 
+      # Opal (async pass): the Worker's deq awaits the job function (the
+      # info fetch), so both calls are awaited in this frame; the inputs.map
+      # block of upstream becomes an index loop for the same reason blocks
+      # with awaits are invisible to sync iterators.
       def in_parallel(inputs, &blk)
         func = lambda {|object, _index| blk.call(object) }
         worker = bundle_worker(func)
-        inputs.each {|input| worker.enq(input) }
-        inputs.map { worker.deq }
+        i = 0
+        while i < inputs.length
+          worker.enq(inputs[i])
+          i += 1
+        end
+        out = []
+        i = 0
+        while i < inputs.length
+          out << worker.deq
+          i += 1
+        end
+        out
       end
 
       def bundle_worker(func = nil)

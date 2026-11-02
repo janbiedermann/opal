@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: specs, build_base_requirements, base_requirements
 
 require_relative "package"
 
@@ -111,9 +112,15 @@ module Bundler
         end
       end
 
+      # Opal: a Rubygems source's #specs awaits the remote index, so the
+      # @base.each walk becomes an index loop in this async frame.
       def build_base_requirements
         base_requirements = {}
-        @base.each do |ls|
+        entries = @base.to_a
+        i = 0
+        while i < entries.length
+          ls = entries[i]
+          i += 1
           if ls.source_changed? && ls.source.specs.search(ls.name).empty?
             raise GemNotFound, "Could not find gem '#{ls.name}' in #{ls.source}"
           end

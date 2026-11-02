@@ -1,4 +1,8 @@
 # frozen_string_literal: true
+# await: run, fail_attempt, backoff_sleep
+# backtick_javascript: true
+
+require "promise/v2"
 
 module Bundler
   # General purpose class for retrying code that may fail
@@ -45,7 +49,10 @@ module Bundler
     def run(&block)
       @failed = false
       @current_run += 1
-      @result = block.call
+      # Opal: an adopted block that awaits the network is an async block (a
+      # JS async arrow), so its answer is a Promise; __await__ unwraps it in
+      # this frame, which the awaited #attempt joins.
+      @result = block.call.__await__
     rescue StandardError => e
       fail_attempt(e)
     end
@@ -72,11 +79,19 @@ module Bundler
       jitter_amount = rand * @jitter
       total_delay = delay + jitter_amount
       Bundler.ui.debug "Sleeping for #{total_delay.round(2)} seconds before retry"
-      sleep(total_delay)
+      wait(total_delay)
     end
 
-    def sleep(duration)
-      Kernel.sleep(duration)
+    # Opal: the backoff must not use Kernel#sleep - the blocking node version
+    # stalls the event loop (the very loop the pending fetch of the retry runs
+    # on), and the async Kernel#sleep of stdlib/await.rb is a global
+    # redefinition this file may not assume. The timer is Retry's own: a
+    # PromiseV2 a setTimeout resolves; the awaited #backoff_sleep call in
+    # fail_attempt joins it before the next run.
+    def wait(seconds)
+      prom = PromiseV2.new
+      `setTimeout(#{proc { prom.resolve }}, #{seconds * 1000})`
+      prom
     end
 
     def keep_trying?

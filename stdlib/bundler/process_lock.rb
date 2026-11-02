@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: filesystem_access, open_file_with_lock
 
 module Bundler
   class ProcessLock

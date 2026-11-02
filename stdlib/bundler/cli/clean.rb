@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: clean
 
 module Bundler
   class CLI::Clean

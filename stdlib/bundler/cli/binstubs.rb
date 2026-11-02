@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: specs, generate_standalone_bundler_executable_stubs, generate_bundler_executable_stubs, temporary
 
 module Bundler
   class CLI::Binstubs
@@ -31,11 +32,17 @@ module Bundler
         exit 1
       end
 
-      gems.each do |gem_name|
-        spec = Bundler.definition.specs.find {|s| s.name == gem_name }
+      # Opal: Definition#specs awaits, and the each block cannot join it, so
+      # the set is read once and the walk is an index loop.
+      bundle_specs = Bundler.definition.specs
+      i = 0
+      while i < gems.length
+        gem_name = gems[i]
+        i += 1
+        spec = bundle_specs.find {|s| s.name == gem_name }
         unless spec
           raise GemNotFound, Bundler::CLI::Common.gem_not_found_message(
-            gem_name, Bundler.definition.specs
+            gem_name, bundle_specs
           )
         end
 

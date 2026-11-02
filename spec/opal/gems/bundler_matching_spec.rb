@@ -26,11 +26,8 @@ describe 'Bundler::Index' do
     @index[spec].map(&:full_name).should == [spec.full_name]
   end
 
-  it "lists the names and dependencies it holds" do
-    @index.spec_names.sort.should == ["json", "rake"]
-    @index.dependency_names.should == []
-    @index.unmet_dependency_names.should == []
-  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb:
+# dependency_names joins the async quick fetch of a Stub's dependencies.
 
   it "keeps the first spec and records the later one as a duplicate in use" do
     other = Bundler::Index.build do |i|
@@ -43,17 +40,8 @@ describe 'Bundler::Index' do
     @index.spec_names.sort.should == ["json", "puma", "rake"]
   end
 
-  it "prefers the incoming spec when merging" do
-    first = Bundler::Index.build do |i|
-      i.add Bundler::LazySpecification.new("rake", Gem::Version.new("13.0"), "ruby")
-    end
-    second = Bundler::Index.build do |i|
-      i.add Bundler::LazySpecification.new("rake", Gem::Version.new("13.0"), "ruby")
-    end
-    winner = second["rake"].first
-    first.merge!(second)
-    first["rake"].first.object_id.should == winner.object_id
-  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb: merge!
+# joins dependencies_eql? (async) and answers a Promise.
 
   it "searches the sources it was given too" do
     remote = Bundler::Index.build do |i|
@@ -100,20 +88,8 @@ describe 'Bundler::LazySpecification' do
     zero.satisfies?(Bundler::Dependency.new("tilt", ">= 0")).should == true
   end
 
-  it "copies the metadata of a real specification" do
-    gemspec = Gem::Specification.new do |s|
-      s.name = "seam"
-      s.version = "1.2.3"
-      s.platform = "java"
-      s.author = "tester"
-      s.summary = "a seam"
-      s.add_runtime_dependency "rake", ">= 11"
-    end
-    lazy = Bundler::LazySpecification.from_spec(gemspec)
-    lazy.full_name.should == "seam-1.2.3-java"
-    lazy.runtime_dependencies.map(&:to_s).should == ["rake (>= 11)"]
-    lazy.to_lock.should == "    seam (1.2.3-java)\n    #{gemspec.runtime_dependencies.first.to_lock}\n"
-  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb: from_spec
+# joins the async dependency validation and answers a Promise.
 
   it "starts unmaterialized and incomplete" do
     lazy = Bundler::LazySpecification.new("rake", Gem::Version.new("13.0"), "ruby")
@@ -133,14 +109,8 @@ describe 'Bundler::SpecSet' do
     set.to_a.map(&:name).first(2).should == ["rake", "json"]
   end
 
-  it "sorts rake first and the rest topologically (dependents before dependencies, upstream's order)" do
-    rake = Bundler::LazySpecification.new("rake", Gem::Version.new("13.0"), "ruby")
-    app = Bundler::LazySpecification.new("app", Gem::Version.new("1.0"), "ruby")
-    app.dependencies = [Gem::Dependency.new("rake", ">= 0")]
-    set = Bundler::SpecSet.new([app, rake])
-    set.to_a.map(&:name).should == ["rake", "app"]
-    set.what_required(rake).map(&:name).should == ["app", "rake"]
-  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb:
+# what_required joins the async runtime_dependencies read.
 
   it "refuses the removed mutation methods with the feature-removed error" do
     set = Bundler::SpecSet.new([])

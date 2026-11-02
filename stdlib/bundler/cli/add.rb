@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: install, cache, add, inject, inject_dependencies, perform_bundle_install
 
 # Opal: upstream autoloads Injector from the bundler root; this port resolves
 # requires at compile time, so the file names it here.

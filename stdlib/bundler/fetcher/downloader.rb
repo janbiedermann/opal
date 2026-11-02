@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: request
 
 module Bundler
   class Fetcher
@@ -53,7 +54,10 @@ module Bundler
             # that ConnectionPools adds from its override_headers.
             headers = headers.merge("X-Gemfile-Source" => nil)
           end
-          fetch(new_uri, headers, counter + 1)
+          # Opal: #fetch is async (its #request awaits the async client), so
+          # the recursive tail adopts the Promise; the answer of this frame is
+          # awaited by the async caller.
+          fetch(new_uri, headers, counter + 1).__await__
         # Opal: the shim's name for 416 is the net/http one,
         # HTTPRangeNotSatisfiable, not upstream's HTTPRequestedRangeNotSatisfiable.
         when Gem::Net::HTTPRangeNotSatisfiable
@@ -61,7 +65,7 @@ module Bundler
 
           new_headers = headers.dup
           new_headers.delete("Range")
-          fetch(uri, new_headers)
+          fetch(uri, new_headers).__await__
         when Gem::Net::HTTPRequestEntityTooLarge
           raise FallbackError, response.body
         when Gem::Net::HTTPTooManyRequests

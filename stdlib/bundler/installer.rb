@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-
+# await: run, install, lock, setup_domain!, specs, load_plugins, generate, install_with_worker
 require_relative "worker"
 require_relative "installer/parallel_installer"
 require_relative "installer/standalone"
@@ -145,8 +145,11 @@ module Bundler
 
       if options[:binstubs_cmd] && spec.executables.empty?
         options = {}
+        # Opal: Definition#specs awaits, and the each block cannot join an
+        # awaited read, so the spec set is read once before the walk.
+        bundle_specs = @definition.specs
         Override.rewrite_dependencies(@definition.overrides, spec.name, spec.runtime_dependencies).each do |dep|
-          bins = @definition.specs[dep].first.executables
+          bins = bundle_specs[dep].first.executables
           options[dep.name] = bins unless bins.empty?
         end
         if options.any?
@@ -278,7 +281,7 @@ module Bundler
       # The bundler spec itself is excluded because it comes from the
       # metadata source and never goes through that path.
       @definition.release_resolution_memory! if specs.none? {|s| s.default_gem? && s.source.is_a?(Source::Rubygems) }
-      spec_installations = ParallelInstaller.call(self, specs, jobs, standalone, force, local: local)
+      spec_installations = ParallelInstaller.call(self, specs, jobs, standalone, force, local: local).__await__
       spec_installations.each do |installation|
         post_install_messages[installation.name] = installation.post_install_message if installation.has_post_install_message?
       end

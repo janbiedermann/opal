@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: remote_specs, remote_spec_for, fetch_names, specs_with_retry, fetch_gem_if_possible, fetch_gem, download_gem, cached_gem, rubygems_gem_installer, api_fetchers, api_fetcher?, dependency_api_available?
 
 require "rubygems/user_interaction"
 # Opal: corelib carries no Thread/Mutex until the stdlib thread library is
@@ -157,35 +158,36 @@ module Bundler
       alias_method :to_gemfile, :identifier
 
       def specs
-        @specs ||= begin
-          # remote_specs usually generates a way larger Index than the other
-          # sources, and large_idx.merge! small_idx is way faster than
-          # small_idx.merge! large_idx.
-          index = @allow_remote ? remote_specs.dup : Index.new
+        # Opal: remote_specs awaits the network, so the ||= memo becomes an
+        # explicit memo (a Promise is what ||= would store).
+        return @specs if @specs
+        # remote_specs usually generates a way larger Index than the other
+        # sources, and large_idx.merge! small_idx is way faster than
+        # small_idx.merge! large_idx.
+        index = @allow_remote ? remote_specs.__await__.dup : Index.new
 
-          # Snapshot per-version `created_at` from the remote info before installed
-          # / cached specs overwrite the EndpointSpecification objects that carry
-          # it. The cooldown filter consults `created_at` on every candidate, so
-          # local stubs need the published date back-filled to participate.
-          remote_created_at = collect_remote_created_at(index)
+        # Snapshot per-version `created_at` from the remote info before installed
+        # / cached specs overwrite the EndpointSpecification objects that carry
+        # it. The cooldown filter consults `created_at` on every candidate, so
+        # local stubs need the published date back-filled to participate.
+        remote_created_at = collect_remote_created_at(index)
 
-          index.merge!(cached_specs) if @allow_cached
-          index.merge!(installed_specs) if @allow_local
+        index.merge!(cached_specs).__await__ if @allow_cached
+        index.merge!(installed_specs).__await__ if @allow_local
 
-          if @allow_local
-            if @prefer_local
-              index.merge!(default_specs)
-            else
-              # complete with default specs, only if not already available in the
-              # index through remote, cached, or installed specs
-              index.use(default_specs)
-            end
+        if @allow_local
+          if @prefer_local
+            index.merge!(default_specs)
+          else
+            # complete with default specs, only if not already available in the
+            # index through remote, cached, or installed specs
+            index.use(default_specs)
           end
-
-          backfill_created_at(index, remote_created_at) unless remote_created_at.empty?
-
-          index
         end
+
+        backfill_created_at(index, remote_created_at) unless remote_created_at.empty?
+
+        @specs = index
       end
 
       def download(spec, options = {})
@@ -284,7 +286,8 @@ module Bundler
 
       def spec_names
         if dependency_api_available?
-          remote_specs.spec_names
+          # Opal: remote_specs is an async memo (the quick fetch); join it.
+          remote_specs.__await__.spec_names
         else
           []
         end
@@ -292,7 +295,8 @@ module Bundler
 
       def unmet_deps
         if dependency_api_available?
-          remote_specs.unmet_dependency_names
+          # Opal: remote_specs is an async memo (the quick fetch); join it.
+          remote_specs.__await__.unmet_dependency_names
         else
           []
         end
@@ -313,12 +317,14 @@ module Bundler
       def double_check_for(unmet_dependency_names)
         return unless dependency_api_available?
 
-        unmet_dependency_names = unmet_dependency_names.call
+        # Opal: the names come from an await-aware supplier (a Promise from an
+        # async block); read it through __await__ before walking.
+        unmet_dependency_names = unmet_dependency_names.call.__await__
         unless unmet_dependency_names.nil?
           if api_fetchers.size <= 1
             # can't do this when there are multiple fetchers because then we might not fetch from _all_
             # of them
-            unmet_dependency_names -= remote_specs.spec_names # avoid re-fetching things we've already gotten
+            unmet_dependency_names -= remote_specs.__await__.spec_names # avoid re-fetching things we've already gotten
           end
           return if unmet_dependency_names.empty?
         end
@@ -327,15 +333,22 @@ module Bundler
 
         fetch_names(api_fetchers, unmet_dependency_names, remote_specs)
 
-        specs.use remote_specs
+        specs.__await__.use(remote_specs)
       end
 
       def dependency_names_to_double_check
         names = []
-        remote_specs.each do |spec|
+        # Opal (async pass): a Stub/Remote's runtime_dependencies join the async
+        # quick fetch, and an each block around that await would be an async
+        # arrow Kernel#each drops, so this walk is an index loop.
+        entries = remote_specs.to_a
+        i = 0
+        while i < entries.length
+          spec = entries[i]
+          i += 1
           case spec
           when EndpointSpecification, Gem::Specification, StubSpecification, LazySpecification
-            names.concat(spec.runtime_dependencies.map(&:name))
+            names.concat(spec.runtime_dependencies.__await__.map(&:name))
           when RemoteSpecification # from the full index
             return nil
           else
@@ -436,39 +449,54 @@ module Bundler
         end
       end
 
+      # Opal (async pass): Fetcher#api_fetcher? joins the fetcher's async
+      # availability probe (the compact-index check reaches the network), and
+      # a select block around that join would be an async arrow Kernel#select
+      # drops, so this walk is an index loop.
       def api_fetchers
-        fetchers.select(&:api_fetcher?)
+        all = fetchers
+        out = []
+        i = 0
+        while i < all.length
+          out << all[i] if all[i].api_fetcher?
+          i += 1
+        end
+        out
       end
 
+      # Opal (async pass): the fetch awaits the network, so the mutex-wrapped
+      # Index.build shape (whose block's Promise an unawaited yield would drop)
+      # becomes the same walk inline, in this async frame.
       def remote_specs
-        @remote_specs ||= @remote_specs_mutex.synchronize do
-          @remote_specs ||= Index.build do |idx|
-            index_fetchers = fetchers - api_fetchers
+        return @remote_specs if @remote_specs
 
-            if index_fetchers.empty?
-              fetch_names(api_fetchers, dependency_names, idx)
-            else
-              fetch_names(fetchers, nil, idx)
-            end
-          end
+        index = Index.new
+        index_fetchers = fetchers - api_fetchers
+
+        if index_fetchers.empty?
+          fetch_names(api_fetchers, dependency_names, index)
+        else
+          fetch_names(fetchers, nil, index)
         end
+        @remote_specs = index
       end
 
       # Looks up a single spec in the remote sources, fetching only its own
       # name when the full remote index is not already materialized.
       def remote_spec_for(spec)
-        @remote_spec_for_mutex.synchronize do
-          return remote_specs.search(spec).first if @remote_specs || api_fetchers.empty?
+        return remote_specs.search(spec).first if @remote_specs || api_fetchers.empty?
 
-          index = Index.build do |idx|
-            fetch_names(api_fetchers, [spec.name], idx)
-          end
-          index.search(spec).first
-        end
+        index = Index.new
+        fetch_names(api_fetchers, [spec.name], index)
+        index.search(spec).first
       end
 
+      # Opal: specs_with_retry awaits the fetchers, so the each block (with
+      # its network walk) becomes an index loop in this frame.
       def fetch_names(fetchers, dependency_names, index)
-        fetchers.each do |f|
+        i = 0
+        while i < fetchers.length
+          f = fetchers[i]
           if dependency_names
             Bundler.ui.info "Fetching gem metadata from #{URICredentialsFilter.credential_filtered_uri(f.uri)}", Bundler.ui.debug?
             index.use f.specs_with_retry(dependency_names, self)
@@ -477,14 +505,17 @@ module Bundler
             Bundler.ui.info "Fetching source index from #{URICredentialsFilter.credential_filtered_uri(f.uri)}"
             index.use f.specs_with_retry(nil, self)
           end
+          i += 1
         end
       end
 
+      # Opal: refetch_gem is async (its fetches await), so the ||-expression
+      # reads it through __await__.
       def fetch_gem_if_possible(spec, previous_spec = nil)
         if spec.remote
           fetch_gem(spec, previous_spec)
         else
-          cached_gem(spec) || refetch_gem(spec, previous_spec)
+          cached_gem(spec) || refetch_gem(spec, previous_spec).__await__
         end
       end
 
@@ -627,28 +658,34 @@ module Bundler
       # until a thread finishes downloading a gem, leaving the other threads waiting
       # doing nothing.
       def rubygems_gem_installer(spec, options)
-        @gem_installers_mutex.synchronize { @gem_installers[spec.name] } || begin
-          path = fetch_gem_if_possible(spec, options[:previous_spec])
-          raise GemNotFound, "Could not find #{spec.file_name} for installation" unless path
+        # Opal (async pass): fetch_gem_if_possible awaits the download, so
+        # the fetch moves out of the synchronize-||-begin shape (an awaited
+        # call in that block form would hide the memo assign); the memo hash
+        # keeps its mutex on the fast path and the store.
+        installer = @gem_installers_mutex.synchronize { @gem_installers[spec.name] }
+        return installer if installer
 
-          REQUIRE_MUTEX.synchronize { require_relative "../rubygems_gem_installer" }
+        path = fetch_gem_if_possible(spec, options[:previous_spec])
+        raise GemNotFound, "Could not find #{spec.file_name} for installation" unless path
 
-          installer = Bundler::RubyGemsGemInstaller.at(
-            path,
-            content_address: (spec.content_address if Gem::ContentAddress.content_addressed?(spec, validate_ruby_abi: false)),
-            security_policy: Bundler.rubygems.security_policies[Bundler.settings["trust-policy"]],
-            install_dir: rubygems_dir.to_s,
-            bin_dir: Bundler.system_bindir.to_s,
-            ignore_dependencies: true,
-            wrappers: true,
-            env_shebang: true,
-            build_args: options[:build_args],
-            bundler_extension_cache_path: extension_cache_path(spec),
-            build_extension: Bundler.settings[:no_build_extension] ? false : nil,
-            install_plugin: Bundler.settings[:no_install_plugin] ? false : nil
-          )
-          @gem_installers_mutex.synchronize { @gem_installers[spec.name] ||= installer }
-        end
+        REQUIRE_MUTEX.synchronize { require_relative "../rubygems_gem_installer" }
+
+        installer = Bundler::RubyGemsGemInstaller.at(
+          path,
+          content_address: (spec.content_address if Gem::ContentAddress.content_addressed?(spec, validate_ruby_abi: false)),
+          security_policy: Bundler.rubygems.security_policies[Bundler.settings["trust-policy"]],
+          install_dir: rubygems_dir.to_s,
+          bin_dir: Bundler.system_bindir.to_s,
+          ignore_dependencies: true,
+          wrappers: true,
+          env_shebang: true,
+          build_args: options[:build_args],
+          bundler_extension_cache_path: extension_cache_path(spec),
+          build_extension: Bundler.settings[:no_build_extension] ? false : nil,
+          install_plugin: Bundler.settings[:no_install_plugin] ? false : nil
+        )
+        @gem_installers_mutex.synchronize { @gem_installers[spec.name] ||= installer }
+        installer
       end
     end
   end

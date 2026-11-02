@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: all_requirements
 
 module Bundler
   class SourceMap
@@ -24,9 +25,20 @@ module Bundler
         excluded_sources.include?(source)
       end
 
-      unmet_deps = explicit_sources.map do |source|
+      unmet_deps = []
+      # Opal (async pass): a source's spec_names/unmet_deps join its async
+      # specs memo, and a map block around that await would be an async
+      # arrow Kernel#map drops, so this walk is an index loop.
+      i = 0
+      while i < explicit_sources.length
+        source = explicit_sources[i]
+        i += 1
         source.add_dependency_names(replacement_names)
-        (source.spec_names - pinned_spec_names).each do |indirect_dependency_name|
+        names = source.spec_names.__await__ - pinned_spec_names
+        j = 0
+        while j < names.length
+          indirect_dependency_name = names[j]
+          j += 1
           previous_source = requirements[indirect_dependency_name]
           if previous_source.nil?
             requirements[indirect_dependency_name] = source
@@ -40,7 +52,7 @@ module Bundler
           end
         end
 
-        source.unmet_deps
+        unmet_deps << source.unmet_deps.__await__
       end
 
       sources.default_source.add_dependency_names(unmet_deps.flatten + replacement_names - requirements.keys)

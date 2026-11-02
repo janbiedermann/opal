@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: setup
 
 require_relative "shared_helpers"
 
@@ -18,7 +19,21 @@ if Bundler::SharedHelpers.in_bundle?
   Bundler.auto_install
 
   begin
-    Bundler.ui.silence { Bundler.setup }
+    # Opal (async pass): Bundler.setup joins the async resolver (whose
+    # "Resolving dependencies..." report must stay silenced) and answers its
+    # Promise to the require of this file (Opal.load_normalized chains an
+    # async module body - that is how exe/ruby's -r queue items join it).
+    # The UI silence wrapper is a sync frame (bundler/ui/shell.rb), so the
+    # level switches around the joined read here (the pattern of
+    # bundler/cli/show.rb#run).
+    ui = Bundler.ui
+    old_level = ui.level
+    ui.level = "silent"
+    begin
+      Bundler.setup
+    ensure
+      ui.level = old_level
+    end
   rescue Bundler::BundlerError => e
     Bundler.ui.error e.message
     Bundler.ui.warn e.backtrace.join("\n") if ENV["DEBUG"]

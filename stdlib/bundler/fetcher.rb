@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch, attempts, specs, available?, fetchers, api_fetcher?, fetch_specs
 
 # Opal: upstream vendors net-http, timeout and secure_random here. The port
 # loads the gem side's Net shim and its timeouts through rubygems/remote_fetcher
@@ -278,16 +279,43 @@ module Bundler
       end
     end
 
+    # Opal: available? awaits the network (the compact index HEAD probe),
+    # so the map/drop_while blocks - which would compile to async arrows the
+    # sync iterators drop - become an index loop in this frame.
     def fetchers
-      @fetchers ||= available_fetchers.map {|f| f.new(downloader, @remote, uri, gem_remote_fetcher) }.drop_while {|f| !f.available? }
+      return @fetchers if defined?(@fetchers) && @fetchers
+
+      all = available_fetchers.map {|f| f.new(downloader, @remote, uri, gem_remote_fetcher) }
+      i = 0
+      while i < all.length && !all[i].available?
+        i += 1
+      end
+      @fetchers = all[i..-1] || []
     end
 
+    # Opal (async pass): #fetchers answers the availability probes (the
+    # compact-index check reaches the network) and #api_fetcher? joins the
+    # fetchers memo, so these walks are index loops - reject!/select blocks
+    # around those joins would compile to async arrows the sync iterators
+    # drop. The walk mutates the @fetchers memo the way reject! and the
+    # delete_at loop did.
     def fetch_specs(gem_names)
-      fetchers.reject!(&:api_fetcher?) unless gem_names
-      fetchers.reject! do |f|
-        specs = f.specs(gem_names)
+      all = fetchers
+      unless gem_names
+        i = 0
+        while i < all.length
+          if all[i].api_fetcher?
+            all.delete_at(i)
+          else
+            i += 1
+          end
+        end
+      end
+      i = 0
+      while i < all.length
+        specs = all[i].specs(gem_names)
         return specs if specs
-        true
+        all.delete_at(i)
       end
       []
     end

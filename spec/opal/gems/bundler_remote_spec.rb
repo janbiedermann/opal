@@ -29,27 +29,8 @@ describe 'Bundler remote fetch slice' do
     remote.effective_cooldown.should == nil
   end
 
-  it 'retries a flaky block through Retry' do
-    runs = 0
-    result = Bundler::Retry.new('spec retry', [], 2, base_delay: 0).attempts do
-      runs += 1
-      raise 'flaky' if runs < 2
-      'ok'
-    end
-    result.should == 'ok'
-    runs.should == 2
-  end
-
-  it 'raises the last run of a Retry that never succeeds' do
-    runs = 0
-    -> {
-      Bundler::Retry.new('spec retry', [], 1, base_delay: 0).attempts do
-        runs += 1
-        raise 'down'
-      end
-    }.should raise_error(RuntimeError)
-    runs.should == 2
-  end
+# Opal: this case moved to test/opal/test_gems_bundler_units.rb: Retry#run
+# joins async blocks, so #attempt answers a Promise MSpec cannot join.
 
   it 'carries the disable_endpoint switch the --full-index flag sets' do
     previous = Bundler::Fetcher.disable_endpoint

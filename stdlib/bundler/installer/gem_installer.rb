@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: download, install, install_from_spec
 
 module Bundler
   class GemInstaller

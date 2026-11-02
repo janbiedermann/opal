@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: resolve, add_sources, generate!
 
 module Bundler
   class LockfileGenerator
@@ -18,7 +19,7 @@ module Bundler
     end
 
     def generate!
-      add_sources
+      add_sources.__await__
       add_platforms
       add_dependencies
       add_content_addresses
@@ -32,15 +33,23 @@ module Bundler
     private
 
     def add_sources
-      definition.sources.lock_sources.each_with_index do |source, idx|
+      # Opal (async pass): Definition#resolve joins the remote index, and an
+      # each_with_index block around that await would be an async arrow the
+      # iterator drops, so this walk is an index loop in this async frame.
+      resolved = definition.resolve
+      sources = definition.sources.lock_sources
+      idx = 0
+      while idx < sources.length
+        source = sources[idx]
         @out += "\n" unless idx.zero?
 
         # Add the source header
         @out += source.to_lock
 
         # Find all specs for this source
-        specs = definition.resolve.select {|s| source.can_lock?(s) }
+        specs = resolved.select {|s| source.can_lock?(s) }
         add_specs(specs)
+        idx += 1
       end
     end
 
