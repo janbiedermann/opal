@@ -89,7 +89,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is
   one minified Node program - `tasks/lsp/bundle.mjs`
   inlines the static ESM graph (server + parser + Compiler + the two bake
-  payloads) with `lib/opal/compiler/builder/esm_linker.mjs`, then terser.
+  payloads) with `lib/opal/compiler/builder/js_linker.mjs`, then terser.
   Its stdio transport is byte-exact (`fs.readSync` into raw bytes,
   `TextDecoder('utf-8')` per body, `Buffer.byteLength` on write — LSP
   counts UTF-8 bytes while JS strings are UTF-16). LSP positions and
@@ -100,7 +100,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   would block the loop piping the frames); `LSP_EXE=<entry>` points that
   45-case parity suite at another server entry (the black-box scoreboard of
   the port), `--check DIR` runs the parse gate headless.
-  esm_linker traps that cost a debugging cycle: a `node:` builtin must be
+  js_linker traps that cost a debugging cycle: a `node:` builtin must be
   imported by name (a default import resolves to the missing `.default` of
   the CJS exports -> undefined), the entry .mjs must carry no shebang (it
   lands inside a module body and terser chokes), and the bundles minify
@@ -519,12 +519,46 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   relocatable anyway. The pattern for JS the bundle needs: keep the module
   CommonJS with built-in requires only, embed its source as a Ruby constant
   (builder.buildStr input is COMPILED AS RUBY - `Opal.x = ...` becomes a
-  Ruby setter call and dies; use `NAME = "<json>"` like the ws bundle's
-  `WS_SOURCE`) and run it
+  Ruby setter call and dies; use `NAME = "<json>"`) and run it
   through `new Function("require", "module", "exports", src)` - the scope's
-  require still answers built-ins inside. That is how the vendored
-  `ws` (stdlib/dependencies/ws, ws_source.rb) loads; `new Function` and
-  eval'd Workers are unrestricted in a SEA.
+  require still answers built-ins inside; `new Function` and
+  eval'd Workers are unrestricted in a SEA. (That is how the vendored `ws`
+  used to load, as the ws_source.rb string constant; it is now the npm
+  package under stdlib/dependencies/ws - see the next bullet.)
+ - Vendored npm JavaScript dependencies live in `stdlib/dependencies/` as
+   the npm package itself (ws: `stdlib/dependencies/ws`, documented by the
+   README_OPAL.md there). A literal `require "x.js"`/`"x.mjs"`/`"x.cjs"`
+   makes the builder's `js_linker` link the entry's whole JavaScript
+   dependency graph into the program as one IIFE - and only the graph
+   files. A `.mjs` with import/export syntax (or a `.cjs`, or a `.js`/
+   `.mjs` with `module.exports`/`exports.` markers) is a link entry; its
+   `module.exports`/namespace lands in `Opal.esm["<name as required>"]`
+   (extension kept for the CJS shape - `Opal.normalize` collapses
+   `"./name.js"` to the very name a Ruby `require 'name'` asks with). A
+   marker-free `.js` (Opal's own runtime files, a gem's compiled tree)
+   still splices verbatim. node builtins (bare or `node:`) become
+   `process.getBuiltinModule`; an unresolvable optional native
+   (`bufferutil`, `utf-8-validate`) stays a dynamic `require()` against a
+   `__nativeRequire` seam; CJS cycles carry node's partial-exports
+   semantics, a pure-ESM import cycle is a LinkError. Literal requires
+   still splice into EVERY build (a Ruby `if OPAL_PLATFORM == "node"`
+   guard does not stop that - separate pending improvement), so what
+   keeps browser loads (`-R chrome`/`-R firefox`) alive is the guard
+   *inside* `ws/index.js`: the whole npm body sits in
+   `if (typeof Opal === "object" && typeof Opal.platform === "object" &&
+   Opal.platform.name === "node")`, and on a browser the guarded entry
+   body never runs, so the graph's lazy `__require` calls never fire.
+   `OPAL_PLATFORM` is the platform *name* (node/chrome/firefox...), set
+   in `opal/runtime/platform_support.js`. The only consumer,
+   `stdlib/net/http/server/backend.rb`, carries the guarded require and
+   reads `Opal.esm["dependencies/ws/index.js"]` (`ws_library` raises
+   NotImplementedError when the entry body never ran). drillSources()
+   embeds the package into the drill payload (the walk takes
+   `.rb/.mjs/.cjs/.js`, skips `node_modules`, and prunes
+   test/benchmark/doc/example/browser directories under
+   `stdlib/dependencies/` only - never part of a required graph); the
+   unpack key is the payload's own sha256, so a rebuilt drill gets a
+   fresh `sources-<key>` directory.
 - The gem port (the ported gems, `stdlib/rubygems/`) requires its files eagerly - no
   `autoload` - so a compiled bundle can carry them; `tasks/ruby/bundle.mjs`
   bundles `stdlib/rubygems.rb` into `exe/ruby` (1.4MB -> 2.06MB as the port grew) and
