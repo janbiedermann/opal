@@ -46,6 +46,24 @@ const NODE_FILES = [
   "opal/test_yaml.rb",
 ];
 
+// The async gem suites (test/opal/test_gems_*): they run rubygems over the
+// async Net::HTTP::Client against the in-process fixture server of
+// test/gems_http_fixture.rb. A server is a node capability, so this batch
+// runs on nodejs only. It needs the real optparse/timeout/tempfile/rubygems
+// (rubygems itself reads them), so it does not take the STUBS list - only
+// mutex_m and monitor, which minitest wants stubbed.
+const GEMS_FILES = [
+  "opal/test_gems_remote_fetcher.rb",
+  "opal/test_gems_remote_source.rb",
+  "opal/test_gems_source.rb",
+  "opal/test_gems_compact_index_client.rb",
+  "opal/test_gems_resolver.rb",
+  "opal/test_gems_dependency_installer.rb",
+  "opal/test_gems_pub_grub.rb",
+];
+
+const GEMS_STUBS = ["mutex_m", "monitor"].map((s) => `-s${s}`);
+
 export function writeRunner(filename, files, env) {
   const seed = randomSeed(env);
   mkdirSync(join(ROOT, "tmp"), { recursive: true });
@@ -57,24 +75,42 @@ export function writeRunner(filename, files, env) {
 `);
 }
 
-// The test/opal minitests, on a platform.
+// The test/opal minitests, on a platform. The gem batch (GEMS_FILES) runs
+// as a second pass with its own stubs, and only where a platform can run
+// an HTTP server (nodejs).
 export async function minitestCruby(platform = "nodejs", env = process.env) {
   let files;
+  let gemsFiles = [];
   let includes;
   if (env.FILES) {
     // paths relative to the project root; unfiltered (the filters in
     // test/opal/unsupported_and_bugs.rb reopen classes of all the tests)
-    files = ["test/unit", ...glob(env.FILES)];
+    const all = glob(env.FILES);
+    gemsFiles = all.filter((f) => /(^|\/)test_gems_[a-z_]+\.rb$/.test(f));
+    files = all.filter((f) => !gemsFiles.includes(f));
     includes = ["-Itmp", "-I."];
   } else {
     files = [...OPAL_FILES];
+    gemsFiles = platform === "nodejs" ? [...GEMS_FILES] : [];
     includes = [];
   }
-  const filename = `tmp/minitest_cruby_${platform}.rb`;
-  return withHttpServer(() => {
-    writeRunner(filename, files, env);
-    return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...includes, ...STUBS, `-R${platform}`, "-Dwarning", "-A", "--enable-source-location", filename], { env });
+  let status = 0;
+  status |= await withHttpServer(async () => {
+    if (files.length) {
+      const filename = `tmp/minitest_cruby_${platform}.rb`;
+      writeRunner(filename, files, env);
+      return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...includes, ...STUBS, `-R${platform}`, "-Dwarning", "-A", "--enable-source-location", filename], { env });
+    }
+    return 0;
   });
+  if (gemsFiles.length) {
+    const filename = `tmp/minitest_gems_${platform}.rb`;
+    status |= await withHttpServer(async () => {
+      writeRunner(filename, ["test/unit", ...gemsFiles], env);
+      return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...includes, ...GEMS_STUBS, `-R${platform}`, "-Dwarning", "-A", "--enable-source-location", filename], { env });
+    });
+  }
+  return status;
 }
 
 // The Node.js integration tests (test/opal).
