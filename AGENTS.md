@@ -519,10 +519,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   relocatable anyway. The pattern for JS the bundle needs: keep the module
   CommonJS with built-in requires only, embed its source as a Ruby constant
   (builder.buildStr input is COMPILED AS RUBY - `Opal.x = ...` becomes a
-  Ruby setter call and dies; use `NAME = "<json>"` like OPAL_HTTP_TRANSPORT) and run it
+  Ruby setter call and dies; use `NAME = "<json>"` like the ws bundle's
+  `WS_SOURCE`) and run it
   through `new Function("require", "module", "exports", src)` - the scope's
-  require still answers built-ins inside. That is how the HTTP transport
-  (lib/opal/gems/http.cjs, OPAL_HTTP_TRANSPORT) loads; `new Function` and
+  require still answers built-ins inside. That is how the vendored
+  `ws` (stdlib/dependencies/ws, ws_source.rb) loads; `new Function` and
   eval'd Workers are unrestricted in a SEA.
 - The gem port (the ported gems, `stdlib/rubygems/`) requires its files eagerly - no
   `autoload` - so a compiled bundle can carry them; `tasks/ruby/bundle.mjs`
@@ -620,12 +621,37 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   Opal's `Process.kill(self, :INT)` raises a bare `Interrupt` *without*
   running installed `Signal.trap` handlers, so IRB's SIGINT flows
   (`signal_handle`) need Ruby-level dispatch where the signal would unwind.
+- The async pass (`# await: <names>` magic comment, or the compiler option
+  `await:`): the poison wraps same-named *call sites* in JS `await`; a block
+  that joins passed to a sync iterator (each/map/select/reject/loop, TSort,
+  `&:sym`, MSpec's assert_raise) compiles to an async arrow the iterator
+  never joins - the body is silently dropped, so rewrite such walks as index
+  loops. The detached-Promise failure class: a sync frame calling an async
+  def discards its Promise (silent missing work); `__await__`/`.await` joins
+  at the boundary, an async def that raises answers a rejection (a Ruby
+  rescue inside an async def catches awaited rejections), and an async def
+  without any await still answers plain values fine.
+- MSpec cannot await, so async-facing specs live as minitest under
+  `test/opal` with `# await: *await*` + `require "await"` (the poison joins
+  every `.await`, the vendored minitest chains examples through
+  `run_one_method(...).await`); read expected rejections through
+  begin/rescue in the test body, not assert_raise with an awaiting block
+  (dropped async arrow). `test/opal/unsupported_and_bugs.rb` carries the
+  retired filters.
+- The Firefox BiDi runner (bidi_interface.mjs) kills the session only on
+  `log.entryAdded` type "javascript" entries carrying a `stackTrace`:
+  Firefox logs CORS-blocked fetches as such entries *without* one, and a
+  program that handles the fetch rejection must keep running.
+- Keep `# backtick_javascript: true` wherever backticks remain after a JS
+  port (open-uri's `Meta#last_modified` still uses `Date.parse(...)`):
+  without the comment a backtick body runs through sh at *run* time and the
+  test spawns a shell instead of evaluating JS.
 - `exe/gem` is `tasks/gem.mjs` (bundle in `tasks/gem/bundle.mjs`, single-file
   executable in `tasks/gem_exe.mjs` and `tasks/sea_exe.mjs`, which both `*_exe`
   tasks share): opal, opal/full, thread and rubygems at boot, opal-parser
-  requirable, and the `OPAL_HTTP_TRANSPORT` constant - the CommonJS source of
-  `lib/opal/gems/http.cjs`, which `Gem::HTTPTransport` runs through
-  `new Function` - so the exe fetches with no tree beside it and bakes no
+  requirable, and its fetches run on `Net::HTTP::Client` over the platform
+  seam (`Opal.platform.http_request`) - so the exe fetches with no tree beside
+  it and bakes no
   checkout path: every exe is relocatable (pinned by bundle-shape cases
   in `cli.test.mjs`, `ruby_exe.test.mjs` and `bundler_cli.test.mjs`). No
   bundle bakes a path now: `tasks/{ruby,bundler}/bundle.mjs` stamp
