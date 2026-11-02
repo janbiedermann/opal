@@ -1,10 +1,27 @@
 # frozen_string_literal: true
 # backtick_javascript: true
+# await: __await__
 
 # Copied from https://raw.githubusercontent.com/ruby/ruby/373babeaac8c3e663e1ded74a9f06ac94a671ed9/lib/open-uri.rb
+#
+# Opal (async pass): the transport half of upstream (the Net::HTTP fetch,
+# the redirect loop and the Tempfile/StringIO buffering of the response) is
+# replaced by Net::HTTP::Client with redirects: :follow, so the whole
+# URI-facing surface is async. The Promise reads as a value in await-capable
+# files (docs/async.md) and travels as a PromiseV2 elsewhere:
+#
+#   open("http://example.com/x") {|io| io.read }.await  # => the block's value
+#   open("http://example.com/x").await                 # => the Meta IO
+#   URI.parse(url).read.await                          # => the Meta string
+#
+# Kernel#open keeps its synchronous shape for file names: only a URI
+# answers a Promise (the one from OpenURI.open_uri). The XMLHttpRequest
+# emulation this port carried for node - one node subprocess per request -
+# is gone with the client's platform seam (Opal.platform.http_request).
 
 require 'stringio'
-require 'corelib/array/pack'
+require 'uri'
+require 'net/http'
 
 module Kernel
   private
@@ -31,6 +48,9 @@ module Kernel
   # ftp://. In these cases, the opened file object is extended by OpenURI::Meta.
   def open(name, *rest, &block) # :doc:
     if name.respond_to?(:to_str) && %r{\A[A-Za-z][A-Za-z0-9+\-\.]*://} =~ name
+      # Opal (async pass): open_uri joins the async client and answers a
+      # PromiseV2 of the IO (and joins an awaiting block); this wrapper
+      # stays a sync frame, so the file branch below is untouched.
       OpenURI.open_uri(name, *rest, &block)
     else
       open_uri_original_open(name, *rest, &block)
@@ -96,459 +116,18 @@ end
 
 module OpenURI
 
-  %x{
-  if (["graalnodejs", "node"].includes(Opal.platform.name)) {
-  const Url = Opal.platform.modules.url;
-  const fs = Opal.platform.modules.fs;
-  const child_process = Opal.platform.modules.child_process;
-  const os = Opal.platform.modules.os;
-  const path = Opal.platform.modules.path;
-  const DEFAULT_MAX_BUFFER = 1000 * 1000 * 100;
-
-  Opal.global.XMLHttpRequest = function () {
-    /** originally taken from https://github.com/Mogztter/unxhr, modified */
-    /**
-     * Wrapper for built-in http.js to emulate the browser XMLHttpRequest object.
-     *
-     * This can be used with JS designed for browsers to improve reuse of code and
-     * allow the use of existing libraries.
-     *
-     * Usage: include("XMLHttpRequest.js") and use XMLHttpRequest per W3C specs.
-     *
-     * @author Dan DeFelippi <dan@driverdan.com>
-     * @contributor David Ellis <d.f.ellis@ieee.org>
-     * @contributor Guillaume Grossetie <ggrossetie@yuzutech.fr>
-     * @contributor David Jencks <djencks@apache.org>
-     * @license MIT
-     */
-
-    const request_runner_js = `import * as http from "node:http";
-import * as https from "node:https";
-import * as buffermod from "node:buffer";
-const Buffer = buffermod.Buffer;
-
-
-function doRequest (options, data) {
-  const { ssl, requestOptions } = options
-  if (data && requestOptions.headers) {
-    requestOptions.headers['Content-Length'] = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(data)
-  }
-  return new Promise((resolve, reject) => {
-    let responseText = ''
-    const responseBinary = []
-    const httpRequest = ssl ? https.request : http.request
-    const req = httpRequest(requestOptions, function (response) {
-      response.on('data', function (chunk) {
-        responseBinary.push(chunk)
-      })
-      response.on('end', function () {
-        const result = {
-          error: null,
-          data: { statusCode: response.statusCode, headers: response.headers }
-        }
-        result.data.binary = Buffer.concat(responseBinary)
-        resolve(result)
-      })
-      response.on('error', function (error) {
-        reject(error)
-      })
-    }).on('error', function (error) {
-      reject(error)
-    })
-    if (data) {
-      req.write(data)
-    }
-    req.end()
-  })
-}
-
-(async () => {
-  try {
-    let data
-    const args = process.argv.slice(2)
-    const options = {}
-    for (let j = 0; j < args.length; j++) {
-      const arg = args[j]
-      if (arg.startsWith('--ssl=')) {
-        options.ssl = arg.slice('--ssl='.length) === 'true'
-      } else if (arg.startsWith('--request-options=')) {
-        options.requestOptions = JSON.parse(arg.slice('--request-options='.length))
-      }
-    }
-    if (process.stdin.isTTY) {
-      // Even though executed by name, the first argument is still "node",
-      // the second the script name. The third is the string we want.
-      data = Buffer.from(process.argv[2] || '', 'binary')
-      // There will be a trailing newline from the user hitting enter. Get rid of it.
-      data = data.replace(/\\\\n$/, '')
-      const result = await doRequest(options, data)
-      console.log(JSON.stringify(result))
-    } else {
-      // Accepting piped content. E.g.:
-      // echo "pass in this string as input" | ./example-script
-      data = ''
-      process.stdin.setEncoding('binary')
-      process.stdin.on('readable', function () {
-        let chunk = process.stdin.read()
-        while (chunk) {
-          data += chunk
-          chunk = process.stdin.read()
-        }
-      })
-      process.stdin.on('end', async function () {
-        try {
-          const result = await doRequest(options, data)
-          console.log(JSON.stringify(result))
-        } catch (e) {
-          console.log(JSON.stringify({ error: e }))
-        }
-      })
-    }
-  } catch (e) {
-    console.log(JSON.stringify({ error: e }))
-  }
-})()`
-
-    const self = this;
-
-    // Holds http.js objects
-    let request;
-    let response;
-
-    // Request settings
-    let settings = {};
-
-    // Set some default headers
-    const defaultHeaders = {
-      'User-Agent': 'node-XMLHttpRequest',
-      Accept: '*/*'
-    };
-
-    let headers = {};
-    const headersCase = {};
-
-    // These request methods are not allowed
-    const forbiddenRequestMethods = ['TRACE', 'TRACK', 'CONNECT'];
-
-    // Send flag
-    let sendFlag = false;
-    // Error flag, used when errors occur or abort is called
-    let errorFlag = false;
-
-    /**
-     * Constants
-     */
-    this.UNSENT = 0;
-    this.OPENED = 1;
-    this.HEADERS_RECEIVED = 2;
-    this.LOADING = 3;
-    this.DONE = 4;
-
-    /**
-     * Public vars
-     */
-
-    // Current state
-    this.readyState = this.UNSENT;
-
-    // default ready state change handler in case one is not set or is set late
-    this.onreadystatechange = null;
-
-    // Result & response
-    this.responseText = '';
-    this.responseXML = '';
-    this.status = null;
-    this.statusText = null;
-
-    // Whether cross-site Access-Control requests should be made using
-    // credentials such as cookies or authorization headers
-    this.withCredentials = false;
-    // "text", "arraybuffer", "blob", or "document", depending on your data needs.
-    // Note, setting xhr.responseType = '' (or omitting) will default the response to "text".
-    // Omitting, '', or "text" will return a String.
-    // Other values will return an ArrayBuffer.
-    this.responseType = '';
-
-    /**
-     * Private methods
-     */
-
-    /**
-     * Check if the specified method is allowed.
-     *
-     * @param method - {string}  Request method to validate
-     * @return {boolean} - False if not allowed, otherwise true
-     */
-    const isAllowedHttpMethod = function (method) {
-      return (method && forbiddenRequestMethods.indexOf(method) === -1);
-    }
-
-    /**
-     * Public methods
-     */
-
-    /**
-     * Open the connection. Currently supports local server requests.
-     *
-     * @param method - {string} Connection method (eg GET, POST)
-     * @param url - {string} URL for the connection.
-     * @param async - {boolean} Asynchronous connection. Default is true.
-     * @param [user] - {string} Username for basic authentication (optional)
-     * @param [password] - {string} Password for basic authentication (optional)
-     */
-    this.open = function (method, url, async, user, password) {
-      this.abort()
-      errorFlag = false
-
-      // Check for valid request method
-      if (!isAllowedHttpMethod(method))
-        throw new Error('SecurityError: Request method not allowed');
-
-      settings = {
-        method: method,
-        url: url.toString(),
-        async: (typeof async !== 'boolean' ? true : async),
-        user: user || null,
-        password: password || null
-      };
-
-      setState(this.OPENED);
-    }
-
-    /**
-     * Gets a header from the server response.
-     *
-     * @param header - {string} Name of header to get.
-     * @return {Object} - Text of the header or null if it doesn't exist.
-     */
-    this.getResponseHeader = function (header) {
-      if (typeof header === 'string' &&
-        this.readyState > this.OPENED &&
-        response &&
-        response.headers &&
-        response.headers[header.toLowerCase()] &&
-        !errorFlag
-      ) {
-        return response.headers[header.toLowerCase()];
-      }
-
-      return null;
-    }
-
-    /**
-     * Gets a request header
-     *
-     * @param name - {string} Name of header to get
-     * @return {string} Returns the request header or empty string if not set
-     */
-    this.getRequestHeader = function (name) {
-      if (typeof name === 'string' && headersCase[name.toLowerCase()]) return headers[headersCase[name.toLowerCase()]];
-      return ''
-    }
-
-    /**
-     * Sends the request to the server.
-     *
-     * @param data - {string} Optional data to send as request body.
-     */
-    this.send = function (data) {
-      if (this.readyState !== this.OPENED)
-        throw new Error('INVALID_STATE_ERR: connection must be opened before send() is called');
-
-      if (sendFlag)
-        throw new Error('INVALID_STATE_ERR: send has already been called');
-
-      let ssl = false;
-      let local = false;
-      const url = new Url.URL(settings.url)
-      let host
-      // Determine the server
-      switch (url.protocol) {
-        case 'https:':
-          ssl = true;
-          host = url.hostname;
-          break;
-        case 'http:':
-          host = url.hostname;
-          break;
-        case 'file:':
-          local = true;
-          break;
-        case undefined:
-        case null:
-        case '':
-          host = 'localhost';
-          break;
-        default:
-          throw new Error('Protocol not supported.');
-      }
-
-      // Load files off the local filesystem (file://)
-      if (local) {
-        if (settings.method !== 'GET')
-          throw new Error('XMLHttpRequest: Only GET method is supported');
-
-        try {
-          this.responseText = fs.readFileSync(url, 'utf8');
-          this.status = 200;
-          setState(self.DONE);
-        } catch (e) {
-          this.handleError(e, url);
-        }
-
-        return;
-      }
-
-      // Default to port 80. If accessing localhost on another port be sure
-      // to use http://localhost:port/path
-      const port = url.port || (ssl ? 443 : 80);
-      // Add query string if one is used
-      const uri = url.pathname + (url.search ? url.search : '');
-
-      // Set the defaults if they haven't been set
-      for (const name in defaultHeaders) {
-        if (!headersCase[name.toLowerCase()]) headers[name] = defaultHeaders[name];
-      }
-
-      // Set the Host header or the server may reject the request
-      headers.Host = host;
-      // IPv6 addresses must be escaped with brackets
-      if (url.host[0] === '[') headers.Host = '[' + headers.Host + ']';
-      if (!((ssl && port === 443) || port === 80)) headers.Host += ':' + url.port;
-
-      // Set Basic Auth if necessary
-      if (settings.user) {
-        if (typeof settings.password === 'undefined') settings.password = '';
-        const authBuf = Buffer.from(settings.user + ':' + settings.password);
-        headers.Authorization = 'Basic ' + authBuf.toString('base64');
-      }
-
-      // Set content length header
-      if (settings.method === 'GET' || settings.method === 'HEAD') {
-        data = null;
-      } else if (data) {
-        headers['Content-Length'] = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(data);
-        if (!this.getRequestHeader('Content-Type')) headers['Content-Type'] = 'text/plain;charset=UTF-8';
-      } else if (settings.method === 'POST') {
-        // For a post with no data set Content-Length: 0.
-        // This is required by buggy servers that don't meet the specs.
-        headers['Content-Length'] = 0;
-      }
-
-      const options = {
-        host: host,
-        port: port,
-        path: uri,
-        method: settings.method,
-        headers: headers,
-        agent: false,
-        withCredentials: self.withCredentials
-      };
-
-      const responseType = this.responseType || 'text';
-
-      // Reset error flag
-      errorFlag = false;
-
-      const maxBuffer = process.env.UNXHR_MAX_BUFFER
-        ? parseInt(process.env.UNXHR_MAX_BUFFER)
-        : DEFAULT_MAX_BUFFER;
-      const encoding = responseType === 'text' ? 'utf8' : 'binary';
-
-      let tmpdir;
-      try {
-        tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'unxhr-request-runner-'));
-        const scriptPath = path.join(tmpdir, 'request.js');
-        fs.writeFileSync(scriptPath, request_runner_js);
-        const output = child_process.execSync(`"${process.execPath}" "${scriptPath}" --ssl="${ssl}" \
- --request-options=${JSON.stringify(JSON.stringify(options))}`,
-          { stdio: ['pipe', 'pipe', 'inherit'], input: data, maxBuffer: maxBuffer });
-        const result = JSON.parse(output.toString(encoding));
-        if (result.error) {
-          throw translateError(result.error, url);
-        } else {
-          response = result.data;
-          self.status = result.data.statusCode;
-          self.response = Uint8Array.from(result.data.binary.data).buffer;
-          setState(self.DONE);
-        }
-      } finally {
-        fs.rmSync(tmpdir, { recursive: true, force: true });
-      }
-    }
-
-    /**
-     * Called when an error is encountered to deal with it.
-     */
-    this.handleError = function (error, url) {
-      this.status = 0
-      this.statusText = ''
-      this.responseText = ''
-      errorFlag = true
-      setState(this.DONE)
-    }
-
-    /**
-     * Aborts a request.
-     */
-    this.abort = function () {
-      if (request) {
-        request.abort();
-        request = null;
-      }
-
-      headers = defaultHeaders;
-      this.status = 0;
-      this.responseText = '';
-      this.responseXML = '';
-
-      errorFlag = true;
-
-      if (this.readyState !== this.UNSENT &&
-        (this.readyState !== this.OPENED || sendFlag) &&
-        this.readyState !== this.DONE) {
-        sendFlag = false;
-        setState(this.DONE);
-      }
-      this.readyState = this.UNSENT;
-    }
-
-    /**
-     * Changes readyState and calls onreadystatechange.
-     *
-     * @param state - {Number} New state
-     */
-    const setState = function (state) {
-      if (state === self.LOADING || self.readyState !== state) self.readyState = state;
-    }
-
-    const translateError = function (error, url) {
-      if (typeof error === 'object') {
-        if (error.code === 'ENOTFOUND' || error.code === 'EAI_AGAIN') {
-          // XMLHttpRequest throws a DOMException when DNS lookup fails:
-          // code: 19
-          // message: "Failed to execute 'send' on 'XMLHttpRequest': Failed to load 'http://url/'."
-          // name: "NetworkError"
-          // stack: (...)
-          return new Error(`Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${url}'.`)
-        }
-        if (error instanceof Error) {
-          return error
-        }
-        return new Error(JSON.stringify(error))
-      }
-      return new Error(error)
-    }
-  }
-
-}
-  }
-  def self.open_uri(name, *rest) # :nodoc:
-    io = open_loop(name, {})
+  def self.open_uri(name, *rest, &block) # :nodoc:
+    # Opal (async pass): open_loop joins the async Net::HTTP::Client, so this
+    # body is an async frame: it answers a PromiseV2, and a block handed to
+    # it may await too (the yield joins the block's Promise). Kernel#open
+    # hands that Promise to the caller for a URI; the file branch of
+    # Kernel#open stays synchronous.
+    options = rest.last.is_a?(Hash) ? rest.pop : {}
+    io = open_loop(name, options).__await__
     io.rewind
-    if block_given?
+    if block
       begin
-        yield io
+        yield(io).__await__
       ensure
         close_io(io)
       end
@@ -565,73 +144,47 @@ function doRequest (options, data) {
     end
   end
 
+  # A Hash option is either a request header or one of upstream's own
+  # switches; Symbol == String in Opal, so the switches are named here
+  # (the client follows redirects itself, proxies come from the
+  # environment, and there is no progress reporter to feed).
+  NON_HEADER_OPTIONS = %w[mode perm progress redirect proxy].freeze
+
   def self.open_loop(uri, options) # :nodoc:
-    req = request(uri)
-    data = `req.responseText`
-    status = `req.status`
-    status_text = `req.statusText && req.statusText.errno ? req.statusText.errno : req.statusText`
-    if status == 200 || (status == 0 && data)
-      build_response(req, status, status_text)
-    else
-      raise OpenURI::HTTPError.new("#{status} #{status_text}", '')
+    headers = {}
+    options.each do |name, value|
+      next if NON_HEADER_OPTIONS.include?(name.to_s)
+      headers[name.to_s] = value.to_s unless value.nil?
     end
+    # redirects: :follow because fetch's :manual is opaque in browsers -
+    # upstream's redirect loop lives in the transport here.
+    begin
+      response = Net::HTTP::Client.get(uri.to_s,
+        headers: headers.empty? ? nil : headers, redirects: :follow).__await__
+    rescue Net::HTTP::Error => e
+      # upstream turns the transport's Net/Socket failures into HTTPError too.
+      raise OpenURI::HTTPError.new(e.message, nil)
+    end
+    unless Net::HTTPSuccess === response
+      raise OpenURI::HTTPError.new("#{response.code} #{response.message}", response)
+    end
+    build_response(response, uri)
   end
 
-  def self.build_response(req, status, status_text)
+  def self.build_response(response, uri)
     buf = Buffer.new
-    buf << data(req).pack('c*')
+    body = response.body
+    buf << body if body
     io = buf.io
-    #io.base_uri = uri # TODO: Generate a URI object from the uri String
-    io.status = "#{status} #{status_text}"
-    io.meta_add_field('content-type', `req.getResponseHeader("Content-Type") || ''`)
-    last_modified = `req.getResponseHeader("Last-Modified")`
-    io.meta_add_field('last-modified', last_modified) if last_modified
+    io.status = "#{response.code} #{response.message}"
+    # base_uri is the requested URI: fetch resolves redirects: :follow inside
+    # the transport and does not report the final URL through the seam, so
+    # the base that upstream moves with each hop cannot be rebuilt here.
+    io.base_uri = uri.is_a?(URI::Generic) ? uri : URI.parse(uri.to_s)
+    response.headers.each do |name, value|
+      io.meta_add_field(name, value)
+    end
     io
-  end
-
-  def self.data(req)
-    %x{
-      var byteArray, i = 0;
-      if (["graalnodejs", "node"].includes(Opal.platform.name)) {
-        var arrayBuffer = req.response;
-        byteArray = new Uint8Array(arrayBuffer);
-        var result = []
-        for (; i < byteArray.byteLength; i++) {
-          result.push(byteArray[i]);
-        }
-        return result;
-      } else {
-        var binStr = req.responseText;
-        byteArray = [];
-        for (var len = binStr.length; i < len; ++i) {
-          var c = binStr.charCodeAt(i);
-          var byteCode = c & 0xff; // byte at offset i
-          byteArray.push(byteCode);
-        }
-        return byteArray;
-      }
-    }
-  end
-
-  def self.request(uri)
-    %x{
-      try {
-        var xhr = new XMLHttpRequest();
-        xhr.open('GET', uri, false);
-        if (["graalnodejs", "node"].includes(Opal.platform.name)) {
-          xhr.responseType = 'binary';
-        } else {
-          // We cannot use xhr.responseType = "arraybuffer" in Browsers because XMLHttpRequest
-          // is used in synchronous mode.
-          // https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/responseType#Synchronous_XHR_restrictions
-          xhr.overrideMimeType('text/plain; charset=x-user-defined');
-        }
-        xhr.send();
-        return xhr;
-      } catch (error) {
-        #{raise OpenURI::HTTPError.new(`error.message`, '')}
-      }
-    }
   end
 
   class HTTPError < StandardError
@@ -806,11 +359,19 @@ function doRequest (options, data) {
     # The string is extended with OpenURI::Meta.
     # The argument +options+ is same as OpenURI::OpenRead#open.
     def read(options={})
+      # Opal (async pass): #open answers the open_uri Promise; __await__
+      # joins it, so read answers a Promise of the Meta string too.
       self.open(options) {|f|
         str = f.read
         Meta.init str, f
         str
-      }
+      }.__await__
     end
   end
+
+  # Upstream open-uri wires OpenRead into URI::HTTP and URI::HTTPS (and
+  # URI::FTP, which this stdlib does not ship); requiring "open-uri" wires
+  # them here the same way. #open answers the open_uri Promise and #read a
+  # Promise of the string.
+  URI::HTTP.include OpenURI::OpenRead
 end
