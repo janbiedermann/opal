@@ -4,10 +4,10 @@
 require "rubygems/remote_fetcher"
 
 # Opal: upstream's ConnectionPools keeps a pool of Gem::Net::HTTP connections
-# per host, configures TLS and finds the environment's proxy. The port's
-# transport (lib/opal/gems/http.cjs) owns connection reuse (one pool for the
-# process, on the Worker), TLS (Node's trust store) and proxies
-# (NODE_USE_ENV_PROXY, see Gem::HTTPTransport.enable_env_proxy), and every
+# per host, configures TLS and finds the environment's proxy. The client's
+# transport (Opal.platform.http_request, one fetch agent per process) owns
+# connection reuse, TLS (Node's trust store) and proxies
+# (NODE_USE_ENV_PROXY, see Net::HTTP::Client.enable_env_proxy), and every
 # request of this stack goes through Gem::RemoteFetcher#request anyway - so
 # the pool keeps only what that request cannot know: Bundler's override
 # headers (User-Agent, X-Gemfile-Source) and the shape of the call. The

@@ -18,9 +18,8 @@
 # * #initialize keeps the same shape, but +proxy+ and +dns+ are not acted on -
 #   a proxy comes from HTTP_PROXY / HTTPS_PROXY / NO_PROXY, which the client
 #   turns on for Node with Net::HTTP::Client.enable_env_proxy;
-# * there is no #proxy_for / #pools_for, and #close_all only stops the older
-#   transport Bundler still runs (Gem::HTTPTransport; the client keeps no
-#   Ruby-side state);
+# * there is no #proxy_for / #pools_for, and #close_all answers the client's
+#   close - the connection cache belongs to the platform;
 # * +s3+ stays in REMOTE_SCHEMES so the code paths that name it read as they do
 #   upstream, but #fetch_s3 refuses: signing an S3 request is what
 #   Gem::S3URISigner does, and it is not ported (§1);
@@ -392,14 +391,12 @@ class Gem::RemoteFetcher
     uri.scheme.casecmp("https").zero?
   end
 
-  # Opal: upstream closes the pooled connections. The client keeps nothing on
-  # the Ruby side to close (the connection cache belongs to the platform); the
-  # older transport Bundler still runs has a Worker to stop, and the
-  # remote_fetcher specs' close-then-refetch round trip stays meaningful for
-  # it.
+  # Opal: upstream closes the pooled connections. The client keeps nothing
+  # on the Ruby side (the connection cache belongs to the platform, which
+  # may drop idle connections on its own anyway), and the close-then-refetch
+  # round trip of the specs stays meaningful for that cache.
   def close_all
     ::Net::HTTP::Client.close
-    Gem::HTTPTransport.close
   end
 
   private

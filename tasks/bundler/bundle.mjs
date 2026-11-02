@@ -60,10 +60,6 @@ export async function buildBundlerBundle() {
   // in and made the executables need that tree to work.
   builder.buildStr("OPAL_COMPILED_BUNDLE = true\n", "(opal-compiled-bundle)", { no_export: true });
   builder.buildStr("OPAL_PROGRAM = \"bundler\"\n", "(opal-program)", { no_export: true });
-  // The HTTP transport (Gem::HTTPTransport): embedded as source text, because
-  // a single-file executable's require() answers only built-in modules and no
-  // tree sits beside the program to read it from anyway.
-  builder.buildStr(`OPAL_HTTP_TRANSPORT = ${JSON.stringify(readFileSync(join(ROOT, "lib", "opal", "gems", "http.cjs"), "utf8"))}\n`, "(http-transport)", { no_export: true });
   // The compiled-tree digest of `gem compile` (Gem::CompiledTree) names
   // its output with this key, and a bundle finding a gem's compiled tree
   // re-computes it to find the tree back; every bundle stamps the same
