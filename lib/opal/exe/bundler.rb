@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: start, with_friendly_errors
 
 # The `bundle` command: lock and install the gems of a Gemfile (GEMS.md's
 # milestone M8). tasks/bundler.mjs builds it into exe/bundler: a standalone
