@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch_spec, spec
 
 ##
 # Represents a possible Specification object returned from IndexSet.  Used to

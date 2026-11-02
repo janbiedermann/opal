@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: names, versions, info, fetch_info, available?
 
 # Skip reloading when an identical copy (e.g. the one shipped inside the Bundler
 # gem) was already required from a different path, to avoid redefinition warnings.
@@ -81,7 +82,16 @@ class Gem::CompactIndexClient
 
   def dependencies(names)
     Gem::CompactIndexClient.debug { "dependencies(#{names})" }
-    names.map {|name| info(name) }
+    # Opal: info awaits the network; a map block would compile to an async
+    # arrow whose Promises map never waits for, so the awaits sit in a plain
+    # index loop, in this method's own frame.
+    infos = []
+    i = 0
+    while i < names.length
+      infos << info(names[i])
+      i += 1
+    end
+    infos
   end
 
   def info(name)

@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: spec_for_dependency
 
 require_relative "../command"
 require_relative "../local_remote_options"

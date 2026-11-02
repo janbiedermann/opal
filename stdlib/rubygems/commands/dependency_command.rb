@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch_remote_specs, fetch_specs, detect, fetch_spec
 
 require_relative "../command"
 require_relative "../local_remote_options"
@@ -74,11 +75,19 @@ use with other commands.
       end
     end
 
-    fetcher.decode_content_addressable_tuples(ss).map do |tuple, source|
+    # Opal: fetch_spec awaits the network, so this map becomes an index
+    # loop.
+    decoded = fetcher.decode_content_addressable_tuples(ss)
+    specs = []
+    i = 0
+    while i < decoded.length
+      tuple, source = decoded[i]
+      i += 1
       spec = source.fetch_spec(tuple)
       spec.content_address = tuple.content_address if tuple.content_address
-      spec
+      specs << spec
     end
+    specs
   end
 
   def fetch_specs(name_pattern, requirement, prerelease) # :nodoc:

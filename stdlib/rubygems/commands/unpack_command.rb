@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: get_path, download_to_cache
 
 require_relative "../command"
 require_relative "../version_option"
@@ -69,7 +70,13 @@ command help for an example.
   # at the same time.)
 
   def execute
-    get_all_gem_names.each do |name|
+    # Opal: get_path can fetch the gem into the cache (download_to_cache),
+    # so this walk is an index loop.
+    names = get_all_gem_names
+    i = 0
+    while i < names.length
+      name = names[i]
+      i += 1
       dependency = Gem::Dependency.new name, options[:version]
       path = get_path dependency
 

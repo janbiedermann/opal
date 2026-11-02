@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: names, versions, info, info_checksums
 
 require "rubygems/resolver/api_set/gem_parser"
 

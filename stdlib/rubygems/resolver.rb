@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: find_all, unfiltered_specs, all_specs, all_versions, sorted_versions, version_to_index, build_spec_for, build_spec_for_cache, compute_dependencies, dependencies_for, dependencies_for_package, spec_for, filter_specs, find_unfiltered_specs_for, solve, spec, dependencies, fetch_development_dependencies, required_ruby_version, required_rubygems_version, build_extended_explanation
 
 require_relative "dependency"
 require_relative "exceptions"
@@ -124,22 +125,21 @@ class Gem::Resolver
 
     @packages = {}
 
-    @unfiltered_specs = Hash.new {|h, name| h[name] = find_unfiltered_specs_for(name) }
-    @all_specs = Hash.new {|h, name| h[name] = filter_specs(@unfiltered_specs[name]) }
-    @all_versions = Hash.new {|h, pkg| h[pkg] = @all_specs[pkg.to_s].map(&:version).uniq.sort }
-    @sorted_versions = Hash.new do |h, pkg|
-      h[pkg] = Gem::PubGrub::Package.root?(pkg) ? [@root_version] : @all_versions[pkg]
-    end
-    @cached_dependencies = Hash.new do |h, pkg|
-      h[pkg] = if Gem::PubGrub::Package.root?(pkg)
-        { @root_version => root_dependencies }
-      else
-        Hash.new {|v, ver| v[ver] = compute_dependencies(pkg, ver) }
-      end
-    end
-    @version_to_index = Hash.new {|h, pkg| h[pkg] = @sorted_versions[pkg].each_with_index.to_h }
+    # Opal: upstream keeps these as Hash.new default-proc chains, and the
+    # chains compute network data through find_all. A default-proc block is
+    # invoked inside Hash#[] and cannot await there - Hash#[] would store the
+    # Promise as the value - so each memo is now a method that wraps a plain
+    # hash: the await sits in the caller's own frame (see the # await: list
+    # in the header). @versions_for_cache keeps its default proc: it is a
+    # pure bucket of plain hashes with no computation behind it.
+    @unfiltered_specs = {}
+    @all_specs = {}
+    @all_versions = {}
+    @sorted_versions = {}
+    @cached_dependencies = {}
+    @version_to_index = {}
     @versions_for_cache = Hash.new {|h, pkg| h[pkg] = {} }
-    @spec_for_cache = Hash.new {|h, name| h[name] = build_spec_for_cache(name) }
+    @spec_for_cache = {}
   end
 
   ##
@@ -154,7 +154,13 @@ class Gem::Resolver
     # the Ruby requirement. That matches Bundler (which models Ruby as a
     # synthetic dependency, so this surfaces as a solve failure) and gives a
     # clearer message than the platform-oriented UnsatisfiableDependencyError.
-    @needed.each do |dep|
+    # Opal: find_all awaits the network, so this walk over @needed is a
+    # while loop - an each block around those awaits would compile to an
+    # async arrow that Array#each never joins.
+    i = 0
+    while i < @needed.length
+      dep = @needed[i]
+      i += 1
       next if @soft_missing
       dep_request = DependencyRequest.new(dep, nil)
       all = @set.find_all(dep_request)
@@ -177,12 +183,19 @@ class Gem::Resolver
 
     # Convert to Array<ActivationRequest>
     needed_by_name = @needed.group_by(&:name)
-    requests = result.filter_map do |package, version|
+    requests = []
+    # Opal: spec_for awaits the network for an IndexSpecification; the
+    # filter_map block would drop its Promises, so this is a loop.
+    decisions = result.to_a
+    j = 0
+    while j < decisions.length
+      package, version = decisions[j]
+      j += 1
       next if Gem::PubGrub::Package.root?(package)
       spec = spec_for(package.to_s, version)
       dep = needed_by_name[package.to_s]&.first || Gem::Dependency.new(package.to_s)
       dep_request = DependencyRequest.new(dep, nil)
-      ActivationRequest.new(spec, dep_request)
+      requests << ActivationRequest.new(spec, dep_request)
     end
 
     @cooldown_skipped = cooldown_skipped_summary(requests) if @cooldown&.active?
@@ -201,7 +214,7 @@ class Gem::Resolver
   # PubGrub source interface methods
 
   def all_versions_for(package)
-    versions = @sorted_versions[package].reverse # highest first
+    versions = sorted_versions(package).reverse # highest first
     name = package.to_s
 
     if (skip_dep_gems = skip_gems[name]) && !skip_dep_gems.empty?
@@ -225,7 +238,7 @@ class Gem::Resolver
       preferred + rest
     else
       # Prefer already-installed versions to avoid unnecessary upgrades
-      installed_versions = @all_specs[name].
+      installed_versions = all_specs(name).
         select {|s| s.is_a?(Gem::Resolver::InstalledSpecification) }.
         map(&:version)
       if installed_versions.any?
@@ -239,13 +252,13 @@ class Gem::Resolver
 
   def versions_for(package, range = Gem::PubGrub::VersionRange.any)
     @versions_for_cache[package][range] ||= begin
-      candidates = range.select_versions(@sorted_versions[package])
+      candidates = range.select_versions(sorted_versions(package))
 
       if Gem::PubGrub::Package.root?(package) ||
          (@set.respond_to?(:prerelease) && @set.prerelease) ||
          range_admits_prerelease?(range)
         candidates
-      elsif @all_versions[package].any? {|v| !v.prerelease? }
+      elsif all_versions(package).any? {|v| !v.prerelease? }
         candidates.reject(&:prerelease?)
       else
         # Only prereleases exist for this gem; fall back to them so
@@ -275,16 +288,27 @@ class Gem::Resolver
   end
 
   def incompatibilities_for(package, version)
-    package_deps = @cached_dependencies[package]
-    sorted_versions = @sorted_versions[package]
-    package_deps[version].filter_map do |dep_package_name, dep_constraint|
+    package_deps = dependencies_for_package(package)
+    sorted_versions = sorted_versions(package)
+    # Opal: the dependency walk reads version indexes and the unfiltered
+    # spec lists, both of which await the network, and the block-scoped
+    # returns below answer one-element arrays - the filter_map block cannot
+    # await, so this is an index loop over the dependency names.
+    dep_entries = dependencies_for(package, version)
+    dep_names = dep_entries.keys
+    out = []
+    i = 0
+    while i < dep_names.length
+      dep_package_name = dep_names[i]
+      dep_constraint = dep_entries[dep_package_name]
+      i += 1
       dep_package = dep_constraint.package
 
-      low = high = @version_to_index[package][version]
+      low = high = version_to_index(package)[version]
 
       # find version low such that all >= low share the same dep
       while low > 0 &&
-            package_deps[sorted_versions[low - 1]][dep_package_name] == dep_constraint
+            dependencies_for(package, sorted_versions[low - 1])[dep_package_name] == dep_constraint
         low -= 1
       end
       low =
@@ -296,7 +320,7 @@ class Gem::Resolver
 
       # find version high such that all < high share the same dep
       while high < sorted_versions.length &&
-            package_deps[sorted_versions[high]][dep_package_name] == dep_constraint
+            dependencies_for(package, sorted_versions[high])[dep_package_name] == dep_constraint
         high += 1
       end
       high =
@@ -309,11 +333,12 @@ class Gem::Resolver
       range = Gem::PubGrub::VersionRange.new(min: low, max: high, include_min: !low.nil?)
       self_constraint = Gem::PubGrub::VersionConstraint.new(package, range: range)
 
-      # No specs anywhere means an unknown package. Check @unfiltered_specs, not
-      # the filtered set, so a dep filtered out by platform/Ruby/prerelease falls
-      # through to NoVersions for proper hints instead. The band-scoped
-      # self_constraint lets clean sibling versions still resolve via backtracking.
-      if @unfiltered_specs[dep_package_name].empty?
+      # No specs anywhere means an unknown package. Check the unfiltered
+      # list, not the filtered set, so a dep filtered out by platform/Ruby/
+      # prerelease falls through to NoVersions for proper hints instead. The
+      # band-scoped self_constraint lets clean sibling versions still resolve
+      # via backtracking.
+      if unfiltered_specs(dep_package_name).empty?
         cause = Gem::PubGrub::Incompatibility::InvalidDependency.new(dep_package, dep_constraint)
         self_term = Gem::PubGrub::Term.new(self_constraint, true)
         # PubGrub's default InvalidDependency rendering drops the version
@@ -337,11 +362,12 @@ class Gem::Resolver
         )]
       end
 
-      Gem::PubGrub::Incompatibility.new(
+      out << Gem::PubGrub::Incompatibility.new(
         [Gem::PubGrub::Term.new(self_constraint, true), Gem::PubGrub::Term.new(dep_constraint, false)],
         cause: :dependency
       )
     end
+    out
   end
 
   ##
@@ -354,6 +380,48 @@ class Gem::Resolver
   end
 
   private
+
+  # Opal: the default-proc memos initialize replaced. Each awaits the
+  # computation in its caller's frame and keeps the plain hash as storage;
+  # root_dependencies is the one branch that never reaches the network.
+  def unfiltered_specs(name)
+    @unfiltered_specs[name] ||= find_unfiltered_specs_for(name)
+  end
+
+  def all_specs(name)
+    @all_specs[name] ||= filter_specs(unfiltered_specs(name))
+  end
+
+  def all_versions(package)
+    @all_versions[package] ||= all_specs(package.to_s).map(&:version).uniq.sort
+  end
+
+  def sorted_versions(package)
+    @sorted_versions[package] ||=
+      Gem::PubGrub::Package.root?(package) ? [@root_version] : all_versions(package)
+  end
+
+  def version_to_index(package)
+    @version_to_index[package] ||= sorted_versions(package).each_with_index.to_h
+  end
+
+  def dependencies_for_package(package)
+    @cached_dependencies[package] ||=
+      if Gem::PubGrub::Package.root?(package)
+        { @root_version => root_dependencies }
+      else
+        {}
+      end
+  end
+
+  def dependencies_for(package, version)
+    package_deps = dependencies_for_package(package)
+    package_deps[version] ||= compute_dependencies(package, version)
+  end
+
+  def build_spec_for(name)
+    @spec_for_cache[name] ||= build_spec_for_cache(name)
+  end
 
   def package_for(name)
     @packages[name] ||= Gem::PubGrub::Package.new(name)
@@ -388,12 +456,24 @@ class Gem::Resolver
     filtered = select_local_platforms(specs)
 
     unless @soft_missing
-      filtered = filtered.select do |s|
-        s.required_ruby_version.satisfied_by?(Gem.ruby_version) &&
-          s.required_rubygems_version.satisfied_by?(Gem.rubygems_version)
-      rescue StandardError
-        true
+      # Opal: required_ruby_version fetches the whole spec on an
+      # IndexSpecification, so this filter is an index loop - a select block
+      # around those awaits would be an async arrow Enumerable#select never
+      # joins.
+      kept = []
+      i = 0
+      while i < filtered.length
+        s = filtered[i]
+        i += 1
+        keep = begin
+          s.required_ruby_version.satisfied_by?(Gem.ruby_version) &&
+            s.required_rubygems_version.satisfied_by?(Gem.rubygems_version)
+        rescue StandardError
+          true
+        end
+        kept << s if keep
       end
+      filtered = kept
     end
 
     filtered = filter_cooldown_specs(filtered) if @cooldown&.active?
@@ -468,18 +548,18 @@ class Gem::Resolver
   end
 
   def spec_for(name, version)
-    @spec_for_cache[name][version]
+    build_spec_for(name)[version]
   end
 
   def build_spec_for_cache(name)
     # Rank sources by the order they were first supplied so that, when multiple
     # sources offer the same version and platform, the earlier source wins.
     source_rank = {}
-    @all_specs[name].each do |s|
+    all_specs(name).each do |s|
       source_rank[s.source] ||= source_rank.size
     end
 
-    @all_specs[name].group_by(&:version).transform_values do |candidates|
+    all_specs(name).group_by(&:version).transform_values do |candidates|
       next candidates.first if candidates.length == 1
 
       # Prefer already-installed specs to avoid unnecessary downloads
@@ -521,7 +601,7 @@ class Gem::Resolver
       # In force mode, skip deps that can't be satisfied - either no
       # specs at all, or no specs matching the version requirement.
       if @soft_missing
-        dep_specs = @all_specs[d.name]
+        dep_specs = all_specs(d.name)
         matching = dep_specs.select {|s| d.requirement.satisfied_by?(s.version) }
         next if matching.empty?
       end
@@ -533,10 +613,10 @@ class Gem::Resolver
   end
 
   def build_extended_explanation(name, constraint)
-    unfiltered = @unfiltered_specs[name]
+    unfiltered = unfiltered_specs(name)
     return if unfiltered.empty?
 
-    filtered = @all_specs[name]
+    filtered = all_specs(name)
     pkg = package_for(name)
 
     # A prerelease hint applies when the source would strip prereleases for
@@ -546,7 +626,7 @@ class Gem::Resolver
     prerelease_gated = !(@set.respond_to?(:prerelease) && @set.prerelease) &&
                        !range_admits_prerelease?(constraint.range)
     has_prerelease_candidate = prerelease_gated &&
-                               @all_versions[pkg].any?(&:prerelease?)
+                               all_versions(pkg).any?(&:prerelease?)
 
     return if filtered.length == unfiltered.length && !has_prerelease_candidate
 
@@ -559,7 +639,13 @@ class Gem::Resolver
     if platform_specs.any?
       label = "#{name} (#{constraint.constraint_string})"
       hints << "The source contains the following gems matching '#{label}':"
-      platform_specs.each do |s|
+      # Opal: s.spec fetches the full spec for an IndexSpecification, so
+      # these two walks are index loops; a block around those awaits would
+      # be an async arrow Enumerable never joins.
+      i = 0
+      while i < platform_specs.length
+        s = platform_specs[i]
+        i += 1
         actual = s.respond_to?(:spec) ? s.spec : s
         hints << "  * #{actual.full_name}"
       end
@@ -567,12 +653,19 @@ class Gem::Resolver
 
     # Check for specs filtered by Ruby version
     installable = select_local_platforms(unfiltered)
-    ruby_specs = installable.select do |s|
-      actual = s.respond_to?(:spec) ? s.spec : s
-      constraint.range.include?(s.version) &&
-        !actual.required_ruby_version.satisfied_by?(Gem.ruby_version)
-    rescue StandardError
-      false
+    ruby_specs = []
+    i = 0
+    while i < installable.length
+      s = installable[i]
+      i += 1
+      match = begin
+        actual = s.respond_to?(:spec) ? s.spec : s
+        constraint.range.include?(s.version) &&
+          !actual.required_ruby_version.satisfied_by?(Gem.ruby_version)
+      rescue StandardError
+        false
+      end
+      ruby_specs << s if match
     end
     if ruby_specs.any?
       versions = ruby_specs.map(&:version).uniq.sort.reverse.first(3)
@@ -595,7 +688,7 @@ class Gem::Resolver
 
     # Check for specs filtered by prerelease status
     if prerelease_gated
-      prerelease_versions = @all_versions[pkg].select(&:prerelease?)
+      prerelease_versions = all_versions(pkg).select(&:prerelease?)
       if prerelease_versions.any?
         versions = prerelease_versions.sort.reverse.first(3) # limit to avoid cluttering error output
         hints << "#{name} #{versions.join(", ")} are pre-release versions. Use --prerelease to allow pre-release gems."

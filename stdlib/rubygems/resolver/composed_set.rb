@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: find_all
 
 ##
 # A ComposedSet allows multiple sets to be queried like a single set.
@@ -51,9 +52,15 @@ class Gem::Resolver::ComposedSet < Gem::Resolver::Set
   # Finds all specs matching +req+ in all sets.
 
   def find_all(req)
-    @sets.flat_map do |s|
-      s.find_all req
+    # Opal: set.find_all awaits the network; flat_map's block would drop the
+    # Promises, so the walk is an index loop.
+    out = []
+    i = 0
+    while i < @sets.length
+      out.concat @sets[i].find_all(req)
+      i += 1
     end
+    out
   end
 
   ##

@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch_spec
 
 # Opal: the created_at value is read here rather than through Gem::Cooldown,
 # which this port does not carry (§1 leaves the cooldown cache out, and

@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: run, process_args, invoke_command, invoke_with_build_args
 
 #--
 # Copyright 2006 by Chad Fowler, Rich Kilmer, Jim Weirich and others.
@@ -174,7 +175,11 @@ class Gem::CommandManager
       args.shift
       start_point = args.shift
       if Dir.exist?(start_point)
-        Dir.chdir(start_point) { invoke_command(args, build_args) }
+        # Opal: invoke_command awaits the network now; the block form of
+        # Dir.chdir cannot join an async block, so the process just moves
+        # there - the gem process ends with this command anyway.
+        Dir.chdir start_point
+        invoke_command(args, build_args)
       else
         alert_error clean_text("#{start_point} isn't a directory.")
         terminate_interaction 1

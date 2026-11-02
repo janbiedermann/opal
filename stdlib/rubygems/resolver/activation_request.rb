@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: download
 
 ##
 # Specifies a Specification object that should be activated.  Also contains a
@@ -56,22 +57,35 @@ class Gem::Resolver::ActivationRequest
   def download(path)
     Gem.ensure_gem_subdirectories path
 
+    # Opal: #spec is async on an IndexSpecification (it fetches the full
+    # spec), and Source#download awaits the network, so the fetches are read
+    # through __await__ and the find block becomes an index loop with
+    # find's first-success semantics.
+    full = full_spec.__await__
+
     if @spec.respond_to? :sources
       exception = nil
-      path = @spec.sources.find do |source|
-        source.download full_spec, path
-      rescue exception
+      found = nil
+      sources = @spec.sources
+      i = 0
+      while i < sources.length && found.nil?
+        begin
+          found = sources[i].download(full, path).__await__
+        rescue StandardError => e
+          exception = e
+        end
+        i += 1
       end
-      return path      if path
+      return found     if found
       raise  exception if exception
 
     elsif @spec.respond_to? :source
       source = @spec.source
-      source.download full_spec, path
+      source.download full, path
 
     else
       source = Gem.sources.first
-      source.download full_spec, path
+      source.download full, path
     end
   end
 

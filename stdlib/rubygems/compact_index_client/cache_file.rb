@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: true
 
 require "digest"
 require "fileutils"
@@ -21,8 +22,15 @@ class Gem::CompactIndexClient
     end
 
     # Initialize with a copy of the original file, then yield the instance.
+    #
+    # Opal: upstream hands the setup and the yield to new's block, and the
+    # callers' blocks non-locally break out of that new call to answer a
+    # value. A block that awaits the fetcher is an async arrow and cannot
+    # break across the Promise boundary, so the setup lives here and the
+    # answer is the block's own value, awaited.
     def self.copy(path, &block)
-      new(path) do |file|
+      file = new(path)
+      begin
         file.initialize_digests
 
         Gem::CompactIndexClient.filesystem_access(path, :read) do
@@ -31,7 +39,9 @@ class Gem::CompactIndexClient
           end
         end
 
-        yield file
+        block.call(file).__await__
+      ensure
+        file.close
       end
     end
 

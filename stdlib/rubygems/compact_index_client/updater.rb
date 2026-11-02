@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: call, copy, append, replace
 
 require "zlib"
 
@@ -39,6 +40,10 @@ class Gem::CompactIndexClient
     def append(remote_path, local_path, etag_path)
       return false unless local_path.file? && local_path.size.nonzero?
 
+      # Opal: the block awaits the fetcher, so it compiles to an async arrow -
+      # the answers are next-values, not the break's upstream uses to escape
+      # CacheFile.copy's new call (which cannot cross the Promise boundary;
+      # see CacheFile.copy).
       CacheFile.copy(local_path) do |file|
         # Opal: upstream reads the ETag and chomps it in place (tap(&:chomp!));
         # the copy is taken instead, which is what the value needs to be anyway.
@@ -47,13 +52,13 @@ class Gem::CompactIndexClient
         # Subtract a byte to ensure the range won't be empty.
         # Avoids 416 (Range Not Satisfiable) responses.
         response = @fetcher.call(remote_path, request_headers(etag, file.size - 1))
-        break true if response.is_a?(Gem::Net::HTTPNotModified)
+        next true if response.is_a?(Gem::Net::HTTPNotModified)
 
         file.digests = parse_digests(response)
         # server may ignore Range and return the full response
         if response.is_a?(Gem::Net::HTTPPartialContent)
           tail = response.body.byteslice(1..-1)
-          break false unless tail && file.append(tail)
+          next false unless tail && file.append(tail)
         else
           file.write(response.body)
         end

@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch_gems, spec_for_dependency, download, show_lookup_failure
 
 require_relative "../command"
 require_relative "../local_remote_options"
@@ -79,7 +80,13 @@ then repackaging it.
     platform  = Gem.platforms.last
     gem_names = get_all_gem_names_and_versions
 
-    gem_names.each do |gem_name, gem_version|
+    # Opal: spec_for_dependency and source.download await the network, so
+    # this walk is an index loop.
+    entries = get_all_gem_names_and_versions
+    i = 0
+    while i < entries.length
+      gem_name, gem_version = entries[i]
+      i += 1
       gem_version ||= version
       dep = Gem::Dependency.new gem_name, gem_version
       dep.prerelease = options[:prerelease]

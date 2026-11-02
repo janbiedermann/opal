@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# await: fetch, update
 
 require "digest"
 require "fileutils"
