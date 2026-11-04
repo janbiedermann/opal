@@ -19,8 +19,7 @@ Two entry points, deliberately separate:
 A client-only program never pulls in the server (or the vendored `ws`
 WebSocket library), and `require 'net/http'` works in a browser page.
 The Promise/`await` patterns this page assumes are in
-[the async guide](async.html); the server's architecture (platform seam,
-vendored `ws`, Rack layer, smokes) is in [the server guide](http_server.html).
+[the async guide](async.html).
 
 Platform capability at a glance:
 
@@ -29,6 +28,32 @@ Platform capability at a glance:
 | `Net::HTTP::Client` | ✅ (`fetch`) | ✅ (`fetch`) | `available?` false without `fetch` |
 | `Net::HTTP::Server` | ✅ | ❌ `supported?` false, `new` raises `NotImplementedError` | ❌ |
 | cluster `workers:` | ✅ (node cluster) | ❌ | ❌ |
+
+The stack's files:
+
+```
+stdlib/
+  net/http.rb                          # entry: the client + the response family
+  net/http/client.rb                   # Net::HTTP::Client (async, over platform.http_request)
+  net/http/response.rb                 # Net::HTTPResponse + the status classes
+  net/http/server.rb                   # Net::HTTP::Server - event flow, cluster, pubsub
+  net/http/server/
+    request.rb                         # Net::HTTP::Server::Request
+    response.rb                        # Net::HTTP::Server::Response (buffered, #finish)
+    web_socket.rb                      # Net::HTTP::Server::WebSocket
+    backend.rb                         # the transport's Ruby half: drives the platform seam
+  dependencies/ws/                     # the vendored npm package (+ README_OPAL.md)
+  rack/handler/up.rb                   # Rack layer: Rack::Handler::Up + PubSubClient
+  tempfile.rb                          # StringIO-backed Tempfile (rack needs it)
+  cgi/escape.rb                        # feature alias to cgi/util
+test/opal/
+  test_net_http_client.rb              # async minitest over the client (nodejs, chrome, firefox)
+  test_net_http_server.rb              # async minitest: server + client in one process (nodejs)
+  net_http_server_smoke.rb             # end-to-end smoke run through exe/ruby
+  rack_handler_smoke.rb                # Rack handler smoke run through exe/ruby (Lint-optional)
+  ws_client_check.js                   # WebSocket client on third-party `ws` (optional interop)
+  rack_compat/                         # rack-gem compatibility audit kit (RACK_COMPAT.md)
+```
 
 ---
 
@@ -261,7 +286,7 @@ Read-only view: `request_method`, `path`, `query`, `headers` (Hash,
 **lower-cased** String names — Rack-style upcasing happens in the Rack
 layer), `body` (a `StringIO` for any request that carries
 `content-length`/`transfer-encoding`, `nil` otherwise) and `raw` (the
-platform handle; see the seam contract in the server guide).
+platform handle).
 
 ### Response (`Net::HTTP::Server::Response`)
 
@@ -305,9 +330,92 @@ controller in the foreground relaying pubsub, the workers each listen.
 It needs a platform with `process_fork` (node), otherwise it raises
 `NotImplementedError`. HTTP/2 stays behind `scheme: 'http2'` (node, tls).
 
-A Rack 3 handler over this API, including the iodine-style
-`rack.upgrade` pubsub surface, is `Rack::Handler::Up` —
-see [the server guide](http_server.html).
+### Transport: the platform seam contract
+
+The transport is not a pluggable backend class - the platform *is* the
+backend. `Server::Backend` (Ruby) drives these driver functions,
+provided on node by `opal/runtime/platforms/node_compatible.js` and
+implemented by any platform that wants to listen:
+
+```
+http_server_create / http_server_listen / http_server_close / http_server_port
+http_server_on_request / http_server_on_upgrade       // the raw upgrade event:
+                                                      // Backend completes the ws handshake
+http_req_method / http_req_path / http_req_query / http_req_headers
+http_res_write_status / http_res_write_chunk / http_res_end
+ipc_send / ipc_on_cluster_message / ipc_on_worker_message
+ipc_worker_send / ipc_worker_kill                     // cluster: process.send / workers
+```
+
+plus the existing `process_is_primary` / `process_is_worker` /
+`process_fork`. The pubsub channels are a Ruby map of channel to the
+subscribed `WebSocket` connections (in the `Backend`), so publishing
+and the cluster relay are Ruby code and the seam only moves frames.
+There is **no `ws_*` seam**: the WebSocket handshake and framing run in
+`server/backend.rb` against the vendored `ws` package - the builder's
+`js_linker` links that package's whole require graph into every
+program that requires the server, so the library never has to be found
+at run time, and the guard inside `ws/index.js` keeps the splice inert
+in browser loads (see `stdlib/dependencies/ws/README_OPAL.md`).
+Every string crossing into a native API is normalized to a JavaScript
+primitive - boxed Opal strings broke cluster IPC and node fs calls.
+
+The stack descends from the up! project's Ruby port; beyond the
+platform-seam rework (the original's uWebSockets.js backend is gone)
+the deliberate changes are few: response bodies are buffered and
+written on `#finish` (the original wrote inline in one pass), and the
+status reason phrase is derived from the status code instead of always
+appending `" OK"`.
+
+### The Rack layer (`Rack::Handler::Up`)
+
+`require 'rack/handler/up'` provides a Rack 3 handler over this API,
+registered with `Rackup::Handler` under the name `up` when rackup is
+available. It builds the Rack env into an Opal Hash (`rack.input` as
+StringIO), reads the response status/headers/body (`each`/`call`/
+`close`), routes handler errors through the server logger, and offers
+the iodine-style `rack.upgrade` WebSocket/pubsub API
+(`on_open`/`on_message`/`on_drained`/`on_close` with a
+`PubSubClient`) — the original up! surface; `rack.hijack` was already
+absent there. Sync Rack apps behave as always; an app that returns a
+Promise (an async app) finishes through the same handler wrapper.
+rack itself is not vendored: the audit kit under
+`test/opal/rack_compat/` records how the rack gem fares on this
+transpiler.
+
+### Smoke tests
+
+The end-to-end drivers run an evented server and self-drive HTTP/WS
+clients, so they are plain scripts run through `exe/ruby` (which
+bundles the whole stdlib - rebuild it with `node tasks/ruby.mjs` after
+changing these files), not Minitest files: they stay out of the
+`test_*.rb` glob so the batch Minitest runner never picks them up.
+They run from the tree root with no setup - `ws` is vendored, and the
+smokes' HTTP phase drives the server with `Net::HTTP::Client` itself:
+
+```sh
+node exe/ruby test/opal/net_http_server_smoke.rb   # 8 checks
+node exe/ruby test/opal/rack_handler_smoke.rb      # 5 checks
+```
+
+`rack_handler_smoke.rb` wraps its HTTP phase in `Rack::Lint` when the
+rack gem is installed and Lint can load; on today's tree Lint cannot
+(its regex literals hit the gap documented in
+`test/opal/rack_compat/RACK_COMPAT.md`), so the test reports that and
+runs the checks unwrapped — it tightens itself once Lint loads.
+
+Last results on this tree (2026-11-03): net smoke 8/8 (status 418,
+POST+PUT bodies, query, headers, 404, WS echo + pubsub through the
+vendored `ws`); rack handler smoke 5/5 (GET/POST/PUT echo/404, then
+WS upgrade echo/pubsub); cluster `workers: 2` (controller + 2
+workers, HTTP round-robin, pubsub delivered to a WS client);
+rack-gem probe 32/45 with every failure mapped to the gap table.
+
+One tree quirk the drivers work around: a script run through
+`exe/ruby` gets an implicit `Kernel#exit` at the end of the program,
+which would cut an evented server short; they swallow it (redefine
+`exit`) and finish with `process.exit`. A built `exe/up` bundle must
+be built without that appended exit.
 
 ---
 
@@ -357,3 +465,21 @@ upstream's; the transport and lifecycle are not. Deliberate deviations:
 9. **The server is not `TCPServer`**: evented handlers, no `accept`,
    buffered responses, node-only, and `workers:` instead of forking
    yourself.
+
+## Follow-ups
+
+- build `exe/up` from `lib/opal/exe/up.rb` (a task parallel to
+  `tasks/ruby.mjs`, built without the appended program exit) and port
+  its stage-2 `config.ru` compilation to the loader pattern
+  (`Opal::Compiler.new(src).compile` + `Opal.platform.load_file` +
+  `$LOAD_PATH` + `Gem.try_activate`) — as staged it still uses the old
+  `Opal::Builder`
+- drop `-stempfile` from the Minitest stubs in `tasks/testing/minitest.mjs`
+  now that `stdlib/tempfile.rb` exists
+- the tree-side patches proposed in `test/opal/rack_compat/RACK_COMPAT.md`
+  (`Time.httpdate`/`rfc2822`, flag-merging `Regexp.union`,
+  `URI::RFC3986_Parser#make_regexp`, the gap-10 regexp translation) —
+  they would let `Rack::Lint` load and tighten the Rack smoke
+- HTTP/2 WebSocket upgrade and `rack.hijack` remain unsupported;
+  consider a `Net::WebSocket#on(:event)` sugar API if review prefers
+  it over the options hash
