@@ -4,10 +4,11 @@
 # into env['rack.upgrade'] and answers [0, {}, []]).
 #
 # Run it from this directory with the built command (rack is not
-# vendored, so the rack gem must be installed - the command activates
-# it through RubyGems):
+# vendored; the Gemfile here carries it, and the checkout's bundler
+# installs it where the command's RubyGems will activate it):
 #
-#   gem install rack
+#   npm run build                # in the repository root
+#   ../../exe/bundler install    # in this directory
 #   ../../exe/up -p 9292
 #
 # exe/up.exe, the single-file build, works the same and carries the

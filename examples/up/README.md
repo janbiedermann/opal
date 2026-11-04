@@ -4,24 +4,30 @@ A one-file Rack application (`config.ru`) served by the `up` command:
 the Net::HTTPServer stack with the `Rack::Handler::Up` handler and the
 iodine-style `rack.upgrade` WebSocket API.
 
-## Build the command
+## Build the commands
+
+From the repository root:
 
 ```sh
-node tasks/up.mjs         # produces exe/up in this checkout
+npm run build
 ```
 
-`exe/up` is a self-contained Node program - it compiles the config.ru
-with its own toolchain and runs the app in its own runtime. The single
-file build (`node tasks/up_exe.mjs`, needs Node.js 26 for the SEA
-fuse) serves the same app with nothing but the file to carry.
+That builds every `exe/*` command, `exe/up` (the server program) and
+`exe/bundler` included. `exe/up` is self-contained - it compiles the
+config.ru with its own toolchain and runs the app in its own runtime;
+`exe/up.exe`, the single-file build the same run produces, serves this
+app with nothing but the file to carry.
 
-## Run the app
+## Install the gems and run the app
 
-rack is not vendored, so install the gem once; the command activates it:
+rack is not vendored, so the example carries a `Gemfile`; the
+checkout's bundler installs it into the Opal gem directory that
+`exe/up` activates gems from (a system `bundle` would not: it installs
+for the system Ruby, where the command does not look):
 
 ```sh
-gem install rack
 cd examples/up
+../../exe/bundler install
 ../../exe/up -p 9292      # or: ./../../exe/up.exe -p 9292
 ```
 

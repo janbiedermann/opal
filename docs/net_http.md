@@ -399,10 +399,14 @@ script). The config.ru is compiled in this process with the same
 `await: require` poison exe/ruby gives its script, and the app's
 requires answer from the bundle first, then through the RuntimeLoader
 against `$LOAD_PATH` and `Gem.try_activate`. rack is not vendored, so a
-config.ru's bare `run` resolves through the installed rack gem:
+config.ru's bare `run` resolves through the installed rack gem -
+`exe/bundler install` with a `Gemfile` naming rack puts it where this
+command's `Gem.try_activate` looks (see `examples/up/`):
 
 ```sh
-cd /path/to/app && gem install rack && node /path/to/opal/exe/up -p 9292
+cd /path/to/app
+/path/to/opal/exe/bundler install
+/path/to/opal/exe/up -p 9292
 ```
 
 The command specs are the `up` suite (`spec/lib/up/up_exe.test.mjs`).
