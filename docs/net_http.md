@@ -383,6 +383,30 @@ rack itself is not vendored: the audit kit under
 `test/opal/rack_compat/` records how the rack gem fares on this
 transpiler.
 
+### The `up` command
+
+`tasks/up.mjs` builds `exe/up` from `lib/opal/exe/up.rb` (and
+`tasks/up_exe.mjs` the single-file `exe/up.exe`), in exe/ruby's bundle
+shape: `opal`/`opal/full`/`thread`, the RubyGems port, `opal-parser`,
+and the server stack (`net/http/server`, `rack/handler/up`) booted at
+start, the whole stdlib requirable, and this program. The one
+deliberate difference: no trailing `::Kernel.exit` — the listening
+socket owns the process lifetime, and the command's own problem paths
+call `exit` (status 4: a missing or broken config.ru, no `run` call, no
+rack to answer it; an app that raises at its own boot gets the
+runtime's backtrace report and status 1, as exe/ruby gives a failing
+script). The config.ru is compiled in this process with the same
+`await: require` poison exe/ruby gives its script, and the app's
+requires answer from the bundle first, then through the RuntimeLoader
+against `$LOAD_PATH` and `Gem.try_activate`. rack is not vendored, so a
+config.ru's bare `run` resolves through the installed rack gem:
+
+```sh
+cd /path/to/app && gem install rack && node /path/to/opal/exe/up -p 9292
+```
+
+The command specs are the `up` suite (`spec/lib/up/up_exe.test.mjs`).
+
 ### Smoke tests
 
 The end-to-end drivers run an evented server and self-drive HTTP/WS
@@ -414,8 +438,8 @@ rack-gem probe 32/45 with every failure mapped to the gap table.
 One tree quirk the drivers work around: a script run through
 `exe/ruby` gets an implicit `Kernel#exit` at the end of the program,
 which would cut an evented server short; they swallow it (redefine
-`exit`) and finish with `process.exit`. A built `exe/up` bundle must
-be built without that appended exit.
+`exit`) and finish with `process.exit`. `exe/up`'s bundle simply omits
+that appended exit (tasks/up/bundle.mjs).
 
 ---
 
@@ -468,12 +492,6 @@ upstream's; the transport and lifecycle are not. Deliberate deviations:
 
 ## Follow-ups
 
-- build `exe/up` from `lib/opal/exe/up.rb` (a task parallel to
-  `tasks/ruby.mjs`, built without the appended program exit) and port
-  its stage-2 `config.ru` compilation to the loader pattern
-  (`Opal::Compiler.new(src).compile` + `Opal.platform.load_file` +
-  `$LOAD_PATH` + `Gem.try_activate`) — as staged it still uses the old
-  `Opal::Builder`
 - drop `-stempfile` from the Minitest stubs in `tasks/testing/minitest.mjs`
   now that `stdlib/tempfile.rb` exists
 - the tree-side patches proposed in `test/opal/rack_compat/RACK_COMPAT.md`

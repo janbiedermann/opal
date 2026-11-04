@@ -38,7 +38,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   - `opal/` offers entry points like `base.rb`, `mini.rb` and `full.rb` for
     loading subsets of the runtime.
 - `stdlib/` contains Opal's standard library implementation.
-- `spec/` and `test/` host the test suites: `spec/lib/{parser,compiler,drill,gems,ruby,irb,lsp}`
+- `spec/` and `test/` host the test suites: `spec/lib/{parser,compiler,drill,gems,ruby,irb,lsp,up}`
   (`node --test`), `spec/opal` and `spec/ruby` (MSpec), `test/` (Minitest).
 - `examples/` shows sample applications.
 - `docs/` provides documentation for contributors and users.
@@ -54,6 +54,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   - `irb`: the exe/irb session specs (`spec/lib/irb`)
   - `lsp`: the language-server specs, the stdio parity suite and the
     baked-index staleness gate (`spec/lib/lsp`)
+  - `up`: the exe/up server-command specs (`spec/lib/up`)
   - `mspec_opal`: the Opal-specific specs under `spec/opal`
   - `mspec_ruby`: the ruby/spec compatibility suite (`PATTERN=<glob>` limits
     the run, `RUBYSPECS=true` with it only takes files of `spec/selection/common`)
@@ -326,6 +327,24 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   a single-file executable (Node SEA, `--compile-to-exe node`): it re-runs
   itself under the nvm Node.js 26 because the system Node.js lacks the SEA
   fuse, and it embeds a copy of that Node.js (~150MB, too big to commit).
+- `exe/up` (tasks/up.mjs, program `lib/opal/exe/up.rb`) is built with NO
+  trailing `::Kernel.exit` (the listening socket owns the process) and runs
+  the app's config.ru through RuntimeLoader.cached_compile + a JS eval,
+  async-poisoned like exe/ruby's script. Three async traps there each cost
+  a cycle: with opal-parser loaded the Ruby `eval(js)` is `Kernel#eval`,
+  which compiles its argument **as Ruby** - running a compiled-JS string
+  needs the raw `eval(String(#{js}))` in an x-string (the poison turns the
+  Ruby form into `Opal.compile`, and the JS reads as e.g. "target of repeat
+  operator is not specified"); a program queued by `Opal.queue` carries the
+  queue's own `.catch($uncaught_exception)`, so its boot failure prints its
+  own Ruby backtrace and exits 1 - the queueing code cannot rescue it; and
+  an async frame's `exit` must be stdlib/await.rb's async `Kernel#exit` (a
+  plain `Kernel#exit` raises SystemExit, which in an async def only becomes
+  a rejected Promise), so an await-poisoned entry like `UpCommand.run` must
+  rescue everything and never reject, or node dies on an unhandled
+  rejection. rack is not vendored: the wrapper's `require "rack/" +
+  "builder"` is a computed name so the builder's static scan leaves it, and
+  it activates the installed rack gem through the loader.
 - The compiler timing comparison (`tasks/performance.mjs <ref>`) is noisy: two
   runs of the same code report +-3.4% on the total and up to 330% on one
   stage. The CI matrix now gates on both comparison tasks (performance
@@ -566,15 +585,16 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   so a feature that no gem owns must raise LoadError, not the ENOENT
   `Opal.platform.load_file` raises (Opal compiles `require` to the runtime, so
   upstream's `core_ext/kernel_require.rb` hook has no Ruby-level hook point).
-- The `exe/ruby`, `exe/gem`, `exe/bundler`, `exe/drill`, `exe/irb` and `exe/lsp`
-  bundles are generated
+- The `exe/ruby`, `exe/gem`, `exe/bundler`, `exe/drill`, `exe/irb`, `exe/lsp`
+  and `exe/up` bundles are generated
   build outputs: gitignored, never committed, produced by `npm run build`
   (which `npm run setup` runs). The `.exe` files were already gitignored.
   Suites that spawn an exe rebuild it in place first (the `gems` suite rebuilds
   `exe/gem` through `tasks/gem.mjs`'s default OUT, the lsp specs rebuild
-  `exe/lsp`), and CI runs `npm run build` before the matrix. Changes to `lib/`
+  `exe/lsp`, the up specs rebuild `exe/up`), and CI runs `npm run build` before
+  the matrix. Changes to `lib/`
   only reach an exe after rebuilding the exes that carry the changed source
-  (`node tasks/{ruby,gem,bundler,drill,lsp,irb}.mjs`); corelib/stdlib changes additionally
+  (`node tasks/{ruby,gem,bundler,drill,lsp,irb,up}.mjs`); corelib/stdlib changes additionally
   need the baked-index re-run above.
 - The CLI seam after the opal/drill split: `compiler/cli/program.mjs`'s
   `Program` owns the option-to-program assembly (input, boot, load paths,
@@ -960,7 +980,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   track.
 - New features or bugfixes should come with tests. For parser, compiler,
   builder or CLI changes add specs under `spec/lib/{parser,compiler}`; for
-  the command exes under their suite's directory (`spec/lib/{drill,gems,ruby,irb,lsp}`);
+  the command exes under their suite's directory (`spec/lib/{drill,gems,ruby,irb,lsp,up}`);
   for runtime or stdlib consult the ruby/spec suite first and add new specs under
   `spec/opal` if needed.
 - See `HACKING.md` and `CONTRIBUTING.md` for more detailed guides on
