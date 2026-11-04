@@ -58,6 +58,15 @@ module ::Opal
 
       var ignoreCase = flags.includes('i');
 
+      // CRuby splices an interpolated regexp through its to_s wrapper,
+      // (?flags:...): the group keeps the part's alternation and quantifier
+      // scope from leaking into the host, and the wrapper carries the part's
+      // x mode, which JavaScript has no modifier for. The engine pattern
+      // here gets both - the parts are grouped, and an x part is spliced
+      // already stripped (the stripping keeps the language, so the answer
+      // reads the same). The shown source stays bare source as it always was.
+      var rawParts = [], engineParts = [];
+
       for (var i = 0, ii = parts.length; i < ii; i++) {
         part = parts[i];
         if (part instanceof RegExp) {
@@ -67,15 +76,32 @@ module ::Opal
               new Map([['uplevel',  1]])
             )
 
+          var options = part.$$options != null ? part.$$options : part.flags;
           part = part.$$source != null ? part.$$source : part.source;
+          if (part === '') part = '(?:)';
+
+          if (options != null && options.includes('x')) {
+            engineParts.push('(?:' + Opal.strip_extended(part) + ')');
+          } else {
+            engineParts.push('(?:' + part + ')');
+          }
+          rawParts.push(part);
+        } else {
+          // Only an empty string stands for "no pattern here": a == would
+          // also take the number 0, turning /#{0}/ into an empty pattern.
+          if (part === '') {
+            part = '(?:)';
+          } else if (typeof part !== 'string') {
+            // Stringify once: joining two arrays would otherwise ask the
+            // object for #to_s twice, and an /o literal interpolates the
+            // same object on a single evaluation.
+            part = Opal.coerce_to(part, Opal.String, 'to_s');
+          }
+          engineParts.push(part);
+          rawParts.push(part);
         }
-        // Only an empty string stands for "no pattern here": a == would
-        // also take the number 0, turning /#{0}/ into an empty pattern.
-        if (part === '') part = '(?:)';
-        parts[i] = part;
       }
 
-      parts = parts.join('');
       // Ruby shows a pattern with the newlines it was written with, so an
       // extended pattern keeps its source as given, and the stripper has to
       // run first: once escape_metacharacters turns a newline into "\n" that
@@ -84,10 +110,11 @@ module ::Opal
       // before the annotation, as it always did.
       var source, engine;
       if (flags.includes('x')) {
-        source = parts;
-        engine = Opal.escape_metacharacters(Opal.strip_extended(parts));
+        source = rawParts.join('');
+        engine = Opal.escape_metacharacters(Opal.strip_extended(engineParts.join('')));
       } else {
-        source = engine = Opal.escape_metacharacters(parts);
+        source = Opal.escape_metacharacters(rawParts.join(''));
+        engine = Opal.escape_metacharacters(engineParts.join(''));
       }
 
       var output = Opal.transform_regexp(engine, flags);

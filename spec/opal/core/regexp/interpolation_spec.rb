@@ -45,4 +45,30 @@ describe 'Regexp interpolation' do
     /#{i}/.source.should == '1'
     /#{i}/.should =~ 'a1b'
   end
+
+  it 'keeps an interpolated /x part extended inside a host without x' do
+    # CRuby carries the part's mode in its (?x-mi:...) to_s wrapper; the
+    # JavaScript engine can not, so the assembler strips it (ruby/spec
+    # builds its URI scan patterns this way, rack's lint constant too).
+    extended = /foo bar/x
+
+    /#{extended}/.should =~ 'foobar'
+    (/#{extended}/ =~ 'foo bar').should == nil
+  end
+
+  it 'keeps the scope of an interpolated alternation' do
+    # Unwrapped, x#{/a|b|c/}d would splice to xa|b|cd: the bare "b"
+    # alternative alone would answer the match.
+    alt = /a|b|c/
+    leaky = /x#{alt}d/
+
+    leaky.should =~ 'xad'
+    leaky.should =~ 'xbd'
+    leaky.should =~ 'xcd'
+    (leaky =~ 'bad').should == nil
+
+    ab = /ab/
+    /#{ab}{2}/.should =~ 'abab'
+    (/#{ab}{2}/ =~ 'abbb').should == nil
+  end
 end
