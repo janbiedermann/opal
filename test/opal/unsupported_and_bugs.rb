@@ -37,27 +37,38 @@ class TestBenchmark
 end
 
 class TestIOBuffer
-  # mmap is not supported, modifying Strings is not supported,
-  # but many below are just issues with Tempfile
+  # mmap and String-mapped buffers are not supported, neither is Thread
+  # creation (test_invalidation), the vendored minitest has no #omit
+  # (test_shared), and Opal's IO::Buffer rejects the pwrite and
+  # length+offset argument shapes below. The Tempfile-backed read/write
+  # tests run since stdlib/tempfile.rb replaced the -stempfile stub -
+  # on the node runner only, see below.
   unsupported :test_file_mapped
   unsupported :test_invalidation
   unsupported :test_new_mapped
-  unsupported :test_read
-  unsupported :test_read_with_with_offset
-  unsupported :test_read_with_with_length
-  unsupported :test_pread
-  unsupported :test_pread_offset
-  unsupported :test_private
   unsupported :test_pwrite
   unsupported :test_pwrite_offset
   unsupported :test_read_with_length_and_offset
+  unsupported :test_private
   unsupported :test_shared
   unsupported :test_string_mapped_buffer_locked
   unsupported :test_string_mapped_mutable
   unsupported :test_transfer_in_block
-  unsupported :test_write
-  unsupported :test_write_with_length_and_offset
   # also check commented lines in RANGES in test_io_buffer.rb
+end
+
+unless %w[node nodejs].include?(::Opal.JS[:platform].JS[:name])
+  class TestIOBuffer
+    # Tempfile writes and deletes through File.write/File.delete, which
+    # stay NotImplementedError on platforms with no filesystem.
+    unsupported :test_read
+    unsupported :test_read_with_with_offset
+    unsupported :test_read_with_with_length
+    unsupported :test_pread
+    unsupported :test_pread_offset
+    unsupported :test_write
+    unsupported :test_write_with_length_and_offset
+  end
 end
 
 if %w[firefox safari].include?(::Opal.JS[:platform].JS[:name])

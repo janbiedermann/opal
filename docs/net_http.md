@@ -496,8 +496,6 @@ upstream's; the transport and lifecycle are not. Deliberate deviations:
 
 ## Follow-ups
 
-- drop `-stempfile` from the Minitest stubs in `tasks/testing/minitest.mjs`
-  now that `stdlib/tempfile.rb` exists
 - the tree-side patches proposed in `test/opal/rack_compat/RACK_COMPAT.md`
   (`Time.httpdate`/`rfc2822`, flag-merging `Regexp.union`,
   `URI::RFC3986_Parser#make_regexp`, the gap-10 regexp translation) —
