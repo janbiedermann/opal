@@ -13,6 +13,11 @@ bundle (its graph is linked in by the builder's `js_linker`;
 Browsers cannot listen: there `Net::HTTP::Server.supported?` answers
 false and `.new` raises `NotImplementedError`.
 
+This file is the architecture and testing guide; the public API of both
+the server and the `Net::HTTP::Client` - with the list of deliberate
+deviations from the standard Ruby `net/http` - is in
+[net_http.md](net_http.md).
+
 ## Layout
 
 ```

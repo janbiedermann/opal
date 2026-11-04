@@ -40,6 +40,10 @@ How to enable and consume source-maps for your Opal application and be able to d
 
 How to work with template libraries in Opal, be it to share the templates with the server or to write your own.
 
+#### [HTTP: Client and Server](net_http.html)
+
+The async `Net::HTTP::Client` and the evented `Net::HTTP::Server`: their APIs, the platform matrix, and how they differ from the standard Ruby `net/http`.
+
 ---
 
 ## Working with Frameworks
