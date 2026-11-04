@@ -344,7 +344,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   rescue everything and never reject, or node dies on an unhandled
   rejection. rack is not vendored: the wrapper's `require "rack/" +
   "builder"` is a computed name so the builder's static scan leaves it, and
-  it activates the installed rack gem through the loader.
+  it activates the installed rack gem through the loader - `exe/bundler
+  install` (Gemfile) lands it in `Gem.default_dir`
+  (`~/.local/share/gem/opal/<version>`), which the exe's `Gem.try_activate`
+  searches; a system-Ruby gem (or a matz `gem install`/`bundle`) is
+  invisible without GEM_HOME. See `examples/up/`.
 - The compiler timing comparison (`tasks/performance.mjs <ref>`) is noisy: two
   runs of the same code report +-3.4% on the total and up to 330% on one
   stage. The CI matrix now gates on both comparison tasks (performance
