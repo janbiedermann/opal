@@ -496,10 +496,6 @@ upstream's; the transport and lifecycle are not. Deliberate deviations:
 
 ## Follow-ups
 
-- the tree-side patches proposed in `test/opal/rack_compat/RACK_COMPAT.md`
-  (`Time.httpdate`/`rfc2822`, flag-merging `Regexp.union`,
-  `URI::RFC3986_Parser#make_regexp`, the gap-10 regexp translation) —
-  they would let `Rack::Lint` load and tighten the Rack smoke
 - HTTP/2 WebSocket upgrade and `rack.hijack` remain unsupported;
   consider a `Net::WebSocket#on(:event)` sugar API if review prefers
   it over the options hash

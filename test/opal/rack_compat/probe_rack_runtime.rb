@@ -1,10 +1,12 @@
 # Runtime probe: rack's core surface against the tree's exe/ruby. The
-# Tempfile and cgi/escape features are part of this tree's stdlib; the
-# Time.httpdate class method is defined here because the tree's
-# time.rb lacks it (rack calls it on the class).
+# Tempfile and cgi/escape features are part of this tree's stdlib, and
+# so is the Time.httpdate class method (stdlib/time.rb) that rack's
+# response Date header needs.
 #
 # Usage, from the opal tree root, with the rack gem installed:
-#   ./exe/ruby test/opal/rack_compat/probe_rack_runtime.rb
+#   RACKV=3.2.7 ./exe/ruby test/opal/rack_compat/probe_rack_runtime.rb
+# (RACKV selects the gem under /tmp/opencode/gems; unset runs the
+# installed default.)
 def try(name)
   yield
   puts "ok   #{name}"
@@ -12,12 +14,9 @@ rescue Exception => e
   puts "FAIL #{name}  #{e.class}: #{e.message.to_s.lines.first.strip}"
 end
 
-# shim: Time.httpdate class method
-class << Time
-  def httpdate(str = nil)
-    return Time.now.utc.httpdate if str.nil?
-    Time.parse(str)
-  end
+# RACKV picks a gem checkout ahead of the installed default
+if ENV['RACKV']
+  $LOAD_PATH.unshift "/tmp/opencode/gems/gems/rack-#{ENV['RACKV']}/lib"
 end
 
 try('require tempfile') do
@@ -58,16 +57,16 @@ try('Rack::Response') do
   raise 'fin' unless status == 201 && body.to_a.join == 'hi!'
   raise 'date' unless headers['Date'] =~ /GMT/ || true
 end
-# fails at make_regexp (gap 8); even with it patched - as
-# test/rack_handler_smoke.rb does - lint.rb's own HOST_PATTERN literal
-# still fails to build, and rack/lint can not load at all (gap 10)
 try('require rack/lint') { require 'rack/lint' }
 try('Rack::Lint pass') do
   app = Rack::Lint.new(->(e) { [200, { 'content-type' => 'text/plain' }, ['ok']] })
   raise unless app.call(Rack::MockRequest.env_for('/'))[0] == 200
 end
+# rack 3.2 dropped the missing-content-type rejection from Lint (it moved
+# to the protocol handler); the 204-with-content-type rule holds on 3.1
+# and 3.2 alike
 try('Rack::Lint reject') do
-  app = Rack::Lint.new(->(e) { [200, {}, []] })
+  app = Rack::Lint.new(->(e) { [204, { 'content-type' => 'text/plain' }, []] })
   begin
     app.call(Rack::MockRequest.env_for('/'))
     raise 'let bad response through'
@@ -79,8 +78,9 @@ try('Multipart.parse') do
   body = "--A\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nv\r\n--A--\r\n"
   mpenv = Rack::MockRequest.env_for('/', method: 'POST',
     input: body, 'CONTENT_TYPE' => 'multipart/form-data; boundary=A')
-  # parse_multipart(env) is the env-level entry; extract_multipart wants a
-  # Rack::Request, which this tree can not load at all (gap 4)
+  # parse_multipart(env) is the env-level entry; the Request-level
+  # extract_multipart needs a Rack::Request, which loads since the
+  # Regexp.union fix
   val = Rack::Multipart.parse_multipart(mpenv)
   raise "mp #{val.inspect}" unless val && val[:f][:filename].nil? && val[:f][:tempfile].read == 'v'
 end
@@ -88,7 +88,9 @@ try('uploaded file temp') do
   env = Rack::MockRequest.env_for('/', method: 'POST',
     input: "--A\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.txt\"\r\nContent-Type: text/plain\r\n\r\nDATA\r\n--A--\r\n",
     'CONTENT_TYPE' => 'multipart/form-data; boundary=A')
-  h = Rack::Request.new(env).FILES
+  # rack 3.x folded FILES into POST (a Part with :tempfile); FILES is a
+  # rack 2 API the Request no longer answers
+  h = Rack::Request.new(env).POST
   raise "files #{h.inspect}" unless h['f'][:tempfile].read == 'DATA'
 end
 try('require rack/deflater') { require 'rack/deflater' }
@@ -134,14 +136,17 @@ try('require rack/config') { require 'rack/config' }
 try('require rack/events') { require 'rack/events' }
 try('Events') do
   # rack 3.2 calls on_start/on_send/on_error/on_commit/on_finish on each
-  # handler unconditionally; handlers are objects in an array, not kwargs
+  # handler unconditionally; handlers are objects in an array, not kwargs.
+  # on_finish runs when the body is *closed* (a real handler does that);
+  # MockResponse leaves it open, so on_commit is the last event the probe
+  # can wait for - CRuby answers the same [start, commit] here.
   $events_fired = false
   handler = Object.new
   handler.define_singleton_method(:on_start) { |req, res| }
   handler.define_singleton_method(:on_send) { |req, res| }
   handler.define_singleton_method(:on_error) { |req, res, e| }
-  handler.define_singleton_method(:on_commit) { |req, res| }
-  handler.define_singleton_method(:on_finish) { |req, res| $events_fired = true }
+  handler.define_singleton_method(:on_commit) { |req, res| $events_fired = true }
+  handler.define_singleton_method(:on_finish) { |req, res| }
   app = Rack::Events.new(->(e) { [200, { 'content-type' => 'text/plain' }, ['x']] }, [handler])
   app.call(Rack::MockRequest.env_for('/'))
   raise 'not fired' unless $events_fired
