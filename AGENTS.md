@@ -977,6 +977,13 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   literals (`'\)'` escapes under the `/u` flag, as in addressable) into a JS
   expression JavaScript rejects, so `require 'addressable/uri'` dies in the
   loader while `require 'public_suffix'` from the same install works.
+- `opal/runtime/regexp_transpiler.mjs` is a *compile-time* dependency:
+  `compileStaticRegexp` bakes its answer into literals, and `tasks/ruby/bundle.mjs`'s
+  `compilerKey()` now digests `opal/runtime` along with `lib/opal/{compiler,parser}`
+  so a transpiler edit invalidates `~/.cache/opal-ruby` and the gems'
+  `compiled/` digest trees. Before that it did not: a rack 3.1 lint.rb probe
+  kept failing on `[\000-\037]` from a pre-octal-fix cache entry while the
+  tree compiled it fine (`OPAL_CACHE_DISABLE=1` or a key bump proves it).
 - Regexp name plumbing (corelib + transpiler traps, each found by a rack
   probe): `Regexp#named_captures` numbers a named group among ALL capture
   groups (rack's `(?:(:(?<port>\d+)))?` - the unnamed one shifts port to 5),
