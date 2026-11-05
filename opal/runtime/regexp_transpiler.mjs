@@ -98,22 +98,73 @@ function fixOctalEscapes(regexp) {
 function renameGroupNames(regexp) {
   const renamed = new Map();
   for (const match of regexp.matchAll(/\(\?<([A-Za-z0-9_][A-Za-z0-9_\-]*)>/g)) {
-    const name = match[1];
-    if (name.includes("-")) renamed.set(name, name.replace(/-/g, "_"));
+    if (match[1].includes("-")) renamed.set(match[1], match[1].replace(/-/g, "_"));
   }
   if (renamed.size === 0) return regexp;
-  return regexp.replace(/\(\?<([A-Za-z0-9_\-]+)>|\\k<([^<>]+)>|\\g<([^<>]+)>/g,
+  return regexp.replace(/\(\?<([\w-]+)>|\\k<([^<>]+)>|\\g<([^<>]+)>/g,
     (all, definition, backreference, call) => {
       const to = renamed.get(definition ?? backreference ?? call);
       if (to === undefined) return all;
-      if (definition) return `(?<${to}>`;
-      if (backreference) return `\\k<${to}>`;
-      return `\\g<${to}>`;
+      return definition ? `(?<${to}>` : backreference ? `\\k<${to}>` : `\\g<${to}>`;
     });
 }
 
 // Onigmo group-name characters; enough to tell a definition from noise.
 const GROUP_NAME = /[A-Za-z0-9_][A-Za-z0-9_\-]*/y;
+
+// One escape- and class-aware forward scan, shared by the passes that must
+// see the pattern's structure. piece(text, pos) gets each piece (a single
+// character, an escape, a whole "[...]" run, or - only when there is no
+// named() - the opener of a "(?<name>..." group) and may return a count to
+// consume past the piece; named(name, pos, end) sees a group definition's
+// name and opener bounds; open(pos) and close(end, pos) bracket every
+// group, pos -1 for a ")" that closes nothing.
+function scanPattern(source, { piece, named, open, close }) {
+  const opens = [];
+  let i = 0;
+  while (i < source.length) {
+    const c = source[i];
+    if (c === "\\") {
+      i += piece ? piece(source.slice(i, i + 2), i) ?? 2 : 2;
+      continue;
+    }
+    if (c === "[") {
+      // a "]" right after "[" or "[^" is a literal; nested classes stay
+      // with the run
+      let end = i + 1;
+      if (source[end] === "^") end++;
+      if (source[end] === "]") end++;
+      while (end < source.length) {
+        const d = source[end];
+        if (d === "\\") end += 2;
+        else if (d === "]") { end++; break; }
+        else { const nested = d === "[" && /\[[^\]]*\]/.exec(source.slice(end)); end += nested ? nested[0].length : 1; }
+      }
+      if (piece) piece(source.slice(i, end), i);
+      i = end;
+      continue;
+    }
+    if (c === "(") {
+      opens.push(i);
+      if (open) open(i);
+      if (named && source[i + 1] === "?" && source[i + 2] === "<" && source[i + 3] !== ">") {
+        GROUP_NAME.lastIndex = i + 3;
+        const name = GROUP_NAME.exec(source);
+        if (name !== null && source[i + 3 + name[0].length] === ">") {
+          named(name[0], i, i + name[0].length + 4);
+          i += name[0].length + 4;
+          continue;
+        }
+      }
+    }
+    if (c === ")" && close) close(i, opens.pop() ?? -1);
+    if (piece) {
+      i += piece(c, i) ?? 1;
+      continue;
+    }
+    i++;
+  }
+}
 
 // Onigmo lets one pattern define the same group name several times, and
 // each definition is then a capture of that name; JavaScript demands the
@@ -125,72 +176,29 @@ const GROUP_NAME = /[A-Za-z0-9_][A-Za-z0-9_\-]*/y;
 // their names stripped, so no renamed name reaches them.
 function renameDuplicateGroups(regexp) {
   if (!regexp.includes("(?<")) return regexp;
-  let out = "", i = 0, depthClass = 0;
   const used = new Set();
-  while (i < regexp.length) {
-    const c = regexp[i];
-    if (c === "\\") { out += regexp.slice(i, i + 2); i += 2; continue; }
-    if (depthClass > 0) {
-      if (c === "[") depthClass++;
-      else if (c === "]") depthClass--;
-      out += c;
-      i++;
-      continue;
-    }
-    if (c === "[") {
-      depthClass = 1;
-      out += c;
-      i++;
-      if (regexp[i] === "^") out += regexp[i++];
-      if (regexp[i] === "]") out += regexp[i++];
-      continue;
-    }
-    if (c === "(" && regexp.startsWith("(?<", i) && regexp[i + 3] !== ">") {
-      GROUP_NAME.lastIndex = i + 3;
-      const name = (regexp.match(GROUP_NAME) ?? [null])[0];
-      if (name !== null && regexp[i + 3 + name.length] === ">") {
-        let to = name;
-        while (used.has(to)) to = `${name}_${used.size}`;
-        used.add(to);
-        out += `(?<${to}>`;
-        i += 3 + name.length + 1;
-        continue;
-      }
-    }
-    out += c;
-    i++;
-  }
+  let out = "";
+  scanPattern(regexp, {
+    piece: (text) => { out += text; },
+    named: (name, pos, end) => {
+      let to = name;
+      while (used.has(to)) to = `${name}_${used.size}`;
+      used.add(to);
+      out += to === name ? regexp.slice(pos, end) : `(?<${to}>`;
+    },
+  });
   return out;
 }
 
 // index of the ")" closing the group that opens at the "(", class- and
 // escape-aware.
 function matchGroupClose(regexp, open) {
-  let depth = 1, i = open + 1, depthClass = 0;
-  while (i < regexp.length) {
-    const c = regexp[i];
-    if (c === "\\") { i += 2; continue; }
-    if (depthClass > 0) {
-      if (c === "[") depthClass++;
-      else if (c === "]") depthClass--;
-      i++;
-      continue;
-    }
-    if (c === "[") {
-      depthClass = 1;
-      i++;
-      if (regexp[i] === "^") i++;
-      if (regexp[i] === "]") i++;
-      continue;
-    }
-    if (c === "(") depth++;
-    else if (c === ")") {
-      depth--;
-      if (depth === 0) return i;
-    }
-    i++;
-  }
-  return -1;
+  let depth = 0, found = -1;
+  scanPattern(regexp.slice(open), {
+    open: () => depth++,
+    close: (end) => { if (found === -1 && --depth === 0) found = open + end; },
+  });
+  return found;
 }
 
 // \g<name> is an Onigmo subexpression call: it re-expands the named
@@ -205,37 +213,13 @@ function expandSubexpressions(regexp) {
   if (!regexp.includes("\\g<")) return regexp;
 
   const definitions = new Map();
-  {
-    let i = 0, depthClass = 0;
-    while (i < regexp.length) {
-      const c = regexp[i];
-      if (c === "\\") { i += 2; continue; }
-      if (depthClass > 0) {
-        if (c === "[") depthClass++;
-        else if (c === "]") depthClass--;
-        i++;
-        continue;
-      }
-      if (c === "[") {
-        depthClass = 1;
-        i++;
-        if (regexp[i] === "^") i++;
-        if (regexp[i] === "]") i++;
-        continue;
-      }
-      if (c === "(" && regexp.startsWith("(?<", i) && regexp[i + 3] !== ">") {
-        GROUP_NAME.lastIndex = i + 3;
-        const name = (regexp.match(GROUP_NAME) ?? [null])[0];
-        if (name !== null && regexp[i + 3 + name.length] === ">") {
-          const bodyEnd = matchGroupClose(regexp, i);
-          if (bodyEnd !== -1 && !definitions.has(name)) {
-            definitions.set(name, regexp.slice(i + 3 + name.length + 1, bodyEnd));
-          }
-        }
-      }
-      i++;
-    }
-  }
+  scanPattern(regexp, {
+    named: (name, pos, end) => {
+      if (definitions.has(name)) return;
+      const bodyEnd = matchGroupClose(regexp, pos);
+      if (bodyEnd !== -1) definitions.set(name, regexp.slice(end, bodyEnd));
+    },
+  });
 
   const copies = new Map();
   const pending = new Set();
@@ -255,45 +239,25 @@ function expandSubexpressions(regexp) {
   }
 
   function expandCalls(where) {
-    let out = "", i = 0, depthClass = 0;
-    while (i < where.length) {
-      const c = where[i];
-      if (c === "\\") {
-        if (depthClass === 0 && where[i + 1] === "g" && where[i + 2] === "<") {
-          GROUP_NAME.lastIndex = i + 3;
-          const name = (where.match(GROUP_NAME) ?? [null])[0];
-          const close = name === null ? -1 : where.indexOf(">", i + 3 + name.length);
-          if (name !== null && close !== -1) {
-            const copy = copyOf(name);
-            if (copy === null) return null;
+    let out = "", aborted = false;
+    scanPattern(where, {
+      piece: (text, pos) => {
+        if (aborted) return;
+        if (text[0] === "\\" && text[1] === "g" && where[pos + 2] === "<") {
+          GROUP_NAME.lastIndex = pos + 3;
+          const name = GROUP_NAME.exec(where);
+          const callEnd = name === null ? -1 : where.indexOf(">", pos + 3 + name[0].length);
+          if (callEnd !== -1) {
+            const copy = copyOf(name[0]);
+            if (copy === null) { aborted = true; return; }
             out += copy;
-            i = close + 1;
-            continue;
+            return callEnd + 1 - pos;
           }
         }
-        out += where.slice(i, i + 2);
-        i += 2;
-        continue;
-      }
-      if (depthClass > 0) {
-        if (c === "[") depthClass++;
-        else if (c === "]") depthClass--;
-        out += c;
-        i++;
-        continue;
-      }
-      if (c === "[") {
-        depthClass = 1;
-        out += c;
-        i++;
-        if (where[i] === "^") out += where[i++];
-        if (where[i] === "]") out += where[i++];
-        continue;
-      }
-      out += c;
-      i++;
-    }
-    return out;
+        out += text;
+      },
+    });
+    return aborted ? null : out;
   }
 
   const expanded = expandCalls(regexp);
@@ -371,14 +335,13 @@ export function foldCaseAscii(pattern) {
   let out = "", i = 0, inClass = false;
   while (i < pattern.length) {
     const c = pattern[i];
+    if (c.codePointAt(0) > 0x7f) return null;
 
     if (c === "\\") {
-      const rest = pattern.slice(i + 1);
-      const e = rest[0];
-      if (e === undefined) return null;
-
-      if ("123456789kgQEuP".includes(e)) return null;
-      if (e === "0" && /[0-7]/.test(rest[1] ?? "")) return null;
+      const rest = pattern.slice(i + 1), e = rest[0];
+      if (e === undefined || "123456789kgQEuP".includes(e) ||
+          (e === "0" && /[0-7]/.test(rest[1] ?? "")) ||
+          (/[A-Za-z]/.test(e) && e !== "x" && !"dDwWsSbBhHRzGA".includes(e))) return null;
 
       if (e === "x") {
         const hex = /^x(?:\{([0-9A-Fa-f]+)\}|([0-9A-Fa-f]{2}))/.exec(rest);
@@ -386,22 +349,16 @@ export function foldCaseAscii(pattern) {
         const code = parseInt(hex[1] ?? hex[2], 16);
         if (code > 0x7f) return null;
         const ch = String.fromCharCode(code);
-        if (isAsciiLetter(ch)) {
-          out += inClass ? ch + otherCase(ch) : `[${otherCase(ch)}${ch}]`;
-        } else {
-          out += "\\" + hex[0];
-        }
+        if (isAsciiLetter(ch)) out += inClass ? ch + otherCase(ch) : `[${otherCase(ch)}${ch}]`;
+        else out += "\\" + hex[0];
         i += 1 + hex[0].length;
         continue;
       }
 
-      if ("dDwWsSbBhHRzGA".includes(e)) { out += "\\" + e; i += 2; continue; }
-      if (/[A-Za-z]/.test(e)) return null; // an Onigmo letter escape
-
-      out += "\\" + e; i += 2; continue; // an escaped metacharacter
+      out += "\\" + e;
+      i += 2;
+      continue;
     }
-
-    if (c.codePointAt(0) > 0x7f) return null;
 
     if (!inClass) {
       if (c === "[") {
@@ -412,115 +369,20 @@ export function foldCaseAscii(pattern) {
         if (pattern[i] === "]") { out += "]"; i++; } // a leading ] is a literal
         continue;
       }
-      if (isAsciiLetter(c)) {
-        out += `[${otherCase(c)}${c}]`;
-        i++;
+      if (isAsciiLetter(c)) { out += `[${otherCase(c)}${c}]`; i++; continue; }
+    } else {
+      if (c === "]") { inClass = false; out += "]"; i++; continue; }
+      if (isAsciiLetter(c) && pattern[i + 1] === "-" && isAsciiLetter(pattern[i + 2])) {
+        out += c + "-" + pattern[i + 2] + otherCase(c) + "-" + otherCase(pattern[i + 2]);
+        i += 3;
         continue;
       }
-      out += c;
-      i++;
-      continue;
-    }
-
-    if (c === "]") {
-      inClass = false;
-      out += "]";
-      i++;
-      continue;
-    }
-
-    if (isAsciiLetter(c) && pattern[i + 1] === "-" && isAsciiLetter(pattern[i + 2])) {
-      out += c + "-" + pattern[i + 2] + otherCase(c) + "-" + otherCase(pattern[i + 2]);
-      i += 3;
-      continue;
-    }
-    if (isAsciiLetter(c)) {
-      out += c + otherCase(c);
-      i++;
-      continue;
+      if (isAsciiLetter(c)) { out += c + otherCase(c); i++; continue; }
     }
     out += c;
     i++;
   }
   return out;
-}
-
-// The run of backslashes directly before position i is odd when i's
-// character is escaped.
-function oddBackslashesBefore(text, i) {
-  let count = 0;
-  while (i > 0 && text[i - 1] === "\\") { count++; i--; }
-  return count % 2 === 1;
-}
-
-// The atom ending the text built so far, as one token: a group, a class,
-// a multi-char escape (\xHH, \u{..}, \p{..}) or a single character.
-// Backward scan, escape-aware, on JavaScript pattern text: a class ends
-// at the scan's left edge and its "[", with "]" inside only escaped, and
-// classes hold their parentheses literally.
-function atomBefore(text) {
-  const n = text.length;
-  if (n === 0) return null;
-  const last = text[n - 1];
-
-  if (last === ")") {
-    let depth = 1, i = n - 2, inClass = 0;
-    while (i >= 0) {
-      const c = text[i];
-      if (oddBackslashesBefore(text, i)) { i--; continue; }
-      if (inClass > 0) {
-        if (c === "[") inClass--;
-        else if (c === "]") inClass++;
-      } else if (c === "]") {
-        inClass++;
-      } else if (c === ")") {
-        depth++;
-      } else if (c === "(") {
-        depth--;
-        if (depth === 0) return text.slice(i);
-      }
-      i--;
-    }
-    return null;
-  }
-
-  if (last === "]") {
-    let i = n - 2;
-    while (i >= 0) {
-      if (text[i] === "[" && !oddBackslashesBefore(text, i)) return text.slice(i);
-      i--;
-    }
-    return null;
-  }
-
-  const multi = text.match(/\\(?:u\{[0-9A-Fa-f]+\}|[pP]\{\^?[A-Za-z_=]+\}|x[0-9A-Fa-f]{2}|x\{[0-9A-Fa-f]+\})$/);
-  if (multi !== null && evenBackslashesBefore(text, text.length - multi[0].length)) return multi[0];
-
-  if (n >= 2 && text[n - 2] === "\\" && evenBackslashesBefore(text, n - 2)) {
-    return text.slice(n - 2);
-  }
-
-  if ("*+?^$|".includes(last)) return null;
-  return last;
-}
-
-// The character before position i is not itself escaped when the run of
-// backslashes that ends before i is even.
-function evenBackslashesBefore(text, i) {
-  let count = 0;
-  while (i > 0 && text[i - 1] === "\\") { count++; i--; }
-  return count % 2 === 0;
-}
-
-function isSelfContainedAtom(atom) {
-  return atom.length === 1 ||
-    /^\\[\s\S]$/.test(atom) ||
-    (atom.startsWith("[") && atom.endsWith("]")) ||
-    (atom.startsWith("(") && atom.endsWith(")"));
-}
-
-function groupWrapped(atom) {
-  return isSelfContainedAtom(atom) ? atom : `(?:${atom})`;
 }
 
 // Possessive quantifiers - X*+, X++, X?+ - repeat without giving anything
@@ -533,44 +395,33 @@ function groupWrapped(atom) {
 // assertion equivalent, and it gets the honest engine error.
 function fixPossessiveQuantifiers(regexp) {
   if (!/[+*?]\+/.test(regexp)) return regexp;
-  let out = "", i = 0, depthClass = 0;
-  while (i < regexp.length) {
-    const c = regexp[i];
-    if (c === "\\") { out += regexp.slice(i, i + 2); i += 2; continue; }
-    if (depthClass > 0) {
-      if (c === "[") depthClass++;
-      else if (c === "]") depthClass--;
-      out += c;
-      i++;
-      continue;
-    }
-    if (c === "[") {
-      depthClass = 1;
-      out += c;
-      i++;
-      if (regexp[i] === "^") out += regexp[i++];
-      if (regexp[i] === "]") out += regexp[i++];
-      continue;
-    }
-    if ((c === "*" || c === "+" || c === "?") && regexp[i + 1] === "+") {
-      const atom = atomBefore(out);
-      if (atom !== null) {
-        out = out.slice(0, out.length - atom.length);
-        // The assertion copies the atom; a copy can not re-define its
-        // group names.
-        const wrapped = groupWrapped(stripGroupNameDefinitions(atom));
-        if (c === "?") {
-          out += `(?:(?=${wrapped})${atom}|(?!${wrapped}))`;
-        } else {
-          out += `${atom}${c}(?!${wrapped})`;
+  let out = "";
+  const atoms = [], marks = [];
+  scanPattern(regexp, {
+    piece: (text, pos) => {
+      if ((text === "*" || text === "+" || text === "?") && regexp[pos + 1] === "+") {
+        const atom = atoms.length > 0 ? atoms[atoms.length - 1] : null;
+        if (atom !== null && !"*+?^$|".includes(atom)) {
+          // The assertion copies the atom; a copy can not re-define its
+          // group names, and only a bare class, group or escape stands on
+          // its own inside the lookahead.
+          let wrapped = stripGroupNameDefinitions(atom);
+          if (atom.length > 2 && !"([".includes(atom[0]) && atom[0] !== "\\") wrapped = `(?:${wrapped})`;
+          if (text === "?") out = out.slice(0, out.length - atom.length) + `(?:(?=${wrapped})${atom}|(?!${wrapped}))`;
+          else out += `${text}(?!${wrapped})`;
+          return 2;
         }
-        i += 2;
-        continue;
       }
-    }
-    out += c;
-    i++;
-  }
+      out += text;
+      if (text === "(") marks.push(atoms.length);
+      else if (text !== ")") atoms.push(text); // close() already pushed the group
+    },
+    close: (end, openPos) => {
+      if (openPos === -1) { atoms.push(null); return; }
+      atoms.length = marks.pop();
+      atoms.push(regexp.slice(openPos, end + 1));
+    },
+  });
   return out;
 }
 
