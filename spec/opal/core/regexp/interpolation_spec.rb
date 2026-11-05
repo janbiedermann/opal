@@ -71,4 +71,16 @@ describe 'Regexp interpolation' do
     /#{ab}{2}/.should =~ 'abab'
     (/#{ab}{2}/ =~ 'abbb').should == nil
   end
+
+  it 'keeps the scope in the source too, for a re-embedded pattern' do
+    # Regexp.union and make_regexp embed Regexp#source; an interpolated
+    # part without its group would let the host's quantifier bind only its
+    # last piece (CRuby carries the group in its (?flags:...) wrapper).
+    pair = /\.(ab)/
+    source = /#{pair}{2}/.source
+    re = Regexp.new(source)
+
+    re.should =~ '.ab.ab'
+    (re =~ '.ab').should == nil
+  end
 end

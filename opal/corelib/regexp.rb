@@ -41,23 +41,12 @@ class ::Regexp < `RegExp`
 
     def union(*parts)
       %x{
-        function exclude_compatible(flags) {
-          return (flags || 0) & ~#{MULTILINE} & ~#{EXTENDED};
-        }
-        function compatible_flags(first, second) {
-          return exclude_compatible(first) == exclude_compatible(second)
-        }
-
-        var is_first_part_array, quoted_validated, part, options, each_part_options;
+        var part, source, bits, item, items = [], i;
         if (parts.length == 0) {
           return /(?!)/;
         }
-        // return fast if there's only one element
-        if (parts.length == 1 && parts[0].$$is_regexp) {
-          return parts[0];
-        }
         // cover the 2 arrays passed as arguments case
-        is_first_part_array = parts[0].$$is_array;
+        var is_first_part_array = parts[0].$$is_array;
         if (parts.length > 1 && is_first_part_array) {
           #{::Kernel.raise ::TypeError, 'no implicit conversion of Array into String'}
         }
@@ -65,28 +54,102 @@ class ::Regexp < `RegExp`
         if (is_first_part_array) {
           parts = parts[0];
         }
-        options = undefined;
-        quoted_validated = [];
-        for (var i=0; i < parts.length; i++) {
+
+        // Turn every part into [pattern text, options bits or null]; parts
+        // that answer to_regexp convert, as CRuby's union converts them.
+        for (i = 0; i < parts.length; i++) {
+          part = parts[i];
+          if (!part.$$is_string && !part.$$is_regexp && part['$respond_to?']('to_regexp')) {
+            parts[i] = part = #{::Regexp.try_convert(`part`)};
+          }
+        }
+
+        // return fast if there's only one element, conversion included
+        if (parts.length == 1 && parts[0].$$is_regexp) {
+          return parts[0];
+        }
+
+        items = [];
+        for (i = 0; i < parts.length; i++) {
           part = parts[i];
           if (part.$$is_string) {
-            quoted_validated.push(#{escape(`part`)});
+            items.push([#{escape(`part`)}, null]);
           }
           else if (part.$$is_regexp) {
-            each_part_options = #{`part`.options};
-            if (options != undefined && !compatible_flags(options, each_part_options)) {
-              #{::Kernel.raise ::TypeError, 'All expressions must use the same options'}
-            }
-            options = each_part_options;
-            quoted_validated.push('(?:'+#{`part`.source}+')');
+            items.push([(part.$$source != null ? part.$$source : part.source), #{`part`.options}]);
           }
           else {
-            quoted_validated.push(#{escape(`part`.to_str)});
+            items.push([#{escape(`part`.to_str)}, null]);
+          }
+        }
+
+        var any_i = false, all_i = true, plain = false, last_bits, fold_i;
+        for (i = 0; i < items.length; i++) {
+          bits = items[i][1];
+          if (bits === null) { plain = true; continue; }
+          if (bits & #{IGNORECASE}) { any_i = true; } else { all_i = false; }
+          last_bits = bits;
+        }
+
+        // CRuby keeps each part's flags in its own (?flags:...) group, and
+        // of Opal's three flags only i has a per-part meaning the JavaScript
+        // engine can not carry: m only ever reaches the engine as the flag
+        // string of the last part (as it did before), and x an assembly can
+        // strip per part with the language preserved (Opal's own literal
+        // handling is that same strip). So when the parts disagree on i -
+        // or a case sensitive quoted string sits among i parts, as CRuby
+        // keeps them - every i part has its ASCII letters case-folded into
+        // the pattern text, and the result carries no i. A part that will
+        // not fold that way keeps the old refusal.
+        fold_i = any_i && (!all_i || plain);
+
+        var quoted_validated = [], options, folded;
+        for (i = 0; i < items.length; i++) {
+          item = items[i];
+          source = item[0];
+          bits = item[1];
+          if (bits === null) {
+            quoted_validated.push(source);
+            continue;
+          }
+          if (bits & #{EXTENDED}) {
+            source = #{::Opal.strip_extended(`source`)};
+          }
+          if (fold_i && (bits & #{IGNORECASE})) {
+            folded = #{::Opal.fold_case_ascii(`source`)};
+            if (folded === nil) {
+              #{::Kernel.raise ::TypeError, 'All expressions must use the same options'}
+            }
+            source = folded;
+          }
+          quoted_validated.push('(?:' + source + ')');
+        }
+
+        if (last_bits !== undefined) {
+          options = last_bits & ~#{EXTENDED};
+          if (fold_i) {
+            options &= ~#{IGNORECASE};
           }
         }
       }
       # Take advantage of logic that can parse options from JS Regex
       new(`quoted_validated`.join('|'), `options`)
+    end
+
+    def try_convert(object)
+      %x{
+        if (object.$$is_regexp) {
+          return object;
+        }
+        if (object['$respond_to?']('to_regexp')) {
+          var converted = object.$to_regexp();
+          if (converted.$$is_regexp) {
+            return converted;
+          }
+          #{::Kernel.raise ::TypeError, "can't convert #{`object`.class} to Regexp (#{`object`.class}#to_regexp gives #{`converted`.class})"}
+        }
+        return nil;
+      }
     end
 
     def new(regexp, options = undefined)
@@ -263,18 +326,75 @@ class ::Regexp < `RegExp`
     }
   end
 
-  def names
-    source.scan(/\(?<(\w+)>/, no_matchdata: true).map(&:first).uniq
-  end
+  # The capture indexes of every named group, in pattern order. A named
+  # group's index is its position among ALL capture groups, unnamed ones
+  # counted too (rack's AUTHORITY pattern, for one, wraps the port group in
+  # an unnamed one). The paren is required, not optional: a bare <name> in
+  # the pattern (a \g<name> subexpression call, for one) is not a group
+  # definition, and Onigmo names may hold hyphens where JavaScript
+  # identifiers stop.
+  #
+  # Name characters are tested against this frozen string, not with =~:
+  # this method runs through MatchData#[] on a name, and a =~ that misses
+  # would answer $~ nil over there and break Regexp.last_match.
+  NAME_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'
 
   def named_captures
-    source.scan(/\(?<(\w+)>/, no_matchdata: true) # Scan for capture groups
-          .map(&:first)                           # Get the first regexp match (\w+)
-          .each_with_index                        # Add index to an iterator
-          .group_by(&:first)                      # Group by the capture group names
-          .transform_values do |i|                # Convert hash values
-            i.map { |j| j.last + 1 }              # Drop the capture group names; increase indexes by 1
+    result = {}
+    index = 0
+    i = 0
+    depth = 0 # character class nesting
+    src = source
+    len = src.length
+
+    while i < len
+      c = src[i]
+
+      if c == '\\'
+        i += 2
+        next
+      end
+
+      if depth > 0
+        depth += 1 if c == '['
+        depth -= 1 if c == ']'
+        i += 1
+        next
+      end
+
+      if c == '['
+        depth = 1
+        i += 1
+        i += 1 if src[i] == '^'
+        i += 1 if src[i] == ']' # a leading ] is a literal
+        next
+      end
+
+      if c == '('
+        if src[i + 1] == '?' && src[i + 2] == '<' && src[i + 3] != '=' && src[i + 3] != '!'
+          j = i + 3
+          j += 1 while j < len && NAME_CHARS.include?(src[j])
+          name = src[(i + 3)...j]
+          unless name.empty?
+            index += 1
+            (result[name] ||= []) << index
           end
+          i = j
+        elsif src[i + 1] != '?'
+          index += 1
+        end
+        i += 1
+        next
+      end
+
+      i += 1
+    end
+
+    result
+  end
+
+  def names
+    named_captures.keys
   end
 
   def ~
@@ -409,8 +529,15 @@ class MatchData
 
   def named_captures
     matches = captures
-    regexp.named_captures.transform_values do |i|
-      matches[i.last - 1]
+    regexp.named_captures.transform_values do |indices|
+      # Onigmo answers a repeated name by the group of that name that
+      # captured - when several did, the last one in the pattern.
+      value = nil
+      indices.each do |idx|
+        captured = matches[idx - 1]
+        value = captured unless captured.nil?
+      end
+      value
     end
   end
 

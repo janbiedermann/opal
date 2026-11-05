@@ -49,6 +49,17 @@ module ::Opal
     `Opal.esm['runtime/regexp_transpiler'].stripExtended(regexp)`
   end
 
+  # Folds the i flag's ASCII case-insensitivity into the pattern itself
+  # (see the transpiler), so a part that needs i can sit inside a pattern
+  # that does not carry the flag. Answers nil when the fold can not keep
+  # the pattern's meaning.
+  def self.fold_case_ascii(regexp)
+    %x{
+      var folded = Opal.esm['runtime/regexp_transpiler'].foldCaseAscii(regexp);
+      return folded === null ? nil : folded;
+    }
+  end
+
   # Combine multiple regexp parts together
   def self.regexp(parts, flags)
     %x{
@@ -64,7 +75,9 @@ module ::Opal
       // x mode, which JavaScript has no modifier for. The engine pattern
       // here gets both - the parts are grouped, and an x part is spliced
       // already stripped (the stripping keeps the language, so the answer
-      // reads the same). The shown source stays bare source as it always was.
+      // reads the same). The shown source gets the group too: a source
+      // re-embedded into another pattern (Regexp.union re-embeds parts)
+      // keeps the scope it had here; string parts stay bare, as in CRuby.
       var rawParts = [], engineParts = [];
 
       for (var i = 0, ii = parts.length; i < ii; i++) {
@@ -85,7 +98,10 @@ module ::Opal
           } else {
             engineParts.push('(?:' + part + ')');
           }
-          rawParts.push(part);
+          // Group the shown source too: a re-embedded source must keep the
+          // scope it had here (Regexp.union re-embeds parts), and CRuby's
+          // to_s wrapper carries the same group.
+          rawParts.push('(?:' + part + ')');
         } else {
           // Only an empty string stands for "no pattern here": a == would
           // also take the number 0, turning /#{0}/ into an empty pattern.

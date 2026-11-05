@@ -977,6 +977,21 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   literals (`'\)'` escapes under the `/u` flag, as in addressable) into a JS
   expression JavaScript rejects, so `require 'addressable/uri'` dies in the
   loader while `require 'public_suffix'` from the same install works.
+- Regexp name plumbing (corelib + transpiler traps, each found by a rack
+  probe): `Regexp#named_captures` numbers a named group among ALL capture
+  groups (rack's `(?:(:(?<port>\d+)))?` - the unnamed one shifts port to 5),
+  and its scanner must not use `=~`: it runs through `MatchData#[]` on a
+  name, and a `=~` miss answers `$~` nil over there, which turned
+  `Regexp.last_match(uncoercible)`'s TypeError into nil (test with a frozen
+  char-list `include?`). Onigmo allows one group name twice where JS
+  rejects it: the transpiler renames later definitions `name_<n>` (only the
+  definitions - `\k<`/`\g<` keep the name, which stays the first) and
+  `MatchData#named_captures` answers the group of that name that captured,
+  last when several did. `\g<name>` re-expands the *pattern*, so
+  `/(?<d>\d)\g<d>/` matches "56" while `\k<d>` needs "55" - write specs
+  against CRuby, not intuition. Literal specs (`/(?<a>x)/`-style) exercise
+  the runtime `$regexp` assembler, not compile-time literals: the compiler
+  routes `/\(\?[(<>#]|[*+?]\+|\\G/` patterns to it (nodes/regexp.mjs).
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
