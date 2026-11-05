@@ -999,6 +999,24 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   against CRuby, not intuition. Literal specs (`/(?<a>x)/`-style) exercise
   the runtime `$regexp` assembler, not compile-time literals: the compiler
   routes `/\(\?[(<>#]|[*+?]\+|\\G/` patterns to it (nodes/regexp.mjs).
+- `tasks/performance.mjs <ref>` can FAIL on identical code: parser totals
+  swung +0.94% to +8.26% and compiler totals -1.95% to +7.54% between runs
+  of the same trees on an idle box (the parser suite is byte-identical for
+  most diffs). Bound a suspected regression instead: import both versions
+  of a changed pure-JS compile-time module into one node process over the
+  corpus literals (the transpiler's gap-10 passes costed 0.015 ms over 16
+  literals), and run `benchmark/parser/bench_compiler.mjs tmp/performance/
+  corpus` in separate processes per tree, swapping the base file in with
+  `git checkout <ref> -- <file>`, keeping the min per stage. The `all file
+  total` FAIL is one line: its `glob` case (`Dir.glob` on a two-entry dir)
+  is bimodal at ~1.0/1.5 ms in the full bench - GC pressure from the
+  preceding cases; ~62 us run alone - and either tree can sample either
+  mode, so that one line moves the whole family past the 5% gate.
+- The codesize task's `opal/full` bundle must be entered as `require "opal"`
+  plus `require "opal/full"`: `opal/opal/full.rb` is only the extra-corelib
+  layer and requires neither the runtime nor mini, so a standalone entry
+  measures just the patch layer (a byte-identical full bundle hid a 57 kB
+  dev growth in the mini-bundled `opal/runtime/regexp_transpiler.mjs`).
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
