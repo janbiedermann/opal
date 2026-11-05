@@ -9,7 +9,7 @@ import { glob } from "./glob.mjs";
 import { ROOT, envData, randomSeed, runOpal } from "./common.mjs";
 import { withHttpServer } from "./http_server.mjs";
 
-const STUBS = ["optparse", "io/console", "timeout", "mutex_m", "rubygems", "tempfile", "monitor"].map((s) => `-s${s}`);
+const STUBS = ["optparse", "io/console", "timeout", "mutex_m", "rubygems", "monitor"].map((s) => `-s${s}`);
 
 const OPAL_FILES = [
   "opal/test_benchmark.rb",
@@ -50,8 +50,8 @@ const NODE_FILES = [
 // async Net::HTTP::Client against the in-process fixture server of
 // test/gems_http_fixture.rb. A server is a node capability, so this batch
 // runs on nodejs only. It needs the real optparse/timeout/tempfile/rubygems
-// (rubygems itself reads them), so it does not take the STUBS list - only
-// mutex_m and monitor, which minitest wants stubbed.
+// (rubygems itself reads them); tempfile is now real in both batches too,
+// so this pass only stubs mutex_m and monitor, which minitest wants.
 const GEMS_FILES = [
   "opal/test_gems_remote_fetcher.rb",
   "opal/test_gems_remote_source.rb",

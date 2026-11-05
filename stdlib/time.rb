@@ -65,17 +65,143 @@ class Time
     end
   end
 
-  def self.zone_offset(zone) # :nodoc:
-    return 0 if zone == "Z" || zone == "z"
+  # Named zones CRuby's Time.zone_offset knows: the RFC 822 abbreviations
+  # and the single letter military zones, in hours.
+  ZONE_OFFSETS = { # :nodoc:
+    'UTC' => 0, 'Z' => 0, 'UT' => 0, 'GMT' => 0,
+    'EST' => -5, 'EDT' => -4, 'CST' => -6, 'CDT' => -5,
+    'MST' => -7, 'MDT' => -6, 'PST' => -8, 'PDT' => -7,
+    'A' => 1, 'B' => 2, 'C' => 3, 'D' => 4, 'E' => 5, 'F' => 6,
+    'G' => 7, 'H' => 8, 'I' => 9, 'K' => 10, 'L' => 11, 'M' => 12,
+    'N' => -1, 'O' => -2, 'P' => -3, 'Q' => -4, 'R' => -5, 'S' => -6,
+    'T' => -7, 'U' => -8, 'V' => -9, 'W' => -10, 'X' => -11, 'Y' => -12,
+  }.freeze
 
-    # delete would read "+-" as a range, and that range covers the digits.
-    digits = zone.gsub(/\D/, "")
+  # :nodoc:
+  NUMERIC_ZONE_PATTERN = /\A([+-])(\d\d)(:?)(\d\d)(?:\3(\d\d))?\z/
 
-    (zone.start_with?("-") ? -1 : 1) * (digits[0, 2].to_i * 3600 + digits[2, 2].to_i * 60)
+  # CRuby's Time.zone_offset: seconds east of UTC for a numeric zone
+  # (+HH, +HHMM, +HH:MM, +HH:MM:SS), for a named zone in ZONE_OFFSETS, or
+  # for the machine's own zone name in winter or summer; nil when unknown.
+  def self.zone_offset(zone, year = now.year)
+    zone = zone.to_s.upcase
+
+    if (match = NUMERIC_ZONE_PATTERN.match(zone))
+      sign, hour, _sep, min, sec = match.captures
+      seconds = hour.to_i * 3600 + min.to_i * 60 + (sec || "0").to_i
+      sign == "-" ? -seconds : seconds
+    elsif zone.match?(/\A[+-]\d\d\z/)
+      zone.to_i * 3600
+    elsif ZONE_OFFSETS.include?(zone)
+      ZONE_OFFSETS[zone] * 3600
+    else
+      found = nil
+      [Time.local(year, 1, 1), Time.local(year, 7, 1)].each do |time|
+        name = time.zone
+        if name && name.upcase == zone
+          found = time.utc_offset
+          break
+        end
+      end
+      found
+    end
   end
 
   class << self
     alias iso8601 xmlschema
+  end
+
+  ##
+  # Time.rfc2822 and Time.httpdate, the parsers for the e-mail and HTTP date
+  # formats CRuby ships in its time library. Opal's Time has no
+  # #localtime(utc_offset) to tag the parsed zone, so these answer the same
+  # instant as a UTC Time where CRuby answers one in the named zone; == and
+  # every arithmetic comparison read the instant, so they agree either way.
+
+  MONTH_ABBREVIATIONS = { # :nodoc:
+    'JAN' => 1, 'FEB' => 2, 'MAR' => 3, 'APR' => 4, 'MAY' => 5, 'JUN' => 6,
+    'JUL' => 7, 'AUG' => 8, 'SEP' => 9, 'OCT' => 10, 'NOV' => 11, 'DEC' => 12,
+  }.freeze
+
+  # RFC 2822 allows (comments) wherever whitespace is, so the pattern stays
+  # unanchored at the end: the folded-whitespace grammar also lets the
+  # colons of the time be padded, hence the \s*:\s* shapes. A comment glued
+  # inside a token ("09(comment):") still fails, as CRuby's rejects it.
+  RFC2822_PATTERN = %r{
+    \A\s*
+      (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*,\s*)?
+      (\d{1,2})\s+
+      (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+
+      (\d{2,})\s+
+      (\d{2})\s*:\s*(\d{2})
+      (?:\s*:\s*(\d{2}))?
+      \s+
+      ([+-]\d{4}|
+       UT|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT|[A-IK-Z])
+  }ix
+
+  def self.rfc2822(str)
+    match = RFC2822_PATTERN.match(str)
+    if match.nil?
+      raise ArgumentError, "not RFC 2822 compliant date: #{str.inspect}"
+    end
+
+    day, month, year, hour, minute, second, zone = match.captures
+
+    # Two and three digit years are completed as RFC 2822 prescribes.
+    year = year.to_i
+    year += year < 50 ? 2000 : 1900 if match[3].length <= 3
+
+    # The wall time read from the string is west (or east) of UTC by the
+    # zone's offset, so the instant is that wall time shifted back.
+    offset = zone_offset(zone) || 0
+    Time.utc(year, MONTH_ABBREVIATIONS[month.upcase], day.to_i,
+      hour.to_i, minute.to_i, (second || "0").to_i) - offset
+  end
+
+  class << self
+    alias rfc822 rfc2822
+  end
+
+  # The three HTTP-date forms RFC 2616 admits, checked in CRuby's order:
+  # RFC 1123, RFC 850 and asctime. \x20 stays a literal space under /x, as
+  # the formats demand exactly one (asctime pads its day with a space).
+  HTTP_RFC1123_PATTERN = %r{
+    \A\s*(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\x20
+      (\d{2})\x20(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\x20
+      (\d{4})\x20(\d{2}):(\d{2}):(\d{2})\x20GMT\s*\z
+  }ix
+
+  # :nodoc:
+  HTTP_RFC850_PATTERN = %r{
+    \A\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\x20
+      (\d\d)-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d\d)\x20
+      (\d\d):(\d\d):(\d\d)\x20GMT\s*\z
+  }ix
+
+  # :nodoc:
+  HTTP_ASCTIME_PATTERN = %r{
+    \A\s*(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\x20
+      (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\x20(\d\d|\x20\d)\x20
+      (\d\d):(\d\d):(\d\d)\x20(\d{4})\s*\z
+  }ix
+
+  def self.httpdate(str)
+    if HTTP_RFC1123_PATTERN.match?(str)
+      rfc2822(str).utc
+    elsif (match = HTTP_RFC850_PATTERN.match(str))
+      day, month, year, hour, minute, second = match.captures
+      year = year.to_i
+      year += year < 50 ? 2000 : 1900
+      Time.utc(year, MONTH_ABBREVIATIONS[month.upcase], day.to_i,
+        hour.to_i, minute.to_i, second.to_i)
+    elsif (match = HTTP_ASCTIME_PATTERN.match(str))
+      month, day, hour, minute, second, year = match.captures
+      Time.utc(year.to_i, MONTH_ABBREVIATIONS[month.upcase], day.to_i,
+        hour.to_i, minute.to_i, second.to_i)
+    else
+      raise ArgumentError, "not RFC 2616 compliant date: #{str.inspect}"
+    end
   end
 
   def self.def_formatter(name, format, on_utc: false, utc_tz: nil, tz_format: nil, fractions: false, on: self)

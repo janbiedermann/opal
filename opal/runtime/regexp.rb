@@ -49,6 +49,17 @@ module ::Opal
     `Opal.esm['runtime/regexp_transpiler'].stripExtended(regexp)`
   end
 
+  # Folds the i flag's ASCII case-insensitivity into the pattern itself
+  # (see the transpiler), so a part that needs i can sit inside a pattern
+  # that does not carry the flag. Answers nil when the fold can not keep
+  # the pattern's meaning.
+  def self.fold_case_ascii(regexp)
+    %x{
+      var folded = Opal.esm['runtime/regexp_transpiler'].foldCaseAscii(regexp);
+      return folded === null ? nil : folded;
+    }
+  end
+
   # Combine multiple regexp parts together
   def self.regexp(parts, flags)
     %x{
@@ -57,6 +68,17 @@ module ::Opal
       if (flags == null) flags = '';
 
       var ignoreCase = flags.includes('i');
+
+      // CRuby splices an interpolated regexp through its to_s wrapper,
+      // (?flags:...): the group keeps the part's alternation and quantifier
+      // scope from leaking into the host, and the wrapper carries the part's
+      // x mode, which JavaScript has no modifier for. The engine pattern
+      // here gets both - the parts are grouped, and an x part is spliced
+      // already stripped (the stripping keeps the language, so the answer
+      // reads the same). The shown source gets the group too: a source
+      // re-embedded into another pattern (Regexp.union re-embeds parts)
+      // keeps the scope it had here; string parts stay bare, as in CRuby.
+      var rawParts = [], engineParts = [];
 
       for (var i = 0, ii = parts.length; i < ii; i++) {
         part = parts[i];
@@ -67,15 +89,35 @@ module ::Opal
               new Map([['uplevel',  1]])
             )
 
+          var options = part.$$options != null ? part.$$options : part.flags;
           part = part.$$source != null ? part.$$source : part.source;
+          if (part === '') part = '(?:)';
+
+          if (options != null && options.includes('x')) {
+            engineParts.push('(?:' + Opal.strip_extended(part) + ')');
+          } else {
+            engineParts.push('(?:' + part + ')');
+          }
+          // Group the shown source too: a re-embedded source must keep the
+          // scope it had here (Regexp.union re-embeds parts), and CRuby's
+          // to_s wrapper carries the same group.
+          rawParts.push('(?:' + part + ')');
+        } else {
+          // Only an empty string stands for "no pattern here": a == would
+          // also take the number 0, turning /#{0}/ into an empty pattern.
+          if (part === '') {
+            part = '(?:)';
+          } else if (typeof part !== 'string') {
+            // Stringify once: joining two arrays would otherwise ask the
+            // object for #to_s twice, and an /o literal interpolates the
+            // same object on a single evaluation.
+            part = Opal.coerce_to(part, Opal.String, 'to_s');
+          }
+          engineParts.push(part);
+          rawParts.push(part);
         }
-        // Only an empty string stands for "no pattern here": a == would
-        // also take the number 0, turning /#{0}/ into an empty pattern.
-        if (part === '') part = '(?:)';
-        parts[i] = part;
       }
 
-      parts = parts.join('');
       // Ruby shows a pattern with the newlines it was written with, so an
       // extended pattern keeps its source as given, and the stripper has to
       // run first: once escape_metacharacters turns a newline into "\n" that
@@ -84,10 +126,11 @@ module ::Opal
       // before the annotation, as it always did.
       var source, engine;
       if (flags.includes('x')) {
-        source = parts;
-        engine = Opal.escape_metacharacters(Opal.strip_extended(parts));
+        source = rawParts.join('');
+        engine = Opal.escape_metacharacters(Opal.strip_extended(engineParts.join('')));
       } else {
-        source = engine = Opal.escape_metacharacters(parts);
+        source = Opal.escape_metacharacters(rawParts.join(''));
+        engine = Opal.escape_metacharacters(engineParts.join(''));
       }
 
       var output = Opal.transform_regexp(engine, flags);

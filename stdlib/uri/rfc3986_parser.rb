@@ -161,6 +161,33 @@ module URI
       uris.inject :merge
     end
 
+    # Compatibility for the RFC2396 parser's make_regexp, the one gems ask
+    # URI::DEFAULT_PARSER for (rack/lint's absolute-form constant, for one):
+    # with no schemes it answers the absolute-URI pattern, with schemes the
+    # same pattern restricted to them. Upstream's method delegates to
+    # RFC2396_Parser, the parser this one replaced, so the answer comes from
+    # the RFC3986 grammar instead.
+    def make_regexp(schemes = nil)
+      unless schemes
+        RFC3986_URI
+      else
+        schemes = Array(schemes)
+        # Optimization for a literal pattern. The embedded pattern comes
+        # anchor-free and single-line, so the host's own \A...\z and the
+        # scheme test stay in charge.
+        if schemes.size == 1
+          scheme, = schemes
+          /\A#{Regexp.escape(scheme)}:#{unanchored(RFC3986_relative_ref)}\z/
+        else
+          # The test keeps the scheme choice cheap; the full absolute-URI
+          # pattern still matches the whole thing (its relative-ref part
+          # can not carry a scheme colon, so embedding that one alone would
+          # refuse every candidate).
+          /\A(?=#{Regexp.union(*schemes)}:)#{unanchored(RFC3986_URI)}\z/
+        end
+      end
+    end
+
     @@to_s = Kernel.instance_method(:to_s)
     if @@to_s.respond_to?(:bind_call)
       def inspect
@@ -186,6 +213,18 @@ module URI
         OPAQUE: %r[\A(?:[^/].*)?\z],
         PORT: /\A[\x09\x0a\x0c\x0d ]*\d*[\x09\x0a\x0c\x0d ]*\z/,
       }
+    end
+
+    # The grammar constants come anchored; a host regexp that adds its own
+    # \A...\z and merely embeds one of them wants the language without the
+    # anchors. The runtime's own transform gives the single-line, already
+    # stripped pattern text; its leading ^ and trailing $ are the constants'
+    # \A and \z (the patterns are never multiline), so cutting them is exact.
+    # The answer is an ordinary pattern: its source holds no whitespace, so
+    # any host literal can splice it, x mode or not.
+    def unanchored(regexp)
+      source, = Opal.transform_regexp(regexp.source, 'x')
+      Regexp.new(source.sub(/\A\^/, '').sub(/\$\z/, ''))
     end
 
     def convert_to_uri(uri)

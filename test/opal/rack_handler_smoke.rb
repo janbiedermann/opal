@@ -18,25 +18,6 @@ module Kernel
   end
 end
 
-# rack/lint builds a request-target regexp with
-# URI::RFC3986_Parser#make_regexp, which this tree's uri library has
-# not ported (RACK_COMPAT gap 8). Until it lands, assemble the same
-# pattern from the parser's own grammar constants, dropping the x-mode
-# whitespace and the group names so lint can embed it without
-# collisions.
-require 'uri'
-unless URI::RFC3986_Parser.method_defined?(:make_regexp)
-  module URI
-    class RFC3986_Parser
-      def make_regexp(schemes = nil)
-        src = URI::RFC3986_Parser::RFC3986_URI.source
-        src = src.gsub(/\s+/, '').gsub(/\(\?<[^>]*>/, '(?:')
-        Regexp.new(src)
-      end
-    end
-  end
-end
-
 require 'rack/handler/up'
 require 'net/http'
 

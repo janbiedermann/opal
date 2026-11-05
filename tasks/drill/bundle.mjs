@@ -31,7 +31,13 @@ import { compilerKey } from "../ruby/bundle.mjs";
 
 // The tree beside the exe wins (lib/opal/drill/paths.mjs); this map only
 // answers when no tree is found. node_modules stays out: the vendored npm
-// packages under stdlib are JavaScript dependencies, not Ruby sources.
+// packages under stdlib are JavaScript dependencies, not Ruby sources -
+// but the graph files under stdlib/dependencies do ride along, since the
+// Builder links those graphs at compile time and needs the files. The
+// dev/bench/doc trees of the vendored packages are never in a required
+// graph, and stay out of the payload.
+const PAYLOAD_PRUNE_DIRS = new Set(["test", "tests", "benchmark", "benchmarks", "doc", "docs", "example", "examples", "browser"]);
+
 function drillSources() {
   const sources = {};
   const walk = (dir, rel) => {
@@ -39,8 +45,9 @@ function drillSources() {
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name === "node_modules") continue;
+      if (rel.startsWith("stdlib/dependencies/") && PAYLOAD_PRUNE_DIRS.has(entry.name)) continue;
       if (entry.isDirectory()) walk(`${dir}/${entry.name}`, `${rel}${entry.name}/`);
-      else if (/\.(rb|mjs|js)$/.test(entry.name)) sources[`${rel}${entry.name}`] = readFileSync(join(ROOT, dir, entry.name), "utf8");
+      else if (/\.(rb|mjs|cjs|js)$/.test(entry.name)) sources[`${rel}${entry.name}`] = readFileSync(join(ROOT, dir, entry.name), "utf8");
     }
   };
   for (const dir of ["opal", "stdlib"]) walk(dir, `${dir}/`);

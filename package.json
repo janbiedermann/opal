@@ -2,7 +2,7 @@
   "name": "opal-dev",
   "private": true,
   "scripts": {
-    "build": "npm run build-parser && npm run compiler-gen-fixtures && npm run lsp-gen-index-sources && npm run build-ruby && npm run build-gem && npm run build-bundler && npm run build-lsp && npm run build-irb && npm run build-drill && npm run build-ruby-exe && npm run build-gem-exe && npm run build-bundler-exe && npm run build-lsp-exe && npm run build-irb-exe && npm run build-drill-exe",
+    "build": "npm run build-parser && npm run compiler-gen-fixtures && npm run lsp-gen-index-sources && npm run build-ruby && npm run build-gem && npm run build-bundler && npm run build-lsp && npm run build-irb && npm run build-drill && npm run build-up && npm run build-ruby-exe && npm run build-gem-exe && npm run build-bundler-exe && npm run build-lsp-exe && npm run build-irb-exe && npm run build-drill-exe && npm run build-up-exe",
     "build-bundler": "node tasks/bundler.mjs",
     "build-bundler-exe": "node tasks/bundler_exe.mjs",
     "build-drill": "node tasks/drill.mjs",
@@ -16,6 +16,8 @@
     "build-parser": "node tasks/build-parser.mjs",
     "build-ruby": "node tasks/ruby.mjs",
     "build-ruby-exe": "node tasks/ruby_exe.mjs",
+    "build-up": "node tasks/up.mjs",
+    "build-up-exe": "node tasks/up_exe.mjs",
     "codesize": "node tasks/codesize.mjs",
     "compiler-gen-fixtures": "node tasks/compiler/update_fixtures.mjs",
     "format-filters": "node tasks/format-filters.mjs",

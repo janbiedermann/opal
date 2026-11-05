@@ -6,7 +6,7 @@
 //   node tasks/test.mjs -R chrome mspec  # browser runners for the Opal suites
 //   node tasks/test.mjs spec/opal/core/kernel spec/ruby/core/array/flatten_spec.rb test/opal/test_base64.rb
 //
-// Suites: parser, compiler, drill, ruby, irb, lsp, gems, mspec_opal,
+// Suites: parser, compiler, drill, ruby, irb, lsp, gems, up, mspec_opal,
 // mspec_ruby, minitest_cruby,
 // minitest_node; "mspec" and "minitest" name both of theirs. Files and
 // directories run their specs/tests. The suites read the
@@ -28,13 +28,14 @@ const SUITES = {
   irb: () => nodeTest("spec/lib/irb/*.test.mjs"),
   lsp: () => nodeTest("spec/lib/lsp/*.test.mjs"),
   gems: () => nodeTest("spec/lib/gems/*.test.mjs"),
+  up: () => nodeTest("spec/lib/up/*.test.mjs"),
   mspec_opal: (platform) => mspec("opal", platform),
   mspec_ruby: (platform) => mspec("ruby", platform),
   minitest_cruby: (platform) => minitestCruby(platform),
   minitest_node: () => minitestNode(),
 };
 const GROUPS = { mspec: ["mspec_opal", "mspec_ruby"], minitest: ["minitest_cruby", "minitest_node"] };
-const ALL = ["parser", "compiler", "drill", "ruby", "irb", "lsp", "gems", "mspec_opal", "mspec_ruby", "minitest_cruby", "minitest_node"];
+const ALL = ["parser", "compiler", "drill", "ruby", "irb", "lsp", "gems", "up", "mspec_opal", "mspec_ruby", "minitest_cruby", "minitest_node"];
 
 function usage(status) {
   console.log("usage: node tasks/test.mjs [-R platform] [suite | file | directory]...");
