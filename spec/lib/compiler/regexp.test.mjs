@@ -87,3 +87,92 @@ describe("unicode escapes", () => {
     assert.deepEqual(t("au{2,3}", ""), ["au{2,3}", "u"]);
   });
 });
+
+describe("octal escapes", () => {
+  it("writes \\0NN octal as \\xHH, which JS accepts under the u flag", () => {
+    assert.deepEqual(t("[\\000-\\037]", ""), ["[\\x00-\\x1f]", "u"]);
+    assert.deepEqual(t("\\0", ""), ["\\x00", "u"]);
+    assert.deepEqual(t("\\077", ""), ["\\x3f", "u"]);
+  });
+
+  it("takes only two octal digits, as Ruby does", () => {
+    assert.deepEqual(t("\\0101", ""), ["\\x081", "u"]);
+    assert.deepEqual(t("\\08", ""), ["\\x008", "u"]);
+  });
+
+  it("leaves backreferences and escaped backslashes alone", () => {
+    assert.deepEqual(t("(a)\\1", ""), ["(a)\\1", "u"]);
+    assert.deepEqual(t("\\\\0", ""), ["\\\\0", "u"]);
+  });
+});
+
+describe("quantifier bounds", () => {
+  it("writes Ruby's {,n} as the {0,n} form JS knows", () => {
+    assert.deepEqual(t("\\w{,3}", ""), ["\\w{0,3}", "u"]);
+  });
+
+  it("keeps a {,} with no digits literal, as Ruby does", () => {
+    assert.deepEqual(t("a{,}", ""), ["a\\{,\\}", "u"]);
+  });
+});
+
+describe("possessive quantifiers", () => {
+  // V8 has no possessive repeat; a greedy repeat followed by an assertion
+  // that the atom can not continue matches exactly the same language.
+  it("rewrites X++ as X+(?!X)", () => {
+    assert.deepEqual(t("a++b", ""), ["a+(?!a)b", "u"]);
+  });
+
+  it("rewrites X*+ over a class or a group atom", () => {
+    assert.deepEqual(t("\\h++\\.", ""), ["[\\dA-Fa-f]+(?![\\dA-Fa-f])\\.", "u"]);
+    assert.deepEqual(t("(?:ab)*+c", ""), ["(?:ab)*(?!(?:ab))c", "u"]);
+  });
+
+  it("rewrites X?+ to its take-or-not-take form", () => {
+    assert.deepEqual(t("ab?+c", ""), ["a(?:(?=b)b|(?!b))c", "u"]);
+  });
+
+  it("keeps the quantifier inside a character class alone", () => {
+    assert.deepEqual(t("[a+*?]", ""), ["[a+*?]", "u"]);
+  });
+
+  it("leaves {n,m}+ to the engine, which rejects it as it does in Ruby", () => {
+    // the bounded repeat has no assertion equivalent
+    assert.deepEqual(t("a{2,3}+b", ""), ["a{2,3}+b", "u"]);
+  });
+});
+
+describe("subexpression calls", () => {
+  // \\g<name> re-expands the named group's pattern at the call site,
+  // without capturing; the definitions stay as groups.
+  it("splices a name-stripped copy of the group body", () => {
+    assert.deepEqual(t("(?<d>[0-9])\\g<d>\\g<d>", ""),
+      ["(?<d>[0-9])(?:[0-9])(?:[0-9])", "u"]);
+  });
+
+  it("expands calls inside a called body", () => {
+    assert.deepEqual(t("(?<a>x)(?<b>\\g<a>y)\\g<b>", ""),
+      ["(?<a>x)(?<b>(?:x)y)(?:(?:x)y)", "u"]);
+  });
+
+  it("leaves a recursive or unknown call unexpanded for the engine to reject", () => {
+    assert.deepEqual(t("(?<a>x\\g<a>)y", ""), ["(?<a>x\\g<a>)y", "u"]);
+    assert.deepEqual(t("\\g<nope>", ""), ["\\g<nope>", "u"]);
+  });
+
+  it("renames hyphenated group names, which JS identifiers reject", () => {
+    assert.deepEqual(t("(?<IP-literal>x)\\k<IP-literal>", ""),
+      ["(?<IP_literal>x)\\k<IP_literal>", "u"]);
+    assert.deepEqual(t("(?<IP-literal>\\g<d>|x)(?<d>[1-9])", ""),
+      ["(?<IP_literal>(?:[1-9])|x)(?<d>[1-9])", "u"]);
+  });
+
+  it("renames the second of two same-named groups, which JS rejects", () => {
+    // Onigmo allows a name twice; the definitions keep their capture
+    // order, and only the later definitions are renamed.
+    assert.deepEqual(t("(?<a>x)|(?<a>y)", ""), ["(?<a>x)|(?<a_1>y)", "u"]);
+    // the backreference keeps the name, which stays the first definition
+    assert.deepEqual(t("(?<a>x)(?<a>y)?\\k<a>", ""),
+      ["(?<a>x)(?<a_1>y)?\\k<a>", "u"]);
+  });
+});

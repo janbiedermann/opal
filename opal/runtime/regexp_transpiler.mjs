@@ -81,6 +81,225 @@ function fixHexEscapes(regexp) {
     .replace(/(?<!\\)((?:\\\\)*)\\x([0-9A-Fa-f])(?![0-9A-Fa-f])/g, "$1\\x0$2");
 }
 
+// JS rejects every octal escape under the u flag. Ruby's octal form starts
+// with a zero (\0, \0n, \0nn); \1..\9 stay backreferences in both engines,
+// untouched, and \0 followed by a non-octal is the NUL character. The
+// values fit in a byte (\377 is Ruby's ceiling), so \xHH spells them.
+function fixOctalEscapes(regexp) {
+  if (regexp.indexOf("\\0") === -1) return regexp;
+  return regexp.replace(/(?<!\\)((?:\\\\)*)\\0([0-7]{0,2})/g,
+    (all, backslashes, digits) =>
+      `${backslashes}\\x${parseInt(digits || "0", 8).toString(16).padStart(2, "0")}`);
+}
+
+// A hyphen in a group name (?<IP-literal>) is valid Onigmo but JavaScript
+// demands an identifier, so hyphens become underscores everywhere the name
+// appears: the definition, \k<name> backreferences and \g<name> calls.
+function renameGroupNames(regexp) {
+  const renamed = new Map();
+  for (const match of regexp.matchAll(/\(\?<([A-Za-z0-9_][A-Za-z0-9_\-]*)>/g)) {
+    const name = match[1];
+    if (name.includes("-")) renamed.set(name, name.replace(/-/g, "_"));
+  }
+  if (renamed.size === 0) return regexp;
+  return regexp.replace(/\(\?<([A-Za-z0-9_\-]+)>|\\k<([^<>]+)>|\\g<([^<>]+)>/g,
+    (all, definition, backreference, call) => {
+      const to = renamed.get(definition ?? backreference ?? call);
+      if (to === undefined) return all;
+      if (definition) return `(?<${to}>`;
+      if (backreference) return `\\k<${to}>`;
+      return `\\g<${to}>`;
+    });
+}
+
+// Onigmo group-name characters; enough to tell a definition from noise.
+const GROUP_NAME = /[A-Za-z0-9_][A-Za-z0-9_\-]*/y;
+
+// Onigmo lets one pattern define the same group name several times, and
+// each definition is then a capture of that name; JavaScript demands the
+// name be unique. Each definition past the first therefore becomes a fresh
+// name, and the caller returns the values together again by position.
+// Only the definitions move: the backreferences and subexpression calls
+// keep the name, which stays the first definition - the group a call or a
+// backreference means, and the copies expandSubexpressions splices have
+// their names stripped, so no renamed name reaches them.
+function renameDuplicateGroups(regexp) {
+  if (!regexp.includes("(?<")) return regexp;
+  let out = "", i = 0, depthClass = 0;
+  const used = new Set();
+  while (i < regexp.length) {
+    const c = regexp[i];
+    if (c === "\\") { out += regexp.slice(i, i + 2); i += 2; continue; }
+    if (depthClass > 0) {
+      if (c === "[") depthClass++;
+      else if (c === "]") depthClass--;
+      out += c;
+      i++;
+      continue;
+    }
+    if (c === "[") {
+      depthClass = 1;
+      out += c;
+      i++;
+      if (regexp[i] === "^") out += regexp[i++];
+      if (regexp[i] === "]") out += regexp[i++];
+      continue;
+    }
+    if (c === "(" && regexp.startsWith("(?<", i) && regexp[i + 3] !== ">") {
+      GROUP_NAME.lastIndex = i + 3;
+      const name = (regexp.match(GROUP_NAME) ?? [null])[0];
+      if (name !== null && regexp[i + 3 + name.length] === ">") {
+        let to = name;
+        while (used.has(to)) to = `${name}_${used.size}`;
+        used.add(to);
+        out += `(?<${to}>`;
+        i += 3 + name.length + 1;
+        continue;
+      }
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+// index of the ")" closing the group that opens at the "(", class- and
+// escape-aware.
+function matchGroupClose(regexp, open) {
+  let depth = 1, i = open + 1, depthClass = 0;
+  while (i < regexp.length) {
+    const c = regexp[i];
+    if (c === "\\") { i += 2; continue; }
+    if (depthClass > 0) {
+      if (c === "[") depthClass++;
+      else if (c === "]") depthClass--;
+      i++;
+      continue;
+    }
+    if (c === "[") {
+      depthClass = 1;
+      i++;
+      if (regexp[i] === "^") i++;
+      if (regexp[i] === "]") i++;
+      continue;
+    }
+    if (c === "(") depth++;
+    else if (c === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+    i++;
+  }
+  return -1;
+}
+
+// \g<name> is an Onigmo subexpression call: it re-expands the named
+// group's pattern at the call site. The definitions stay (they are real
+// groups) and each call is replaced by a copy of the body with its own
+// group names stripped - JavaScript forbids one name twice in one
+// pattern, and a call does not capture, as Onigmo's does not. Calls
+// inside a body expand too. A recursive definition, or a \k backreference
+// inside a called body, has no copy that keeps its meaning: those stay
+// unexpanded and the engine rejects the pattern, the honest failure.
+function expandSubexpressions(regexp) {
+  if (!regexp.includes("\\g<")) return regexp;
+
+  const definitions = new Map();
+  {
+    let i = 0, depthClass = 0;
+    while (i < regexp.length) {
+      const c = regexp[i];
+      if (c === "\\") { i += 2; continue; }
+      if (depthClass > 0) {
+        if (c === "[") depthClass++;
+        else if (c === "]") depthClass--;
+        i++;
+        continue;
+      }
+      if (c === "[") {
+        depthClass = 1;
+        i++;
+        if (regexp[i] === "^") i++;
+        if (regexp[i] === "]") i++;
+        continue;
+      }
+      if (c === "(" && regexp.startsWith("(?<", i) && regexp[i + 3] !== ">") {
+        GROUP_NAME.lastIndex = i + 3;
+        const name = (regexp.match(GROUP_NAME) ?? [null])[0];
+        if (name !== null && regexp[i + 3 + name.length] === ">") {
+          const bodyEnd = matchGroupClose(regexp, i);
+          if (bodyEnd !== -1 && !definitions.has(name)) {
+            definitions.set(name, regexp.slice(i + 3 + name.length + 1, bodyEnd));
+          }
+        }
+      }
+      i++;
+    }
+  }
+
+  const copies = new Map();
+  const pending = new Set();
+
+  function copyOf(name) {
+    if (copies.has(name)) return copies.get(name);
+    if (!definitions.has(name) || pending.has(name)) return null;
+    pending.add(name);
+    let body = expandCalls(definitions.get(name));
+    pending.delete(name);
+    // A \k backreference in a stripped copy would point outside the copy,
+    // at a capture the call never fills: no faithful copy exists.
+    if (body === null || body.includes("\\k<")) return null;
+    const copy = `(?:${stripGroupNameDefinitions(body)})`;
+    copies.set(name, copy);
+    return copy;
+  }
+
+  function expandCalls(where) {
+    let out = "", i = 0, depthClass = 0;
+    while (i < where.length) {
+      const c = where[i];
+      if (c === "\\") {
+        if (depthClass === 0 && where[i + 1] === "g" && where[i + 2] === "<") {
+          GROUP_NAME.lastIndex = i + 3;
+          const name = (where.match(GROUP_NAME) ?? [null])[0];
+          const close = name === null ? -1 : where.indexOf(">", i + 3 + name.length);
+          if (name !== null && close !== -1) {
+            const copy = copyOf(name);
+            if (copy === null) return null;
+            out += copy;
+            i = close + 1;
+            continue;
+          }
+        }
+        out += where.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (depthClass > 0) {
+        if (c === "[") depthClass++;
+        else if (c === "]") depthClass--;
+        out += c;
+        i++;
+        continue;
+      }
+      if (c === "[") {
+        depthClass = 1;
+        out += c;
+        i++;
+        if (where[i] === "^") out += where[i++];
+        if (where[i] === "]") out += where[i++];
+        continue;
+      }
+      out += c;
+      i++;
+    }
+    return out;
+  }
+
+  const expanded = expandCalls(regexp);
+  return expanded === null ? regexp : expanded;
+}
+
 // The \p{...} properties JS accepts with the u flag: the general categories,
 // their long names and the binary properties.
 const JS_UNICODE_PROPERTIES = new Set(Object.keys({
@@ -123,8 +342,236 @@ function fixUnicodeProperties(regexp) {
   });
 }
 
+// (?<name> -> (?: at all: a duplicated pattern fragment may not define
+// a group name or numbered capture twice.
+function stripGroupNameDefinitions(fragment) {
+  return fragment.replace(/(?<!\\)((?:\\\\)*)\(\?<([A-Za-z0-9_\-]+)>/g, "$1(?:");
+}
+
 function addFlag(flags, flag) {
   return flags.includes(flag) ? flags : flags + flag;
+}
+
+function isAsciiLetter(c) {
+  return c !== undefined && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z"));
+}
+
+function otherCase(c) {
+  return c >= "a" && c <= "z" ? c.toUpperCase() : c.toLowerCase();
+}
+
+// Folds the i flag's case-insensitivity into the pattern's ASCII letters:
+// a literal becomes a two-case class, and a class grows the counterpart
+// letters and ranges. Answers null when the fold can not keep the meaning:
+// non-ASCII text (whose case JavaScript folds beyond ASCII), \p{...}
+// properties, \u escapes, and backreferences - \1, \k<name> and \g<name>
+// matching is folded by the i flag too, and a name-stripped copy of a
+// called group would not carry the fold.
+export function foldCaseAscii(pattern) {
+  let out = "", i = 0, inClass = false;
+  while (i < pattern.length) {
+    const c = pattern[i];
+
+    if (c === "\\") {
+      const rest = pattern.slice(i + 1);
+      const e = rest[0];
+      if (e === undefined) return null;
+
+      if ("123456789kgQEuP".includes(e)) return null;
+      if (e === "0" && /[0-7]/.test(rest[1] ?? "")) return null;
+
+      if (e === "x") {
+        const hex = /^x(?:\{([0-9A-Fa-f]+)\}|([0-9A-Fa-f]{2}))/.exec(rest);
+        if (hex === null) return null;
+        const code = parseInt(hex[1] ?? hex[2], 16);
+        if (code > 0x7f) return null;
+        const ch = String.fromCharCode(code);
+        if (isAsciiLetter(ch)) {
+          out += inClass ? ch + otherCase(ch) : `[${otherCase(ch)}${ch}]`;
+        } else {
+          out += "\\" + hex[0];
+        }
+        i += 1 + hex[0].length;
+        continue;
+      }
+
+      if ("dDwWsSbBhHRzGA".includes(e)) { out += "\\" + e; i += 2; continue; }
+      if (/[A-Za-z]/.test(e)) return null; // an Onigmo letter escape
+
+      out += "\\" + e; i += 2; continue; // an escaped metacharacter
+    }
+
+    if (c.codePointAt(0) > 0x7f) return null;
+
+    if (!inClass) {
+      if (c === "[") {
+        inClass = true;
+        out += "[";
+        i++;
+        if (pattern[i] === "^") { out += "^"; i++; }
+        if (pattern[i] === "]") { out += "]"; i++; } // a leading ] is a literal
+        continue;
+      }
+      if (isAsciiLetter(c)) {
+        out += `[${otherCase(c)}${c}]`;
+        i++;
+        continue;
+      }
+      out += c;
+      i++;
+      continue;
+    }
+
+    if (c === "]") {
+      inClass = false;
+      out += "]";
+      i++;
+      continue;
+    }
+
+    if (isAsciiLetter(c) && pattern[i + 1] === "-" && isAsciiLetter(pattern[i + 2])) {
+      out += c + "-" + pattern[i + 2] + otherCase(c) + "-" + otherCase(pattern[i + 2]);
+      i += 3;
+      continue;
+    }
+    if (isAsciiLetter(c)) {
+      out += c + otherCase(c);
+      i++;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+// The run of backslashes directly before position i is odd when i's
+// character is escaped.
+function oddBackslashesBefore(text, i) {
+  let count = 0;
+  while (i > 0 && text[i - 1] === "\\") { count++; i--; }
+  return count % 2 === 1;
+}
+
+// The atom ending the text built so far, as one token: a group, a class,
+// a multi-char escape (\xHH, \u{..}, \p{..}) or a single character.
+// Backward scan, escape-aware, on JavaScript pattern text: a class ends
+// at the scan's left edge and its "[", with "]" inside only escaped, and
+// classes hold their parentheses literally.
+function atomBefore(text) {
+  const n = text.length;
+  if (n === 0) return null;
+  const last = text[n - 1];
+
+  if (last === ")") {
+    let depth = 1, i = n - 2, inClass = 0;
+    while (i >= 0) {
+      const c = text[i];
+      if (oddBackslashesBefore(text, i)) { i--; continue; }
+      if (inClass > 0) {
+        if (c === "[") inClass--;
+        else if (c === "]") inClass++;
+      } else if (c === "]") {
+        inClass++;
+      } else if (c === ")") {
+        depth++;
+      } else if (c === "(") {
+        depth--;
+        if (depth === 0) return text.slice(i);
+      }
+      i--;
+    }
+    return null;
+  }
+
+  if (last === "]") {
+    let i = n - 2;
+    while (i >= 0) {
+      if (text[i] === "[" && !oddBackslashesBefore(text, i)) return text.slice(i);
+      i--;
+    }
+    return null;
+  }
+
+  const multi = text.match(/\\(?:u\{[0-9A-Fa-f]+\}|[pP]\{\^?[A-Za-z_=]+\}|x[0-9A-Fa-f]{2}|x\{[0-9A-Fa-f]+\})$/);
+  if (multi !== null && evenBackslashesBefore(text, text.length - multi[0].length)) return multi[0];
+
+  if (n >= 2 && text[n - 2] === "\\" && evenBackslashesBefore(text, n - 2)) {
+    return text.slice(n - 2);
+  }
+
+  if ("*+?^$|".includes(last)) return null;
+  return last;
+}
+
+// The character before position i is not itself escaped when the run of
+// backslashes that ends before i is even.
+function evenBackslashesBefore(text, i) {
+  let count = 0;
+  while (i > 0 && text[i - 1] === "\\") { count++; i--; }
+  return count % 2 === 0;
+}
+
+function isSelfContainedAtom(atom) {
+  return atom.length === 1 ||
+    /^\\[\s\S]$/.test(atom) ||
+    (atom.startsWith("[") && atom.endsWith("]")) ||
+    (atom.startsWith("(") && atom.endsWith(")"));
+}
+
+function groupWrapped(atom) {
+  return isSelfContainedAtom(atom) ? atom : `(?:${atom})`;
+}
+
+// Possessive quantifiers - X*+, X++, X?+ - repeat without giving anything
+// back; V8 answers "Nothing to repeat" for them. A greedy repeat followed
+// by an assertion that the atom can not continue matches exactly the same:
+// the assertion fails for every shorter repeat that could only come from
+// backtracking, so the greedy maximum stands. X?+ is its own small form.
+// Runs on the JavaScript output, where atoms are classes, groups and JS
+// escapes. {n,m}+ is not rewritten: its bounded backtracking has no
+// assertion equivalent, and it gets the honest engine error.
+function fixPossessiveQuantifiers(regexp) {
+  if (!/[+*?]\+/.test(regexp)) return regexp;
+  let out = "", i = 0, depthClass = 0;
+  while (i < regexp.length) {
+    const c = regexp[i];
+    if (c === "\\") { out += regexp.slice(i, i + 2); i += 2; continue; }
+    if (depthClass > 0) {
+      if (c === "[") depthClass++;
+      else if (c === "]") depthClass--;
+      out += c;
+      i++;
+      continue;
+    }
+    if (c === "[") {
+      depthClass = 1;
+      out += c;
+      i++;
+      if (regexp[i] === "^") out += regexp[i++];
+      if (regexp[i] === "]") out += regexp[i++];
+      continue;
+    }
+    if ((c === "*" || c === "+" || c === "?") && regexp[i + 1] === "+") {
+      const atom = atomBefore(out);
+      if (atom !== null) {
+        out = out.slice(0, out.length - atom.length);
+        // The assertion copies the atom; a copy can not re-define its
+        // group names.
+        const wrapped = groupWrapped(stripGroupNameDefinitions(atom));
+        if (c === "?") {
+          out += `(?:(?=${wrapped})${atom}|(?!${wrapped}))`;
+        } else {
+          out += `${atom}${c}(?!${wrapped})`;
+        }
+        i += 2;
+        continue;
+      }
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 // Removes the whitespace and comments of an extended (x) regexp, except in
@@ -188,6 +635,10 @@ export function transformRegexp(originalRegexp, flags) {
 
   flags = addFlag(flags, "u"); // always be unicode aware to handle surrogates correctly
 
+  // Onigmo-only spellings with a JavaScript equivalent: \0NN octal,
+  // hyphenated group names, {,n} quantifier bounds (inside the scan), and
+  // the \g<name> subexpression calls.
+  originalRegexp = expandSubexpressions(renameDuplicateGroups(renameGroupNames(fixOctalEscapes(originalRegexp))));
   originalRegexp = fixUnicodeProperties(fixHexEscapes(originalRegexp));
 
   // First step - easy replacements
@@ -263,7 +714,11 @@ export function transformRegexp(originalRegexp, flags) {
         }
       } else if (i > 0) {
         // look forward
-        if (/^\d+(,|)\d*}/.test(regexp.slice(i + 1))) {
+        if (/^,\d+\}/.test(regexp.slice(i + 1))) {
+          // Ruby's {,n} means {0,n}; JavaScript writes the zero out.
+          char = "{0";
+          quantifier = true;
+        } else if (/^\d+(,|)\d*}/.test(regexp.slice(i + 1))) {
           quantifier = true;
         } else {
           char = "\\{";
@@ -303,7 +758,7 @@ export function transformRegexp(originalRegexp, flags) {
 
   applyOutsideTransform();
 
-  return [newRegexp, flags];
+  return [fixPossessiveQuantifiers(newRegexp), flags];
 }
 
 // Control characters other than whitespace.
