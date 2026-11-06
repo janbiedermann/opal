@@ -16,7 +16,6 @@ build/
 .ruby-version
 .rvmrc
 .rspec-local
-/coverage
 
 # Ignore old submodules, useful when switching branches
 spec/corelib
