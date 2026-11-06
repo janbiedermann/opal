@@ -127,10 +127,13 @@ export async function mspec(suite, platform = "nodejs", baseEnv = process.env) {
   writeRunner(filename, filterFiles(suite, platform, env), specFiles(env, platform), env);
 
   const stubs = STUBS.map((s) => `-s${s}`);
+  // COVERAGE=true compiles everything with the coverage counters (the
+  // library/coverage specs, and tasks/coverage.mjs measuring a suite).
+  const coverage = env.COVERAGE ? ["--coverage"] : [];
   // Specs run with cwd = spec/ so that relative paths in ruby/spec (like
   // "../tmp" or paths relative to __FILE__) resolve as they do upstream.
   const status = await runOpal(["-q", join(ROOT, "tasks/testing/mspec_special_calls.mjs"), `-I${join(ROOT, "spec/mspec/lib")}`, `-I${join(ROOT, "spec")}`, `-I${join(ROOT, "lib")}`, ...stubs,
-    `-R${platform}`, "-Dwarning", "-A", "--enable-source-location", join(ROOT, filename)],
+    `-R${platform}`, "-Dwarning", "-A", "--enable-source-location", ...coverage, join(ROOT, filename)],
   { env, cwd: join(ROOT, "spec") });
   if (env.BM_FILEPATH) {
     console.log(`Benchmark results have been written to ${env.BM_FILEPATH}`);

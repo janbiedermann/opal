@@ -161,6 +161,24 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   x-string tail skips the `returns` wrap in returnedChildren (a prepended
   `return` over a splice is a syntax error); before the coverage work that
   shape was a latent miscompile.
+- `library/coverage` (P2): `stdlib/coverage.rb` fronts the `opal/runtime/coverage.js`
+  registry; its session semantics (a `session_id` bumped by `Opal.coverage_start`)
+  give a file re-executing in a new session fresh counters, so
+  start/require/result twice answers the same arrays. It runs as a dedicated
+  job - `COVERAGE=true PATTERN='spec/ruby/library/coverage/*_spec.rb' node
+  tasks/test.mjs mspec_ruby` (tasks/testing/mspec.mjs adds `--coverage`) - not
+  from `spec/selection/common`, since counters only exist when the run is
+  instrumented. Three toolchain seams make those specs pass: the compile-time
+  `fixture()` expansion (transforms/rubyspec_filters.mjs) roots `__FILE__`
+  with the new `absolute_path` compiler option (set by the Builder's
+  `Processor#compilerOptions` and node's `load_file`), matching mspec's
+  realpath-based keys to the registry's; the Builder's PathReader resolves an
+  absolute require path by hiking the extensions in place (it was a
+  build-time MissingRequire before); and `$LOADED_FEATURES.delete`
+  (corelib/variables.rb) also drops the `Opal.require_table` entry and the
+  recorded normalized name - the CRuby delete/re-require cycle only lines up
+  for the path form the require used, since Opal records requires by their
+  normalized name.
 - Code coverage (P1+P2): the `coverage` compiler option injects a per-line
   hit before every statement (lib/opal/compiler/transforms/coverage.mjs) and
   registers the file's Int32Array through a `$cov$` scope temp (nodes/top.mjs

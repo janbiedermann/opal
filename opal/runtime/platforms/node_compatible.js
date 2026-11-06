@@ -917,8 +917,14 @@ if (Opal.platform.name == "node") {
         if (fs.existsSync(rooted)) read_path = rooted;
         else if (fs.existsSync(rooted + ".rb")) read_path = rooted + ".rb";
       }
+      // CRuby's require/load answer LoadError for a file that is not there
+      // (the action() wrapper would raise the raw ENOENT otherwise).
+      if (!fs.existsSync(read_path)) {
+        Opal.raise(Opal.LoadError, "cannot load such file -- " + normalized_path);
+      }
       let ruby = action(fs.readFileSync, read_path).toString(),
         compiler = Opal.Opal.Compiler.$new(ruby, new Map().set("requirable", true).set("file", normalized_path)
+          .set("absolute_path", path.resolve(read_path))
           .set("coverage", !!(Opal.coverage && Opal.coverage.compile_enabled))
           .set("coverage_path", path.resolve(read_path))),
         js = compiler.$compile(),
