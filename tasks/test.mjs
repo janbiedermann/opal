@@ -4,6 +4,11 @@
 //   node tasks/test.mjs                  # every Node.js suite
 //   node tasks/test.mjs mspec_ruby       # one or more suites
 //   node tasks/test.mjs -R chrome mspec  # browser runners for the Opal suites
+//   node tasks/test.mjs --coverage mspec # compile everything with coverage
+//                                        # counters; dumps land in
+//                                        # tmp/coverage/current (npm run
+//                                        # coverage reads them)
+//   node tasks/test.mjs spec/opal/core/kernel spec/ruby/core/array/flatten_spec.rb test/opal/test_base64.rb
 //   node tasks/test.mjs spec/opal/core/kernel spec/ruby/core/array/flatten_spec.rb test/opal/test_base64.rb
 //
 // Suites: parser, compiler, drill, ruby, irb, lsp, gems, up, mspec_opal,
@@ -11,8 +16,8 @@
 // minitest_node; "mspec" and "minitest" name both of theirs. Files and
 // directories run their specs/tests. The suites read the
 // environment variables PATTERN, FILES, RANDOM_SEED, ... (see AGENTS.md).
-import { relative, resolve } from "node:path";
-import { existsSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { glob } from "./testing/glob.mjs";
 import { ROOT, run } from "./testing/common.mjs";
 import { mspec } from "./testing/mspec.mjs";
@@ -38,7 +43,7 @@ const GROUPS = { mspec: ["mspec_opal", "mspec_ruby"], minitest: ["minitest_cruby
 const ALL = ["parser", "compiler", "drill", "ruby", "irb", "lsp", "gems", "up", "mspec_opal", "mspec_ruby", "minitest_cruby", "minitest_node"];
 
 function usage(status) {
-  console.log("usage: node tasks/test.mjs [-R platform] [suite | file | directory]...");
+  console.log("usage: node tasks/test.mjs [-R platform] [--coverage] [suite | file | directory]...");
   console.log(`suites: ${ALL.join(", ")}, mspec, minitest`);
   process.exit(status);
 }
@@ -46,6 +51,7 @@ function usage(status) {
 async function main(args) {
   process.chdir(ROOT);
   let platform = "nodejs";
+  let coverage = false;
   const suites = [];
   const files = [];
   for (let i = 0; i < args.length; i++) {
@@ -53,6 +59,7 @@ async function main(args) {
     if (a === "-h" || a === "--help") usage(0);
     else if (a === "-R" || a === "--runner") platform = args[++i];
     else if (a.startsWith("-R")) platform = a.slice(2);
+    else if (a === "--coverage") coverage = true;
     else if (SUITES[a]) suites.push(a);
     else if (GROUPS[a]) suites.push(...GROUPS[a]);
     else if (existsSync(resolve(a))) files.push(relative(ROOT, resolve(a)));
@@ -60,6 +67,18 @@ async function main(args) {
       console.error(`unknown suite or file: ${a}`);
       usage(64);
     }
+  }
+
+  // --coverage: COVERAGE=true turns on --coverage in the suite drivers
+  // (tasks/testing/{mspec,minitest}.mjs), and every instrumented process
+  // dumps its counters into this directory at exit (opal/runtime/
+  // coverage.js); npm run coverage merges the dumps and prints the table.
+  if (coverage) {
+    const output = join(ROOT, "tmp", "coverage", "current");
+    rmSync(output, { recursive: true, force: true });
+    mkdirSync(output, { recursive: true });
+    process.env.COVERAGE = "true";
+    process.env.OPAL_COVERAGE_OUTPUT = output;
   }
 
   const results = [];

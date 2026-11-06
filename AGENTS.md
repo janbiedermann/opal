@@ -206,6 +206,35 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   reporting a file whose uninstrumented output parses (a few files - e.g.
   corelib/comparable - have a top-level backtick block with `return` and
   never parse standalone); ~3 s, and it is what catches the codegen traps.
+- Coverage P4 (dumps + the instrumented matrix): the `--coverage` boot line
+  (cli/program.mjs) also registers an at_exit block calling
+  `Opal.coverage_dump` (opal/runtime/coverage.js) - the block must answer
+  *nil*, because stdlib/await.rb's async `Kernel#exit` runs every at_exit
+  block's value through `.await` and JS `undefined` crashes it. Node reads
+  the `OPAL_COVERAGE_OUTPUT` env at dump time and writes one
+  `dump-<pid>.json` per process; browsers have no environment, so
+  program.mjs stamps the resolved directory into the payload at BUILD time
+  (`Opal.coverage.output_dir`) - a runner-side stamp added after
+  `data.builder()` lands the module after the program, which runs too late
+  for the dump - and the page POSTs `dump-browser-<token>.json` through the
+  runner server's `/File.write` route, which does not mkdir. `node
+  tasks/test.mjs --coverage` sets COVERAGE/OPAL_COVERAGE_OUTPUT and
+  recreates tmp/coverage/current; tasks/testing/{mspec,minitest}.mjs turn
+  COVERAGE=true into the `--coverage` flag. `library/coverage` stays out of
+  the plain matrix for that reason (its specs need the instrumented job).
+- The instrumentation must never disturb expression-shaped positions: a
+  pattern guard (`in X if cond`) holds its pattern in the guard IfNode's
+  `statements.body[0]` (normalize turns it into OpalInGuard *after* the
+  coverage pass), so the walk must not prepend a hit to that list; a
+  `defined?` body never runs, so DefinedNode sits in the coverage OPAQUE
+  set; returnableLogic's ParenthesesNode case must skip OpalCoverageHit
+  children when forwarding `ifTest`, or the test takes the temp form and
+  `!limit` becomes a `$!` send that dies on `undefined` defaults
+  (opal/corelib/numeric.rb's `step(limit = undefined...)`). And a multi-child
+  value begin must wrap its While/Until tail in OpalJsReturn (begin.mjs's
+  returnedChildren): the begin IIFE otherwise drops the break value - a
+  pre-coverage bug: `x = begin 1; while true; break 3, 4; end end` answered
+  undefined before this fix too.
 - `tmp/` is gitignored scratch space. Some of it is created by the tasks:
   `tmp/performance` (tasks/performance.mjs: the generated benchmark corpus
   and the bench results),
