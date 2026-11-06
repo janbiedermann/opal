@@ -222,6 +222,21 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   recreates tmp/coverage/current; tasks/testing/{mspec,minitest}.mjs turn
   COVERAGE=true into the `--coverage` flag. `library/coverage` stays out of
   the plain matrix for that reason (its specs need the instrumented job).
+- `npm run coverage` (tasks/coverage.mjs, modeled on tasks/codesize.mjs):
+  it runs mspec_opal, mspec_ruby, minitest_cruby and minitest_node with
+  `--coverage` and one pinned RANDOM_SEED (the gate needs the same
+  selection on both sides), merges tmp/coverage/<label>/dump-*.json (hit
+  counts are per line index; one file runs in several processes), and
+  prints per-group percentages - corelib/runtime/stdlib/lib gate (any pp
+  drop against the ref fails, a vanished group fails), spec/test/examples/
+  benchmark are reported but never gate. It overrides OPAL_COVERAGE_OUTPUT
+  per side (tasks/test.mjs --coverage honors a preset one, defaulting to
+  tmp/coverage/current), and a ref checked out without
+  lib/opal/compiler/transforms/coverage.mjs "predates coverage support"
+  (exit 0 from CI's GIT_BASE_REF, exit 1 when given explicitly). CI has a
+  coverage matrix entry; its gate only means anything once master carries
+  the feature. The merge/gate spec lives in spec/lib/drill/
+  coverage_task.test.mjs (pure functions exported from the task).
 - The instrumentation must never disturb expression-shaped positions: a
   pattern guard (`in X if cond`) holds its pattern in the guard IfNode's
   `statements.body[0]` (normalize turns it into OpalInGuard *after* the

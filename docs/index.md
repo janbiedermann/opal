@@ -102,6 +102,12 @@ information on how to interface Ruby with JavaScript and vice-versa using raw in
 The Opal compiler supports some special directives that can optimize or
 enhance the output of compiled Ruby code to suit the Ruby environment.
 
+#### [Code Coverage](coverage.html)
+
+The `Coverage` module, the `--coverage` flag, and `npm run coverage`: which
+lines of Opal and of your program ran, and the CI gate that keeps the test
+suite's coverage of the library from going down.
+
 #### [Using the Opal parser inside a JavaScript environment](opal_parser.html)
 
 This guide documents how to parse and run Ruby scripts within a browser or any supported JavaScript environment
