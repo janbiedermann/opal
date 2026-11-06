@@ -3,7 +3,7 @@
 // cross-exe option rejections, and its registry.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -65,6 +65,37 @@ describe("exe/drill", () => {
       // names), and the boot line that lets the platform loaders instrument
       // the run-time requires (lib/opal/compiler/cli/program.mjs)
       assert.equal(spawned.stdout, "1\ntrue\ntrue\n", spawned.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The boot line also registers an at_exit dump (opal/runtime/coverage.js,
+  // lib/opal/compiler/cli/program.mjs): an OPAL_COVERAGE_OUTPUT directory
+  // gets one dump-<pid>.json per instrumented process, keyed by the real
+  // source path, carrying total/lines/hits for every instrumented file.
+  test("--coverage dumps the counters to OPAL_COVERAGE_OUTPUT at exit", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drill-coverage-dump-"));
+    const out = join(dir, "dumps");
+    try {
+      const file = join(dir, "dumped.rb");
+      writeFileSync(file, "a = 1\nif a == 2\n  b = 3\nend\nexit\n");
+      const spawned = spawnSync(process.execPath, [EXE, "--coverage", "--no-source-map", file],
+        { encoding: "utf8", env: { ...process.env, OPAL_COVERAGE_OUTPUT: out } });
+      assert.equal(spawned.status, 0, spawned.stderr);
+      const dumps = readdirSync(out).filter((f) => /^dump-\d+\.json$/.test(f));
+      assert.equal(dumps.length, 1, `${out}: ${spawned.stderr}`);
+      const counters = JSON.parse(readFileSync(join(out, dumps[0]), "utf8"));
+      const key = Object.keys(counters).find((k) => k.endsWith("dumped.rb"));
+      assert.ok(key, "the probe file is in the dump");
+      const probe = counters[key];
+      assert.equal(probe.total, 5);
+      assert.equal(probe.hits[1], 1); // a = 1
+      assert.equal(probe.hits[2], 1); // if a == 2
+      assert.equal(probe.hits[3], 0); // b = 3 never ran
+      assert.equal(probe.hits[5], 1); // exit
+      // the instrumented corelib rides along (the dump carries the registry)
+      assert.ok(Object.keys(counters).some((k) => k.endsWith("/corelib/kernel.rb")));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

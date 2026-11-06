@@ -30,6 +30,49 @@ Opal.coverage_stop = function () {
   Opal.coverage.session = null;
 };
 
+// The dump of a --coverage run: the boot line (compiler/cli/program.mjs)
+// registers it as an at_exit block, so every instrumented process writes
+// its counters out when it exits, under the OPAL_COVERAGE_OUTPUT directory.
+// The dump carries the whole registry (not just the session): what ran is
+// told by the hit counts. Browsers have no environment: the boot line
+// stamps the directory into the payload as Opal.coverage.output_dir
+// (compiler/cli/program.mjs) and the dump rides the runner server's
+// /File.write POST route (runners/browser_server.mjs).
+Opal.coverage_dump = function () {
+  var coverage = Opal.coverage;
+  var platform = Opal.platform;
+  var files = Object.keys(coverage.counters);
+  if (files.length === 0) return;
+  var data = JSON.stringify((function () {
+    var out = {};
+    for (var i = 0; i < files.length; i++) {
+      var c = coverage.counters[files[i]];
+      out[files[i]] = { total: c.total, lines: c.lines, hits: Array.prototype.slice.call(c.hits) };
+    }
+    return out;
+  })());
+
+  if (platform.modules && platform.modules.fs) {
+    var dir = coverage.output_dir || (typeof process !== "undefined" && process.env.OPAL_COVERAGE_OUTPUT);
+    if (!dir) return;
+    var fs = platform.modules.fs;
+    fs.mkdirSync(String(dir), { recursive: true });
+    var pid = platform.getpid ? platform.getpid() : "node";
+    fs.writeFileSync(String(dir) + "/dump-" + pid + ".json", data);
+  } else if (coverage.output_dir && typeof XMLHttpRequest !== "undefined" &&
+      typeof window !== "undefined" && window.OPAL_CDP_SHARED_SECRET) {
+    var token = Date.now() + "-" + Math.floor(Math.random() * 1000000);
+    var http = new XMLHttpRequest();
+    http.open("POST", "/File.write", false);
+    http.setRequestHeader("Content-Type", "application/json");
+    http.send(JSON.stringify({
+      filename: coverage.output_dir + "/dump-browser-" + token + ".json",
+      data: data,
+      secret: window.OPAL_CDP_SHARED_SECRET,
+    }));
+  }
+};
+
 Opal.coverage_register = function (file, total, lines) {
   var coverage = Opal.coverage;
   var counters = coverage.counters;
