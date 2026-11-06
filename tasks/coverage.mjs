@@ -217,6 +217,14 @@ async function compare(requested, explicit) {
   }
 
   const thisRef = execSync("git describe --tags --always", { cwd: ROOT, encoding: "utf8" }).trim();
+
+  // Where we started, to check back out at the end: `git checkout -` is
+  // not safe here - after the detach below it restores the *last branch
+  // switched from*, which is not where we were when HEAD was detached or
+  // the repo had other checkouts since.
+  const startBranch = spawnSync("git", ["symbolic-ref", "-q", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim();
+  const startPosition = startBranch || execSync("git rev-parse HEAD", { cwd: ROOT, encoding: "utf8" }).trim();
+
   const current = await measure("current");
 
   let previous;
@@ -228,7 +236,7 @@ async function compare(requested, explicit) {
     }
     previous = await measure("previous");
   } finally {
-    sh("git checkout --recurse-submodules -");
+    sh(`git checkout --recurse-submodules ${startPosition}`);
   }
 
   console.log("\n=== Summary ===");

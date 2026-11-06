@@ -236,7 +236,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (exit 0 from CI's GIT_BASE_REF, exit 1 when given explicitly). CI has a
   coverage matrix entry; its gate only means anything once master carries
   the feature. The merge/gate spec lives in spec/lib/drill/
-  coverage_task.test.mjs (pure functions exported from the task).
+  coverage_task.test.mjs (pure functions exported from the task). The
+  checkout-back at the end restores the recorded branch/commit explicitly:
+  `git checkout -` after `git checkout HEAD` (the detach) restores the
+  *last branch switched from*, which once moved this session's tree from a
+  detached HEAD to an unrelated branch.
 - The instrumentation must never disturb expression-shaped positions: a
   pattern guard (`in X if cond`) holds its pattern in the guard IfNode's
   `statements.body[0]` (normalize turns it into OpalInGuard *after* the
