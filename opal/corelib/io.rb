@@ -14,6 +14,18 @@ class ::IO
   PRIORITY = 2
   WRITABLE = 4
 
+  # Ruby's non-blocking IO contract: a read or write that would block
+  # answers Errno::EAGAIN, and that class answers these marker modules -
+  # applications rescue IO::WaitReadable rather than the errno.
+  module WaitReadable
+  end
+
+  module WaitWritable
+  end
+
+  ::Errno::EAGAIN.include ::IO::WaitReadable
+  ::Errno::EAGAIN.include ::IO::WaitWritable
+
   %x{
     const DEFAULT_BUFFER_SIZE = #{::IO::Buffer::DEFAULT_SIZE};
 

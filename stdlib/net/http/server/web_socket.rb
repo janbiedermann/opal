@@ -12,28 +12,56 @@ module Net
           @open = false
         end
 
+        # The events #on accepts (the matching option of Response#upgrade
+        # is named on_<event>).
+        EVENTS = %w[open message close drain].freeze
+
+        # Register a handler for one event: :open, :message, :close or
+        # :drain, taking the same arguments as the matching option of
+        # Response#upgrade. Handlers run in registration order, after the
+        # options given to #upgrade, and #on is the sugar form:
+        #
+        #   res.upgrade do |ws|
+        #     ws.on(:message) {|ws, message| ws.write(message) }
+        #   end
+        def on(event, &handler)
+          event = event.to_s.delete_prefix('on_')
+          unless EVENTS.include?(event)
+            raise ArgumentError, "unknown WebSocket event #{event.inspect}, expected one of #{EVENTS.join(', ')}"
+          end
+          ((@handlers[event] ||= []) << handler)
+          self
+        end
+
         # internal use: called by the server with the options given to
-        # Response#upgrade
+        # Response#upgrade (on_open, on_message, on_close, on_drain)
         def setup_handlers(handlers)
-          @handlers = handlers
+          handlers.each do |name, handler|
+            next if handler.nil?
+            event = name.to_s.delete_prefix('on_')
+            if EVENTS.include?(event)
+              (@handlers[event] ||= []) << handler
+            end
+          end
+          nil
         end
 
         # internal use: called by the backend/server to dispatch
-        # :open, :message, :close and :drain events, looking up the
-        # matching on_open/on_message/on_close/on_drain handler
+        # :open, :message, :close and :drain events to the handlers
+        # registered by #on and by Response#upgrade's options
         def dispatch(event, data = nil)
-          handler = @handlers[:"on_#{event}"]
+          handlers = @handlers[event.to_s]
           case event
           when :open
             @open = true
-            handler&.(self)
+            handlers&.each { |handler| handler&.(self) }
           when :message
-            handler&.(self, data)
+            handlers&.each { |handler| handler&.(self, data) }
           when :close
             @open = false
-            handler&.(self, data)
+            handlers&.each { |handler| handler&.(self, data) }
           when :drain
-            handler&.(self)
+            handlers&.each { |handler| handler&.(self) }
           end
         end
 

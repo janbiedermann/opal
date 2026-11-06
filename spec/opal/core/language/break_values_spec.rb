@@ -5,6 +5,23 @@ describe "break, next and return with several values" do
     loop { break 5, 6 }.should == [5, 6]
   end
 
+  it "break reaches the surrounding value from a loop tail of a begin" do
+    x = begin
+      1
+      while true
+        break 3, 4
+      end
+    end
+    x.should == [3, 4]
+    y = begin
+      1
+      until false
+        break 5, 6
+      end
+    end
+    y.should == [5, 6]
+  end
+
   it "break with a splat returns an array" do
     [1].each { break *[7, 8] }.should == [7, 8]
     [1].each { break *[9] }.should == [9]

@@ -60,7 +60,9 @@ function bundles() {
   return [
     { name: "opal/base", source: 'require "opal/base"\n' },
     { name: "opal/mini", source: 'require "opal/mini"\n' },
-    { name: "opal/full", source: 'require "opal/full"\n' },
+    // opal/full is only the extra-corelib layer: standalone it pulls in
+    // neither the runtime nor the mini corelib. Ship what users load.
+    { name: "opal/full", source: 'require "opal"\nrequire "opal/full"\n' },
     { name: "stdlib", source: stdlibEntry() },
   ];
 }

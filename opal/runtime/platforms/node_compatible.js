@@ -401,6 +401,40 @@ if (Opal.platform.name == "node") {
       raw.end();
     };
 
+    // rack.hijack: take the connection out of the HTTP parser's hands so
+    // the Ruby layer can speak any protocol on it. Answers {socket, fd}
+    // for an HTTP/1 connection, nil when there is no raw connection to
+    // hand over: an HTTP/2 response is a stream sharing a connection
+    // (hijacking it would break every other stream on it), and a socket
+    // that is already gone is nothing to hijack.
+    //
+    // The second argument says whether the response's status and headers
+    // should go out first - the partial (response header) form of
+    // hijacking, where the server speaks the HTTP half; a full hijack
+    // writes no HTTP at all, so it must not flush implicit headers.
+    //
+    // detachSocket is node's own detach (it clears the response's claim on
+    // the socket); the parser consumes the connection through the
+    // socket's "data" listener, so dropping that listener stops the
+    // parsing - the bytes and the writing are the application's from here
+    // on. The server's keep-alive timeout must not close the connection
+    // under the application either.
+    platform.http_res_hijack = (raw, flush_headers) => {
+      if (raw.stream) return Opal.nil; // an Http2ServerResponse
+      const socket = raw.socket;
+      if (!socket || socket.destroyed) return Opal.nil;
+      if (flush_headers && typeof raw.flushHeaders === "function") raw.flushHeaders();
+      // detachSocket asserts the socket still belongs to this response,
+      // so only call it while that is true
+      if (socket._httpMessage === raw && typeof raw.detachSocket === "function") raw.detachSocket(raw.socket);
+      socket.removeAllListeners("data");
+      socket.removeAllListeners("end");
+      socket.removeAllListeners("aborted");
+      socket.setTimeout(0);
+      if (socket.setNoDelay) socket.setNoDelay();
+      return { socket: socket, fd: socket._handle ? socket._handle.fd : Opal.nil };
+    };
+
     // cluster IPC: the pubsub channel of the Ruby server layer travels as
     // {c, m} payloads of primitive strings.
     platform.ipc_send = (channel, message) => {
@@ -872,14 +906,32 @@ if (Opal.platform.name == "node") {
       if (!Opal.Opal.Compiler) {
         throw new Error("file '" + normalized_path + "' cannot be loaded, please require 'opal-parser' first");
       }
-      if (!fs.existsSync(normalized_path)) normalized_path += ".rb";
-      let ruby = action(fs.readFileSync, normalized_path).toString(),
-        compiler = Opal.Opal.Compiler.$new(ruby, new Map().set("requirable", true).set("file", normalized_path)),
+      // Opal.normalize dropped the leading "/" of an absolute require path
+      // (runtime_loader's search does the same dance): read the rooted file
+      // but compile under the normalized name, which is where boot.js will
+      // look for the module.
+      var read_path = normalized_path;
+      if (!fs.existsSync(read_path)) read_path += ".rb";
+      if (!fs.existsSync(read_path)) {
+        var rooted = "/" + normalized_path;
+        if (fs.existsSync(rooted)) read_path = rooted;
+        else if (fs.existsSync(rooted + ".rb")) read_path = rooted + ".rb";
+      }
+      // CRuby's require/load answer LoadError for a file that is not there
+      // (the action() wrapper would raise the raw ENOENT otherwise).
+      if (!fs.existsSync(read_path)) {
+        Opal.raise(Opal.LoadError, "cannot load such file -- " + normalized_path);
+      }
+      let ruby = action(fs.readFileSync, read_path).toString(),
+        compiler = Opal.Opal.Compiler.$new(ruby, new Map().set("requirable", true).set("file", normalized_path)
+          .set("absolute_path", path.resolve(read_path))
+          .set("coverage", !!(Opal.coverage && Opal.coverage.compile_enabled))
+          .set("coverage_path", path.resolve(read_path))),
         js = compiler.$compile(),
         requires = compiler.$requires(),
-        path;
-      for (path of requires) {
-        platform.load_file(path, Opal.normalize(path));
+        req_path;
+      for (req_path of requires) {
+        platform.load_file(req_path, Opal.normalize(req_path));
       }
       eval(js);
     };

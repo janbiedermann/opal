@@ -19,6 +19,7 @@ class TestNetHttpServer < Test::Unit::TestCase
   def setup
     skip "this platform has no HTTP server" unless Net::HTTP::Server.supported?
     @log = StringIO.new
+    @hijack_events = []
     @server = Net::HTTPServer.new(host: "127.0.0.1", port: 0, logger: Logger.new(@log))
     wire(@server)
     start_listening(@server).await
@@ -67,6 +68,37 @@ class TestNetHttpServer < Test::Unit::TestCase
         PromiseV2.reject("promise boom")
       when "/late_boom"
         sleep(0.02).then { raise "late boom" }
+      when "/hijack"
+        io = res.hijack
+        @hijack_events << "io=#{io.is_a?(IO)} open=#{io.open?} closed=#{io.closed?} " \
+          "hijacked=#{res.hijacked?} finished=#{res.finished?}"
+        begin
+          io.readpartial(1)
+          @hijack_events << "readpartial-answer"
+        rescue Errno::EAGAIN => e
+          @hijack_events << "eagain=#{e.is_a?(IO::WaitReadable)}"
+        end
+        io.write "RAW-PROTOCOL hi\r\n"
+        io.on_data do |stream|
+          begin
+            while (line = stream.gets)
+              @hijack_events << "gets=#{line.inspect}"
+              stream.write("ECHO:#{line}")
+            end
+          rescue Errno::EAGAIN
+            nil # nothing complete buffered: the next arrival runs this again
+          end
+          stream.close if stream.eof?
+          nil
+        end
+      when "/partial"
+        res.status = 200
+        res["x-hijacked"] = "yes"
+        answered = res.partial_hijack do |io|
+          @hijack_events << "partial_io=#{io.is_a?(IO)} hijacked=#{res.hijacked?}"
+          io.write "AFTER-HEADERS\n"
+        end
+        @hijack_events << "partial_answered=#{answered}"
       else
         res.status = 404
         res.write "not found"
@@ -187,9 +219,11 @@ class TestNetHttpServer < Test::Unit::TestCase
   # -- WebSockets through the vendored ws ------------------------------------
 
   # connects with node's own WebSocket client, sends each message, and
-  # answers the Promise of everything received (as Strings)
-  def ws_exchange(messages)
-    promise = `(() => { var port = #{port}; var sends = #{messages}; return new Promise((resolve) => { const ws = new WebSocket("ws://127.0.0.1:" + port + "/"); const got = []; ws.addEventListener("open", () => { sends.forEach((m) => ws.send(m)); }); ws.addEventListener("message", (e) => { got.push(String(e.data)); }); ws.addEventListener("error", () => { got.push("ws-error"); }); setTimeout(() => { try { ws.close(); } catch (e) {} resolve(got); }, 600); }); })()`
+  # answers the Promise of everything received (as Strings). The port
+  # parameter must not be named port: the IIFE's own `var port` shadows it
+  # (var hoisting), and the URL would read "...:undefined/".
+  def ws_exchange(messages, ws_port = @server.listening_port)
+    promise = `(() => { var port = #{ws_port}; var sends = #{messages}; return new Promise((resolve) => { const ws = new WebSocket("ws://127.0.0.1:" + port + "/"); const got = []; ws.addEventListener("open", () => { sends.forEach((m) => ws.send(m)); }); ws.addEventListener("message", (e) => { got.push(String(e.data)); }); ws.addEventListener("error", () => { got.push("ws-error"); }); setTimeout(() => { try { ws.close(); } catch (e) {} resolve(got); }, 600); }); })()`
     promise.await
   end
 
@@ -217,5 +251,86 @@ class TestNetHttpServer < Test::Unit::TestCase
     promise = `(() => { var push = #{pusher}; return new Promise((resolve) => { const ws = new WebSocket("ws://127.0.0.1:" + #{port} + "/"); const got = []; ws.addEventListener("open", () => { setTimeout(() => { push(); }, 200); }); ws.addEventListener("message", (e) => { got.push(String(e.data)); }); setTimeout(() => { try { ws.close(); } catch (e) {} resolve(got); }, 700); }); })()`
     got = promise.await
     assert_equal ["pushed"], got
+  end
+
+  # -- the WebSocket#on sugar API ---------------------------------------------
+
+  # the block of Response#upgrade runs with the connection before the
+  # :open event, so ws.on(...) registers the handlers; the options hash
+  # still works and its handlers run first
+  def test_websocket_on_sugar_and_handler_order
+    log = StringIO.new
+    seen = []
+    sugar = Net::HTTPServer.new(host: "127.0.0.1", port: 0, logger: Logger.new(log))
+    sugar.on_ws do |req, res|
+      assert_equal "GET", req.request_method
+      res.upgrade({ on_open: ->(_ws) { seen << 'options-open' } }) do |ws|
+        ws.on(:open) { |_ws| seen << "open=#{_ws.open?}" }
+        ws.on(:message) { |_ws, message| seen << "seen:#{message}" }
+        ws.on(:message) { |_ws, message| ws.write("sugar:#{message}") }
+        ws.on(:close) { |_ws, code| seen << "close:#{code}" }
+      end
+    end
+    start_listening(sugar).await
+    begin
+      got = ws_exchange(["ping"], sugar.listening_port).await
+      assert_equal ["sugar:ping"], got
+      # the client's close frame needs a moment to arrive
+      sleep(0.2).await
+      assert_equal ["options-open", "open=true", "seen:ping", "close:1005"], seen
+    ensure
+      sugar.stop
+    end
+  end
+
+  def test_websocket_on_rejects_an_unknown_event
+    ws = Net::HTTP::Server::WebSocket.new(nil, nil)
+    error = assert_raises(ArgumentError) { ws.on(:bogus) {} }
+    assert_match(/unknown WebSocket event/, error.message)
+    assert_equal ws, ws.on(:drain) {}
+  end
+
+  # -- hijack: the application takes the HTTP/1 connection over -------------
+
+  # a raw socket visit (the client the fetch stack could never be): the
+  # request goes out, then +extra+ as raw bytes, and the answer is every
+  # byte the client saw. The JavaScript locals must not be named like the
+  # Ruby ones - var hoisting would shadow them inside the IIFE.
+  def raw_visit(path, extra = "hello-raw\n")
+    promise = `(() => { var p = #{port}, url = String(#{path}), payload = String(#{extra}); return new Promise((resolve) => { const net = require("node:net"); const CRLF = String.fromCharCode(13, 10); const sock = net.connect(p, "127.0.0.1", () => { sock.write("GET " + url + " HTTP/1.1" + CRLF + "Host: x" + CRLF + CRLF); }); let data = ""; sock.on("data", (d) => { data += d; }); sock.on("close", () => resolve(data)); sock.on("end", () => resolve(data)); sock.on("error", () => resolve("client-error")); setTimeout(() => { if (sock.writable) sock.write(payload); }, 300); setTimeout(() => { sock.destroy(); resolve(data); }, 1200); }); })()`
+    promise.await
+  end
+
+  def test_hijack_takes_the_connection_over
+    seen = raw_visit("/hijack").await
+    # the server spoke nothing but what the application wrote
+    assert_equal "RAW-PROTOCOL hi\r\nECHO:hello-raw\n", seen
+    refute_includes seen, "HTTP/1.1"
+    assert_equal [
+      "io=true open=true closed=false hijacked=true finished=true",
+      "eagain=true",
+      'gets="hello-raw\n"'
+    ], @hijack_events
+    refute_match(/ERROR/, @log.string)
+  end
+
+  def test_partial_hijack_sends_the_headers_first
+    seen = raw_visit("/partial", "done\n").await
+    assert_match(/HTTP\/1\.1 200/, seen)
+    assert_match(/x-hijacked: yes/, seen)
+    assert_match(/AFTER-HEADERS/, seen)
+    assert_equal ["partial_io=true hijacked=true", "partial_answered=true"], @hijack_events
+  end
+
+  def test_hijack_is_offered_only_for_http1_connections
+    skip "https needs a certificate" unless File.exist?("test/opal/fixtures/tls/server.crt")
+    tls = { key_file: "test/opal/fixtures/tls/server.key", cert_file: "test/opal/fixtures/tls/server.crt" }
+    plain = Net::HTTPServer.new(host: "127.0.0.1", port: 0, logger: Logger.new(StringIO.new))
+    secure = Net::HTTPServer.new(host: "127.0.0.1", port: 0, scheme: "http2", tls: tls,
+                                 logger: Logger.new(StringIO.new))
+    assert_equal true, plain.backend.hijackable?
+    # an HTTP/2 response is a stream over a shared connection: taking one
+    # over would take the others' connection too
+    assert_equal false, secure.backend.hijackable?
   end
 end

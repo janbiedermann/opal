@@ -1,15 +1,17 @@
 # backtick_javascript: true
 # End-to-end smoke test for Rack::Handler::Up. The HTTP side runs the
 # app behind Rack::Lint, so the env the handler builds and the
-# responses it writes are checked against the rack spec; the
+# responses it writes are checked against the rack spec - including
+# both rack.hijack interfaces, driven over raw sockets; the
 # WebSocket side exercises the rack.upgrade echo/pubsub API unwrapped
 # (the upgrade convention answers with status 0, which Lint would
 # rightly reject).
 #
 #   /path/to/opal/exe/ruby /path/to/opal/test/opal/rack_handler_smoke.rb
 #
-# The HTTP checks drive the handler with Net::HTTP::Client and the
-# WebSocket check uses node's own WebSocket client.
+# The HTTP checks drive the handler with Net::HTTP::Client, the
+# hijack checks a raw node:net client, and the WebSocket check uses
+# node's own WebSocket client.
 
 # running as a plain script appends an exit at the end of the program,
 # which would cut the event loop short; finish with process.exit.
@@ -21,13 +23,10 @@ end
 require 'rack/handler/up'
 require 'net/http'
 
-# Rack::Lint's own regexes (lint.rb HOST_PATTERN/URI_ISH) use Onigmo
-# constructs with no JavaScript counterpart - named subexpression
-# calls \g<name>, possessive quantifiers, hyphenated group names -
-# and this tree has no Onigmo-to-JavaScript regexp translation (see
-# GEMS.md and the stdlib uri header, which pre-copies around it).
-# Until that lands (RACK_COMPAT gap 10) or rack rewrites them, Lint
-# cannot load, so the spec checks are optional and clearly reported.
+# Rack::Lint loaded once its Onigmo regexes translate (gap 10 is
+# closed in the tree), so the spec checks normally run wrapped; the
+# guard stays because an older or newer rack could still bring regexes
+# this tree rejects, and the checks are then reported unwrapped.
 LINT_OK = begin
   require 'rack/lint'
   true
@@ -74,6 +73,33 @@ class HttpApp
       io = env['rack.input']
       io.rewind if io.respond_to?(:rewind)
       return text(200, io ? io.read : '')
+    elsif env['PATH_INFO'] == '/hijack'
+      # rack.hijack: the app takes the whole connection, and its response
+      # tuple is dropped by the server
+      return text(500, 'no rack.hijack in env') unless env['rack.hijack']
+      stream = env['rack.hijack'].call
+      return text(500, 'rack.hijack answered no IO') unless stream.is_a?(IO)
+      stream.write "RAW-PONG\n"
+      stream.on_data do |raw|
+        begin
+          while (line = raw.gets)
+            raw.write("RACK-ECHO:#{line}")
+          end
+        rescue Errno::EAGAIN
+          nil # the next arrival runs this again
+        end
+        raw.close if raw.eof?
+        nil
+      end
+      return [200, { 'content-length' => '0' }, []]
+    elsif env['PATH_INFO'] == '/partial_hijack'
+      # the response-header form: the server sends status and headers,
+      # drops the tuple's body, and hands the stream to this callback
+      return text(500, 'no rack.hijack? in env') unless env['rack.hijack?']
+      return [200,
+              { 'content-type' => 'text/plain',
+                'rack.hijack' => proc { |raw| raw.write "STREAM-BODY\n" } },
+              ['ignored body']]
     else
       return text(404, 'nope')
     end
@@ -155,7 +181,8 @@ def on_http(index, status, body)
   if index + 1 < $http_steps.length
     http_req(index + 1)
   else
-    after_http
+    # the hijack visits run against the same still-running server
+    hijack_check(0)
   end
 end
 
@@ -203,6 +230,41 @@ def ws_check
   }
 end
 
+# -- hijack checks ------------------------------------------------------
+
+# A hijacked connection answers no HTTP response for the full form, so
+# the fetch stack cannot drive these steps: the client speaks on a raw
+# socket. Each step: [path, pieces that must be there, pieces that must
+# not, what is being checked].
+$raw_steps = [
+  ['/hijack', ['RAW-PONG', 'RACK-ECHO:raw-line'], ['HTTP/1.1'],
+   'rack.hijack takes the connection over'],
+  ['/partial_hijack', ['HTTP/1.1 200', 'content-type: text/plain', 'STREAM-BODY'], ['ignored body'],
+   'rack.hijack response header (partial hijack)']
+]
+
+def raw_visit(port, path, &after)
+  callback = proc { |data| after.call(data) }
+  %x{
+    (() => { var p = #{port}, url = String(#{path}); return new Promise((resolve) => { const net = require('node:net'); const CRLF = String.fromCharCode(13, 10); const sock = net.connect(p, '127.0.0.1', () => { sock.write('GET ' + url + ' HTTP/1.1' + CRLF + 'Host: x' + CRLF + CRLF); }); let data = ''; sock.on('data', (d) => { data += d; }); sock.on('error', () => resolve(data)); sock.on('close', () => resolve(data)); setTimeout(() => { if (sock.writable) sock.write('raw-line' + String.fromCharCode(10)); }, 250); setTimeout(() => { sock.destroy(); resolve(data); }, 900); }); })()
+      .then((data) => { #{callback}.$call(data); });
+  }
+end
+
+def hijack_check(index)
+  path, must, must_not, name = $raw_steps[index]
+  raw_visit(HTTP_PORT, path) do |data|
+    ok = must.all? { |piece| data.include?(piece) } &&
+      must_not.none? { |piece| data.include?(piece) }
+    check("#{name} #{LINT_TAG}", ok)
+    if index + 1 < $raw_steps.length
+      hijack_check(index + 1)
+    else
+      after_hijack
+    end
+  end
+end
+
 # -- phases -------------------------------------------------------------
 
 # When Lint can load it turns any spec violation into a LintError,
@@ -215,9 +277,9 @@ Rack::Handler::Up.run(
 )
 http_req(0)
 
-def after_http
+def after_hijack
   Rack::Handler::Up.shutdown
-  # phase 2: the upgrade API, unwrapped
+  # phase 3: the upgrade API, unwrapped
   Rack::Handler::Up.run(WSApp, Host: '127.0.0.1', Port: WS_PORT)
   ws_check
 end

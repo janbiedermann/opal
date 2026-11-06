@@ -26,7 +26,6 @@ AllCops:
     - bin/**/*
     - build/**/*
     - config.ru
-    - coverage/**/*
     - docs/**/*
     - examples/**/*
     - exe/**/*

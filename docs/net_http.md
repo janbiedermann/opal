@@ -268,8 +268,9 @@ There is **no `backend:` argument**: the platform seam is the backend.
   done, see async below); with no handler registered every request is
   answered 501.
 - `on_ws { |req, res| … }` — every `Upgrade: websocket` request. The
-  handler decides whether to accept by calling `res.upgrade(options)`;
-  without it, upgrades are answered 426.
+  handler decides whether to accept by calling `res.upgrade(options)`
+  (or `res.upgrade { |ws| ws.on(…) }`, see below); without it, upgrades
+  are answered 426.
 - Handlers **may be async**: whatever the handler returns goes through
   `Promise.resolve`, so a handler that awaited something (in an
   await-capable file) finishes its response when the Promise settles —
@@ -298,14 +299,71 @@ platform handle).
   handlers and error recovery still produce a clean response).
 - `finish` sends status, headers and body and ends the response
   (idempotent; `finished?` reads it). Writing after finish raises.
-- `upgrade(options)` — only inside `on_ws`; the options Hash carries
-  `on_open`, `on_message`, `on_close`, `on_drain` callables.
-  `websocket?` says whether the upgrade was accepted.
+- `upgrade(options = {}) { |ws| … }` — only inside `on_ws`; the options
+  Hash carries `on_open`, `on_message`, `on_close`, `on_drain`
+  callables. With a block, it runs with the new connection before the
+  `:open` event fires, which is where `WebSocket#on` registers handlers
+  (see below). `websocket?` says whether the upgrade was accepted.
+- `hijackable?` / `hijack` / `partial_hijack { |io| … }` — take the
+  connection over (see Hijack below).
+
+### Hijack (`Net::HTTP::Server::Hijack`)
+
+`res.hijack` hands the application the raw HTTP/1 connection — the
+server writes **no** HTTP response for that request, and the
+application's first byte is the wire's next byte. It answers a
+`Net::HTTP::Server::Hijack`, an `IO` subclass, and `nil` when the
+connection cannot be taken over (`hijackable?` answers the same
+question: an HTTP/1 connection, not an upgrade, whose response has not
+gone out yet — an HTTP/2 stream shares its connection, so there is
+nothing to hand over there).
+
+```ruby
+server.on_request do |req, res|
+  io = res.hijack
+  io.write 'RAW-PROTOCOL hi'
+  io.on_data { |s| s.write("ECHO:#{s.gets}") }   # the event-loop way
+end
+```
+
+- **Writing** is immediate: `write`/`<<` hand the bytes to the socket,
+  which queues them (so a write neither blocks nor loses data);
+  `pending` answers what the socket has not sent, `flush` is a no-op,
+  `close` ends the connection.
+- **Reading** belongs to the event loop: bytes are buffered as the
+  socket delivers them. `gets`/`readpartial`/`read` answer what has
+  already arrived, and raise `Errno::EAGAIN` — which answers
+  `IO::WaitReadable`, the marker modules a non-blocking read is rescued
+  through — when nothing has yet; `eof?` and a `nil`/`EOFError` read end
+  at the peer's close. No read ever blocks the server: an `on_data`
+  handler is how a hijacked connection is driven.
+- Reads and writes carry text (UTF-8 in both directions), since Opal
+  strings hold characters rather than bytes.
+- `partial_hijack { |io| … }` is the response-header form: status and
+  headers go out first, the buffered body is dropped, and the block gets
+  the same IO.
 
 ### WebSocket (`Net::HTTP::Server::WebSocket`)
 
 Handed to every event handler alongside its data:
 
+- `on(event, &handler)` — registers a handler for `:open`, `:message`,
+  `:close` or `:drain` (the same arguments as the matching option of
+  `#upgrade`, and an `on_<event>` key is accepted too). Several handlers
+  per event are allowed and run in registration order, after the
+  options-hash ones:
+
+  ```ruby
+  server.on_ws do |req, res|
+    res.upgrade do |ws|
+      ws.on(:open)    { |ws| ws.subscribe('news') }
+      ws.on(:message) {|ws, msg| ws.write(msg) }   # echo
+      ws.on(:close)   {|ws, code| }
+    end
+  end
+  ```
+
+  An unknown event raises `ArgumentError`.
 - `write(data)` sends a String frame; `pending` answers the bytes
   waiting in the write buffer (`-1` once closed) — watch it before
   writing in a loop, and use `on_drain` to resume.
@@ -343,6 +401,8 @@ http_server_on_request / http_server_on_upgrade       // the raw upgrade event:
                                                       // Backend completes the ws handshake
 http_req_method / http_req_path / http_req_query / http_req_headers
 http_res_write_status / http_res_write_chunk / http_res_end
+http_res_hijack                                     // rack.hijack: detach
+                                                    // the connection, or nil for an HTTP/2 stream
 ipc_send / ipc_on_cluster_message / ipc_on_worker_message
 ipc_worker_send / ipc_worker_kill                     // cluster: process.send / workers
 ```
@@ -371,13 +431,18 @@ appending `" OK"`.
 
 `require 'rack/handler/up'` provides a Rack 3 handler over this API,
 registered with `Rackup::Handler` under the name `up` when rackup is
-available. It builds the Rack env into an Opal Hash (`rack.input` as
-StringIO), reads the response status/headers/body (`each`/`call`/
-`close`), routes handler errors through the server logger, and offers
-the iodine-style `rack.upgrade` WebSocket/pubsub API
+available. It builds the Rack env into an Opal Hash (`rack.input` as a
+binary-mode StringIO on every request), reads the response
+status/headers/body (`each`/`call`/`close`), routes handler errors
+through the server logger, and offers the iodine-style
+`rack.upgrade` WebSocket/pubsub API
 (`on_open`/`on_message`/`on_drained`/`on_close` with a
-`PubSubClient`) — the original up! surface; `rack.hijack` was already
-absent there. Sync Rack apps behave as always; an app that returns a
+`PubSubClient`) — the original up! surface. Both Rack hijack
+interfaces work on an HTTP/1 server: `env['rack.hijack']` (full) and
+`env['rack.hijack?']` with the `rack.hijack` response header
+(partial), handing over a `Net::HTTP::Server::Hijack` (see Hijack
+above); an HTTP/2 env offers neither, since a stream shares its
+connection. Sync Rack apps behave as always; an app that returns a
 Promise (an async app) finishes through the same handler wrapper.
 rack itself is not vendored: the audit kit under
 `test/opal/rack_compat/` records how the rack gem fares on this
@@ -385,8 +450,8 @@ transpiler.
 
 ### The `up` command
 
-`tasks/up.mjs` builds `exe/up` from `lib/opal/exe/up.rb` (and
-`tasks/up_exe.mjs` the single-file `exe/up.exe`), in exe/ruby's bundle
+`npm run build-up` builds `exe/up` from `lib/opal/exe/up.rb` (`npm run
+build-up-exe` the single-file `exe/up.exe`), in exe/ruby's bundle
 shape: `opal`/`opal/full`/`thread`, the RubyGems port, `opal-parser`,
 and the server stack (`net/http/server`, `rack/handler/up`) booted at
 start, the whole stdlib requirable, and this program. The one
@@ -415,7 +480,7 @@ The command specs are the `up` suite (`spec/lib/up/up_exe.test.mjs`).
 
 The end-to-end drivers run an evented server and self-drive HTTP/WS
 clients, so they are plain scripts run through `exe/ruby` (which
-bundles the whole stdlib - rebuild it with `node tasks/ruby.mjs` after
+bundles the whole stdlib - rebuild it with `npm run build-ruby` after
 changing these files), not Minitest files: they stay out of the
 `test_*.rb` glob so the batch Minitest runner never picks them up.
 They run from the tree root with no setup - `ws` is vendored, and the
@@ -423,21 +488,13 @@ smokes' HTTP phase drives the server with `Net::HTTP::Client` itself:
 
 ```sh
 node exe/ruby test/opal/net_http_server_smoke.rb   # 8 checks
-node exe/ruby test/opal/rack_handler_smoke.rb      # 5 checks
+node exe/ruby test/opal/rack_handler_smoke.rb      # 7 checks
 ```
 
 `rack_handler_smoke.rb` wraps its HTTP phase in `Rack::Lint` when the
-rack gem is installed and Lint can load; on today's tree Lint cannot
-(its regex literals hit the gap documented in
-`test/opal/rack_compat/RACK_COMPAT.md`), so the test reports that and
-runs the checks unwrapped — it tightens itself once Lint loads.
-
-Last results on this tree (2026-11-03): net smoke 8/8 (status 418,
-POST+PUT bodies, query, headers, 404, WS echo + pubsub through the
-vendored `ws`); rack handler smoke 5/5 (GET/POST/PUT echo/404, then
-WS upgrade echo/pubsub); cluster `workers: 2` (controller + 2
-workers, HTTP round-robin, pubsub delivered to a WS client);
-rack-gem probe 32/45 with every failure mapped to the gap table.
+rack gem is installed and Lint can load — since the Onigmo regexp
+passes landed, Lint loads (rack 3.0.9.1 and 3.2.7 both), so every HTTP
+and hijack check there runs spec-checked.
 
 One tree quirk the drivers work around: a script run through
 `exe/ruby` gets an implicit `Kernel#exit` at the end of the program,
@@ -493,13 +550,3 @@ upstream's; the transport and lifecycle are not. Deliberate deviations:
 9. **The server is not `TCPServer`**: evented handlers, no `accept`,
    buffered responses, node-only, and `workers:` instead of forking
    yourself.
-
-## Follow-ups
-
-- the tree-side patches proposed in `test/opal/rack_compat/RACK_COMPAT.md`
-  (`Time.httpdate`/`rfc2822`, flag-merging `Regexp.union`,
-  `URI::RFC3986_Parser#make_regexp`, the gap-10 regexp translation) —
-  they would let `Rack::Lint` load and tighten the Rack smoke
-- HTTP/2 WebSocket upgrade and `rack.hijack` remain unsupported;
-  consider a `Net::WebSocket#on(:event)` sugar API if review prefers
-  it over the options hash

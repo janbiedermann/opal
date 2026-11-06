@@ -188,7 +188,11 @@ module RubyCommand
       # runs; the await only orders the async module body with the rest of
       # the program.
       begin
-        js = RuntimeLoader.cached_compile(source, { file: file, await: ["require"] })
+        # Coverage runs instrument the script itself too (its $cov$ counters
+        # ride the same registry as the required features').
+        program_options = { file: file, await: ["require"] }
+        program_options[:coverage] = true if RuntimeLoader.coverage_enabled?
+        js = RuntimeLoader.cached_compile(source, program_options)
       rescue Opal::SyntaxError => e
         $stderr.puts "#{file}: #{e.message}"
         exit 1

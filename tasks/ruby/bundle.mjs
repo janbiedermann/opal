@@ -37,7 +37,10 @@ export function compilerKey() {
       else if (path.endsWith(".mjs")) hash.update(readFileSync(path));
     }
   };
-  for (const dir of ["lib/opal/compiler", "lib/opal/parser"]) walk(join(ROOT, dir));
+  // opal/runtime matters too: the compiler imports regexp_transpiler.mjs
+  // and bakes its answer into literals, so a transpiler change must
+  // invalidate cached compiles of gem and stdlib files.
+  for (const dir of ["lib/opal/compiler", "lib/opal/parser", "opal/runtime"]) walk(join(ROOT, dir));
   return hash.digest("base64url").slice(0, 32);
 }
 
