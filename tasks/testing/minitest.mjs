@@ -122,5 +122,6 @@ export function minitestNode(env = process.env) {
   const filename = "tmp/minitest_node_nodejs.rb";
   writeRunner(filename, NODE_FILES, env);
   const strict = env.USE_STRICT ? ["--use-strict"] : [];
-  return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...STUBS, "-Rnodejs", "-Dwarning", "-A", "--enable-source-location", ...strict, filename], { env });
+  const coverage = env.COVERAGE ? ["--coverage"] : [];
+  return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...STUBS, "-Rnodejs", "-Dwarning", "-A", "--enable-source-location", ...strict, ...coverage, filename], { env });
 }

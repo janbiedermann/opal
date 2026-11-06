@@ -74,7 +74,9 @@ async function main(args) {
   // dumps its counters into this directory at exit (opal/runtime/
   // coverage.js); npm run coverage merges the dumps and prints the table.
   if (coverage) {
-    const output = join(ROOT, "tmp", "coverage", "current");
+    // OPAL_COVERAGE_OUTPUT may already name the directory (tasks/coverage.mjs
+    // picks one per compared side); the default is tmp/coverage/current.
+    const output = process.env.OPAL_COVERAGE_OUTPUT ? resolve(process.env.OPAL_COVERAGE_OUTPUT) : join(ROOT, "tmp", "coverage", "current");
     rmSync(output, { recursive: true, force: true });
     mkdirSync(output, { recursive: true });
     process.env.COVERAGE = "true";
