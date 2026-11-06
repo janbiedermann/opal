@@ -231,8 +231,9 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   drop against the ref fails, a vanished group fails), spec/test/examples/
   benchmark are reported but never gate. It overrides OPAL_COVERAGE_OUTPUT
   per side (tasks/test.mjs --coverage honors a preset one, defaulting to
-  tmp/coverage/current), and a ref checked out without
-  lib/opal/compiler/transforms/coverage.mjs "predates coverage support"
+  tmp/coverage/current), and a ref without the compiler's coverage support
+  or without that seam (checked by greping its tasks/test.mjs) "predates
+  the coverage measurement task"
   (exit 0 from CI's GIT_BASE_REF, exit 1 when given explicitly). CI has a
   coverage matrix entry; its gate only means anything once master carries
   the feature. The merge/gate spec lives in spec/lib/drill/

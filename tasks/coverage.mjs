@@ -198,10 +198,15 @@ function resolveRef(ref) {
 
 const sh = (cmd) => execSync(cmd, { cwd: ROOT, stdio: "inherit" });
 
-// A ref predating the compiler's coverage support cannot be measured; CI
-// (asking through GIT_BASE_REF) gets a warning, an explicit ref an error.
-function treeHasCoverage() {
-  return existsSync(join(ROOT, "lib", "opal", "compiler", "transforms", "coverage.mjs"));
+// A ref predating the compiler's coverage support, or the test task's
+// OPAL_COVERAGE_OUTPUT seam, cannot be measured - probed without a
+// checkout. CI (asking through GIT_BASE_REF) gets a warning, an explicit
+// ref an error.
+function refCanMeasureCoverage(ref) {
+  const probe = (args) => spawnSync("git", args, { cwd: ROOT }).status === 0;
+  if (!probe(["cat-file", "-e", `${ref}:lib/opal/compiler/transforms/coverage.mjs`])) return false;
+  const out = spawnSync("git", ["show", `${ref}:tasks/test.mjs`], { cwd: ROOT, encoding: "utf8" }).stdout;
+  return !!out && out.includes("OPAL_COVERAGE_OUTPUT");
 }
 
 async function compare(requested, explicit) {
@@ -214,6 +219,13 @@ async function compare(requested, explicit) {
   if (execSync("git status --porcelain --untracked-files=no", { cwd: ROOT, encoding: "utf8" }).trim()) {
     console.log("A comparison checks the working tree out to the ref: commit or stash your changes first.");
     return 1;
+  }
+
+  // Probed without a checkout first: a ref predating the feature gets
+  // answered before either side pays for a suite run.
+  if (!refCanMeasureCoverage(ref)) {
+    console.log(`\nThe ref ${ref} predates the coverage measurement task - its suite cannot be measured.`);
+    return explicit ? 1 : 0;
   }
 
   const thisRef = execSync("git describe --tags --always", { cwd: ROOT, encoding: "utf8" }).trim();
@@ -230,10 +242,6 @@ async function compare(requested, explicit) {
   let previous;
   sh(`git checkout --recurse-submodules ${ref}`);
   try {
-    if (!treeHasCoverage()) {
-      console.log(`\nThe ref ${ref} predates compiler coverage support - its suite cannot be measured.`);
-      return explicit ? 1 : 0;
-    }
     previous = await measure("previous");
   } finally {
     sh(`git checkout --recurse-submodules ${startPosition}`);
