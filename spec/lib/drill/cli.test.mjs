@@ -40,6 +40,35 @@ describe("exe/drill", () => {
     assert.equal(spawned.status, 0);
   });
 
+  test("--coverage instruments the program and the loaded corelib", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drill-coverage-"));
+    try {
+      const file = join(dir, "cov.rb");
+      writeFileSync(file, [
+        "# backtick_javascript: true",
+        "def twice",
+        "  yield",
+        "  yield",
+        "end",
+        "n = 0",
+        "twice { n += 1 }",
+        "`var out = { probe: 0, core: 0 }`",
+        "`for (var k in Opal.coverage.counters) { if (k.indexOf('cov.rb') >= 0) out.probe++; else if (k.indexOf('corelib/') === 0) out.core++; }`",
+        "puts `out.probe`",
+        "puts `out.core > 0`",
+        "puts `Opal.coverage.compile_enabled`",
+      ].join("\n") + "\n");
+      const spawned = run(["--coverage", "--no-source-map", file]);
+      assert.equal(spawned.status, 0, spawned.stderr);
+      // one registered instrumented probe file, corelib instrumented too,
+      // and the boot line that lets the platform loaders instrument the
+      // run-time requires (lib/opal/compiler/cli/program.mjs)
+      assert.equal(spawned.stdout, "1\ntrue\ntrue\n", spawned.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("the node runner runs the program with the NODE_EXE executable", () => {
     const dir = mkdtempSync(join(tmpdir(), "drill-node-exe-"));
     try {

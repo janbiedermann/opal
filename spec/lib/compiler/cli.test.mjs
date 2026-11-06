@@ -288,6 +288,19 @@ describe("CLI", () => {
     assert.ok(output.includes("source_location_test.rb', 6]"));
   });
 
+  test("counts statement lines with coverage", async () => {
+    const { output } = await compile({ coverage: true, evals: ["x = 1\nputs x\n"] });
+    // the file's counter array, registered where the file body runs, and a
+    // hit before each statement line (transforms/coverage.mjs)
+    assert.match(output, /\$cov\$ = Opal\.coverage_register\([\s\S]*?\[1,2]\)/);
+    assert.ok(output.includes("$cov$[1]++"));
+    assert.ok(output.includes("$cov$[2]++"));
+    // (the CLI's boot line turns on the runtime-side flag the platform
+    // loaders read for files the program requires at run time)
+    const withOpal = await outputOf({ coverage: true, no_exit: true, evals: ["puts 1"] });
+    assert.ok(withOpal.output.includes("Opal.coverage.compile_enabled = true"));
+  });
+
   test("generates a source map visualization link with debug_source_map", async () => {
     const { output } = await outputOf({ debug_source_map: true, evals: ["puts 123"] });
     assert.ok(output.startsWith("https://sokra.github.io/source-map-visualization/#base64,"));

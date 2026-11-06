@@ -906,9 +906,20 @@ if (Opal.platform.name == "node") {
       if (!Opal.Opal.Compiler) {
         throw new Error("file '" + normalized_path + "' cannot be loaded, please require 'opal-parser' first");
       }
-      if (!fs.existsSync(normalized_path)) normalized_path += ".rb";
-      let ruby = action(fs.readFileSync, normalized_path).toString(),
-        compiler = Opal.Opal.Compiler.$new(ruby, new Map().set("requirable", true).set("file", normalized_path)),
+      // Opal.normalize dropped the leading "/" of an absolute require path
+      // (runtime_loader's search does the same dance): read the rooted file
+      // but compile under the normalized name, which is where boot.js will
+      // look for the module.
+      var read_path = normalized_path;
+      if (!fs.existsSync(read_path)) read_path += ".rb";
+      if (!fs.existsSync(read_path)) {
+        var rooted = "/" + normalized_path;
+        if (fs.existsSync(rooted)) read_path = rooted;
+        else if (fs.existsSync(rooted + ".rb")) read_path = rooted + ".rb";
+      }
+      let ruby = action(fs.readFileSync, read_path).toString(),
+        compiler = Opal.Opal.Compiler.$new(ruby, new Map().set("requirable", true).set("file", normalized_path)
+          .set("coverage", !!(Opal.coverage && Opal.coverage.compile_enabled))),
         js = compiler.$compile(),
         requires = compiler.$requires(),
         path;

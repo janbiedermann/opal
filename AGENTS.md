@@ -150,6 +150,35 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   parses as a method call (`undefined method 'path'`). And node's fs
   rejects *any* Ruby-built path string — both interpolation and `String#+`
   box (`typeof` says object) — wrap them as `String(#{x})` inside the JS.
+  But `xstringIsSingleLine` also answers true for a *multiline* block that
+  contains a `return` (`node.returning`), and such a block still splices as
+  its several statement lines (corelib/comparable's `normalize` splice) —
+  read the source span, not that helper. And a *single-line* body can be a
+  JS *statement* (the `inspect_stack` guards: `` `if (pushed) inspect_stack.pop()` ``).
+  BeginNode#isSimpleChildren now keeps IfNode and such spliced x-strings out
+  of the comma-inline path (they reach it via `ensure` bodies, and via
+  coverage hits turning a one-statement body into a list), and a spliced
+  x-string tail skips the `returns` wrap in returnedChildren (a prepended
+  `return` over a splice is a syntax error); before the coverage work that
+  shape was a latent miscompile.
+- Code coverage (P1): the `coverage` compiler option injects `$cov$[LINE]++`
+  before every statement (lib/opal/compiler/transforms/coverage.mjs) and
+  registers the file's Int32Array through a `$cov$` scope temp (nodes/top.mjs
+  reads `compiler.coverageData`); the registry is opal/runtime/coverage.js
+  (`Opal.coverage.counters`, keyed by the compiler's `file` - under drill
+  that is "corelib/array.rb", for a program its argv path). The pass runs
+  FIRST in PASSES: normalize's `bodyOf` unwraps one-statement bodies and the
+  tail-rewriting passes (returnableLogic, targetedPatches) swallow tail
+  statements, so instrumenting later loses lines. `--coverage` is an ENTRY
+  flag of both the opal and drill CLI tables (program.mjs also boots
+  `Opal.coverage.compile_enabled = true`, which the platform loaders and
+  lib/opal/exe/runtime_loader.rb read to instrument run-time requires;
+  exe/ruby honours `OPAL_COVERAGE` and keys its compile cache apart by the
+  flag). spec/lib/compiler/coverage_tree.test.mjs is the cheap gate: it
+  compiles every corelib/stdlib file instrumented and vm-parses it, only
+  reporting a file whose uninstrumented output parses (a few files - e.g.
+  corelib/comparable - have a top-level backtick block with `return` and
+  never parse standalone); ~3 s, and it is what catches the codegen traps.
 - `tmp/` is gitignored scratch space. Some of it is created by the tasks:
   `tmp/performance` (tasks/performance.mjs: the generated benchmark corpus
   and the bench results),

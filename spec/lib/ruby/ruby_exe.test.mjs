@@ -375,5 +375,21 @@ describe("the ruby command", () => {
       assert.equal(r.out, "second\n");
       assert.equal(cacheEntries().length, before);
     });
+
+    test("OPAL_COVERAGE instruments runtime-required features, and its entries are keyed apart", () => {
+      const entriesBefore = cacheEntries().length;
+      writeFileSync(join(DIR, "cov_lib.rb"), "COV_MARK = 'ok'\n");
+      script("use_cov.rb", "# backtick_javascript: true\nrequire 'cov_lib'\nputs COV_MARK\nputs `Object.keys(Opal.coverage.counters).filter(function (k) { return k.indexOf('cov_lib') >= 0; }).length`\n");
+      // the coverage run registers the library and counts it
+      const covered = rubyEnv({ OPAL_COVERAGE: "1" }, "use_cov.rb");
+      assert.equal(covered.out, "ok\n1\n", covered.err);
+      // the same run uninstrumented answers 0 (Opal.coverage is always
+      // loaded, the counters only get registered by instrumented compiles)
+      assert.equal(ruby("use_cov.rb").out, "ok\n0\n");
+      // (and the plain run compiled fresh instead of reusing the instrumented
+      // entry: the script and the library each got a second entry, so the
+      // options' coverage flag is part of the cache key)
+      assert.equal(cacheEntries().length, entriesBefore + 4);
+    });
   });
 });

@@ -29,5 +29,6 @@ require 'runtime/bridge'
 require 'runtime/misc'
 require 'runtime/dir_file_io'
 
+require 'runtime/coverage'
 require 'runtime/helpers'
 require 'runtime/eval'
