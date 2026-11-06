@@ -17,7 +17,7 @@ $ npm run setup
 Run the test suite:
 
 ```
-$ node tasks/test.mjs
+$ npm test
 ```
 
 You are now ready to make your first contribution to Opal! At a high level, your workflow will be to:
@@ -33,22 +33,22 @@ Before making changes to Opal source, you need to understand a little about how 
 
 Navigating to `spec/ruby/core` directory, you see that it contains multiple sub-directories, usually named after the Ruby class or module. Drilling further down into `spec/ruby/core/string` you see all the spec files for the various `String` behaviors under test, usually named by a method name followed by `_spec.rb`. Opening `spec/ruby/core/string/sub_spec.rb` you finally see the code that checks the correctness of Opal's implementation of the `String#sub` method's behavior.
 
-When you execute `$ node tasks/test.mjs`, the code in this file is executed, along with all the other specs in the entire test suite. It's a good idea to run the entire test suite when you feel you reached a certain milestone in the course of making your changes (exactly what that means is up to you), and definitely do `$ node tasks/test.mjs` before committing your changes to make sure they have not introduced regressions or other unintended side effects.
+When you execute `$ npm test`, the code in this file is executed, along with all the other specs in the entire test suite. It's a good idea to run the entire test suite when you feel you reached a certain milestone in the course of making your changes (exactly what that means is up to you), and definitely do `$ npm test` before committing your changes to make sure they have not introduced regressions or other unintended side effects.
 
 But you will want to run tests as often as possible, after every small change, and running the entire test suite will slow you down. You need to be able to execute a single spec that is concerned with the feature you are currently working on. To accomplish this, just add `PATTERN` to your spec invocation command, like this:
 
 ```
-$ node tasks/test.mjs spec/ruby/core/string/sub_spec.rb
+$ npm test -- spec/ruby/core/string/sub_spec.rb
 ```
 
 This will make sure that only `spec/ruby/core/string/sub_spec.rb` is run, and no other specs are executed. Directories and globs (with `PATTERN`) can be used too:
 
 ```
-$ node tasks/test.mjs spec/ruby/core/string
-$ PATTERN="spec/ruby/core/string/*_spec.rb" node tasks/test.mjs mspec_ruby
+$ npm test -- spec/ruby/core/string
+$ PATTERN="spec/ruby/core/string/*_spec.rb" npm run test-mspec-ruby
 ```
 
-Another way to quickly validate ideas and play with your changes is the interactive `irb` session: `exe/irb` (built by `npm run build` / `node tasks/irb.mjs`) drops you into a full Ruby session with the runtime and stdlib compiled in.
+Another way to quickly validate ideas and play with your changes is the interactive `irb` session: `exe/irb` (built by `npm run build` / `npm run build-irb`) drops you into a full Ruby session with the runtime and stdlib compiled in.
 
 ```
 $ exe/irb
@@ -58,11 +58,11 @@ irb(main):001:0> 2 + 2
 
 When quickly iterating on an idea, an exe is too heavy: it bundles the
 libraries, so after making a change in Opal you must rebuild it
-(`node tasks/irb.mjs`) to see that change. Instead, run the session
+(`npm run build-irb`) to see that change. Instead, run the session
 straight from the working tree through `exe/drill`: it compiles the Ruby
 libraries it loads (corelib, stdlib and `lib/`) from the working tree on
 each start, so only changes to the parser, compiler or CLI need a rebuild
-(`node tasks/drill.mjs`):
+(`npm run build-drill`):
 
 ```
 $ exe/drill -e 'require "irb"; IRB.start'
@@ -83,16 +83,16 @@ hello
 $
 ```
 
-Let's recap what we covered so far. `spec/ruby_specs` is the "master list" of all the specs that get executed when you do `$ node tasks/test.mjs`. You know where to find individual specs, inspect them, and execute them selectively or in bulk. But how do you know which specs to work on? You may be tempted to compare the contents of one of the directories in `spec/ruby/core` with the list of paths in `spec/ruby_specs`, add the missing paths to the "master list", run `$ node tasks/test.mjs`, and start fixing the failures by implementing the missing features. However, chances are that as you are reading this, there are plenty of failing tests in the specs that are already listed in `spec/ruby_specs`. How can that be if `$ node tasks/test.mjs` runs green? To understand this, you need to get acquainted with the concept of spec filters.
+Let's recap what we covered so far. `spec/ruby_specs` is the "master list" of all the specs that get executed when you do `$ npm test`. You know where to find individual specs, inspect them, and execute them selectively or in bulk. But how do you know which specs to work on? You may be tempted to compare the contents of one of the directories in `spec/ruby/core` with the list of paths in `spec/ruby_specs`, add the missing paths to the "master list", run `$ npm test`, and start fixing the failures by implementing the missing features. However, chances are that as you are reading this, there are plenty of failing tests in the specs that are already listed in `spec/ruby_specs`. How can that be if `$ npm test` runs green? To understand this, you need to get acquainted with the concept of spec filters.
 
 There are two types of spec filters in the Opal project: `spec/filters/bugs` and `spec/filters/unsupported`. Both filters have the same effect: any spec failures that are noted inside any of the files inside of these directories are ignored when running the spec suite, i.e. they are not reported as failures. Even though their effect is the same, the purpose of `bugs` and `unsupported` filters is different. As the name suggests, `unsupported` filters list _permanent_ failures, things that other Ruby implementations can do that Opal cannot and will never be able to do (by design and by virtue of being implemented on top of JavaScript running in the browser environment). `bugs` filters, on the other hand, are _temporary_ failures, problems that need to be worked on. Problems that Opal needs your help with. Think of the `bugs` directory and the files contained within it as your "TO DO" list for contributing to Opal.
 
-Comment out any of the `fail` lines in any of the files in the `spec/filters/bugs` directory, run `$ node tasks/test.mjs`, and watch it fail. Make it pass and submit a pull request - that's all there is to it :) Happy hacking!
+Comment out any of the `fail` lines in any of the files in the `spec/filters/bugs` directory, run `$ npm test`, and watch it fail. Make it pass and submit a pull request - that's all there is to it :) Happy hacking!
 
 Core classes use each other and your changes may fix other bugs in `spec/filters/bugs`. If you think it's possible, run an inverted test suite by providing environment variable `INVERT_RUNNING_MODE=true`:
 
 ```
-$ env INVERT_RUNNING_MODE=true RUBYSPECS=true PATTERN="spec/ruby/core/string/*_spec.rb" node tasks/test.mjs mspec_ruby
+$ env INVERT_RUNNING_MODE=true RUBYSPECS=true PATTERN="spec/ruby/core/string/*_spec.rb" npm run test-mspec-ruby
 ```
 
 This command will execute tests marked as "bugs" from every file in the `spec/ruby/core/string` directory. With a `PATTERN`, you first get the usual report of the filtered specs that still fail (with their stack traces), then, after "Expected N examples to fail:", the list of the specs that in fact are passing (a run without `PATTERN` prints only the list). Feel free to remove them from `spec/filters/bugs`: `npm run remove-filters --silent` removes the filters it is given — either piped in on its standard input (it only takes the list after "Expected N examples to fail:") or passed as quoted arguments (`npm run remove-filters --silent -- "Set#filter! yields every element of self"`).
@@ -113,29 +113,29 @@ receiver groups; `METHODS=` narrows any of them, `LENGTHS=`/`SIZES=` the
 grids. Methods that only raise `NotImplementedError` (like the mutable
 String methods of `corelib/unsupported.rb`) are not benchmarked at all.
 `benchmark/parser/` holds
-the parser and compiler harness that `node tasks/compiler-performance.mjs`
-and the LSP benchmark drive. The `tasks/*-performance.mjs` runners and
-what they compare are listed in AGENTS.md.
+the parser and compiler harness that `npm run compiler-performance`
+and the LSP benchmark drive. The performance runners and what they
+compare are listed in AGENTS.md.
 
 ### The Ruby Spec Suite Benchmarking
 
 This type of benchmarking relies on a feature of MSpec whereby you can ask it to execute every example in a given spec multiple times. Adding `BM=<number of times>` to your regular spec suite invocation will hook into this MSpec functionality, collect timing information, and dump one `<example name> <seconds>` line per example into a `tmp/bench/Spec<N>` file. Below is an example run with a single spec and `BM` set to `100`, meaning each example in the spec would be run 100 times.
 
 ```
-$ BM=100 node tasks/test.mjs spec/ruby/core/array/permutation_spec.rb
+$ BM=100 npm test -- spec/ruby/core/array/permutation_spec.rb
 ...
 Benchmark results have been written to tmp/bench/Spec1
 ```
 
 ### Comparing two checkouts
 
-`node tasks/performance.mjs [<ref>]` (`npm run performance`) measures the current checkout: the parser and the compiler on the benchmark corpus (the same measurements `benchmark/parser/bench_parser.mjs` and `bench_compiler.mjs` produce), and the corelib through every `benchmark/corelib/*-performance.rb` run on `exe/drill` (refs from before that directory use the three top-level ones). Given a ref (a branch, tag or commit) it checks that ref out, measures it there the same way, returns to your checkout and prints the comparison; the total of each measurement more than 5% slower fails the run (the CI matrix gates on it, comparing with master), the individual lines are only marked "slower" as they are noisy. `GIT_BASE_REF=<ref>` is the CI form of the argument, and `METHODS=`/`SIZES=`/`LENGTHS=` in the environment narrow the corelib grids (both sides then measure the same narrowed grid).
+`npm run performance` measures the current checkout (`npm run performance -- <ref>` given a ref: a branch, tag or commit): the parser and the compiler on the benchmark corpus (the same measurements `benchmark/parser/bench_parser.mjs` and `bench_compiler.mjs` produce), and the corelib through every `benchmark/corelib/*-performance.rb` run on `exe/drill` (refs from before that directory use the three top-level ones). It checks the ref out, measures it there the same way, returns to your checkout and prints the comparison; the total of each measurement more than 5% slower fails the run (the CI matrix gates on it, comparing with master), the individual lines are only marked "slower" as they are noisy. `GIT_BASE_REF=<ref>` is the CI form of the argument, and `METHODS=`/`SIZES=`/`LENGTHS=` in the environment narrow the corelib grids (both sides then measure the same narrowed grid).
 
-`node tasks/codesize.mjs [<ref>]` (`npm run codesize`) works the same way for the generated sizes of the opal/mini, opal/base, opal/full and full-stdlib bundles, and `node tasks/compiler-performance.mjs` or `node tasks/string-performance.mjs` measure just their part on the current checkout.
+`npm run codesize -- <ref>` works the same way for the generated sizes of the opal/mini, opal/base, opal/full and full-stdlib bundles, and `npm run compiler-performance` or `npm run string-performance` measure just their part on the current checkout.
 
 ## Parser and compiler
 
-Opal's parser is a JavaScript port of [Prism](https://github.com/ruby/prism) in `lib/opal/parser` (see `docs/parser.md`). The compiler, builder and CLI are in `lib/opal/compiler`, the test runners and drill's CLI in `lib/opal/drill`. `exe/opal --sexp < some_code.rb` prints the syntax tree of some code, and `spec/lib/fixtures/compiler` holds examples of compiled code (regenerate the expected outputs with `node tasks/compiler/update_fixtures.mjs` and review the diff).
+Opal's parser is a JavaScript port of [Prism](https://github.com/ruby/prism) in `lib/opal/parser` (see `docs/parser.md`). The compiler, builder and CLI are in `lib/opal/compiler`, the test runners and drill's CLI in `lib/opal/drill`. `exe/opal --sexp < some_code.rb` prints the syntax tree of some code, and `spec/lib/fixtures/compiler` holds examples of compiled code (regenerate the expected outputs with `npm run compiler-gen-fixtures` and review the diff).
 
 ## Profiling
 

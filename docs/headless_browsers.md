@@ -7,7 +7,7 @@ First of all, make sure that you have Chrome, at least version 59.0, installed o
 ## Using the runners
 
 Running programs from the command line is the job of `exe/drill` (build it with
-`npm run build-drill`, or `node tasks/drill.mjs` from an Opal checkout); `exe/opal`
+`npm run build-drill` in an Opal checkout); `exe/opal`
 only compiles. To run your code using headless Chrome, use `-R chrome` (`--runner chrome`) option:
 
     $ drill -Rchrome -e "puts 'Hello, Opal'"

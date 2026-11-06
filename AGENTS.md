@@ -589,8 +589,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `enableConnect` server option), an extended CONNECT (`:method
   CONNECT` + `:protocol websocket`) is answered
   `NGHTTP2_PROTOCOL_ERROR`, and the client session has no `connect`
-  method (`session.connect: undefined`). Do not re-probe this; the
-  evidence is in the docs/net_http.md Follow-ups bullet.
+  method (`session.connect: undefined`). The vendored `ws` has no h2
+  transport either.
 - The gem port (the ported gems, `stdlib/rubygems/`) requires its files eagerly - no
   `autoload` - so a compiled bundle can carry them; `tasks/ruby/bundle.mjs`
   bundles `stdlib/rubygems.rb` into `exe/ruby` (1.4MB -> 2.06MB as the port grew) and
@@ -1029,6 +1029,12 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
+- In user-facing documents (`docs/`, `README.md`, `HACKING.md`,
+  `CONTRIBUTING.md`, the examples' READMEs) name a task by its npm
+  script - `npm test`, `npm run build-up`, `npm run codesize -- <ref>` -
+  never a `node tasks/*.mjs` command line; arguments go after `--`. Only
+  point at a `tasks/*.mjs` path to identify the file itself, and give a
+  task a package.json script before citing it as a command.
 - Write commit messages in the `subsystem: summary` form so changes are easy to
   track.
 - New features or bugfixes should come with tests. For parser, compiler,

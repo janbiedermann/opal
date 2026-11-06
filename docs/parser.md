@@ -160,7 +160,7 @@ directly (see above).
 ## Running the tests
 
 ```
-node tasks/test.mjs parser
+npm run test-parser
 ```
 
 Runs the full suite (`node --test spec/lib/parser/*.test.mjs`) - currently 8000+
@@ -182,9 +182,9 @@ one, in a fixture with many heredocs in one file) is still open and not
 yet root-caused.
 
 ```
-node tasks/lint.mjs    # eslint (the parser, the compiler, the tasks and the
-                       # built corelib),
-                       # plus the parser.mjs assemble check
+npm run lint    # eslint (the parser, the compiler, the tasks and the
+                # built corelib),
+                # plus the parser.mjs assemble check
 ```
 
 ## Regenerating `parser.mjs`
@@ -195,18 +195,18 @@ header) that `index.mjs` imports from. Regenerate it after editing anything
 under `parts/`:
 
 ```
-node tasks/parser/assemble.mjs           # (re)writes lib/opal/parser/parser.mjs
-node tasks/parser/assemble.mjs --check   # verifies it's up to date without writing (part of tasks/lint.mjs)
+npm run parser-assemble              # (re)writes lib/opal/parser/parser.mjs
+npm run parser-assemble -- --check   # verifies it's up to date without writing (part of npm run lint)
 ```
 
-The whole set can also be run through package.json: `npm run parser-assemble`,
+The generators run through package.json: `npm run parser-assemble`,
 `npm run parser-gen-converter`, `npm run parser-gen-field-order`, or all
 three at once with `npm run build-parser` (pass extra flags after `--`,
 e.g. `npm run build-parser -- --check`).
 
 `lib/opal/parser/field_order.mjs` and `lib/opal/parser/convert.mjs` are
-generated from Prism's `config.yml` by `tasks/parser/gen_field_order.mjs`
-and `tasks/parser/gen_convert.mjs`. Both default to the vendored
+generated from Prism's `config.yml` by `npm run parser-gen-field-order`
+and `npm run parser-gen-converter`. Both default to the vendored
 `lib/opal/parser/prism-1.9.0.config.yml` - a verbatim copy of the prism
 1.9.0 gem's `config.yml` (MIT, `prism-1.9.0-LICENSE.md` next to it; swap
 both when the parser moves to a new Prism version) - and `--config=<path>`

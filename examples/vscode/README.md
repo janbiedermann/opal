@@ -7,7 +7,7 @@ A minimal client extension that launches the Opal language server
 ## Build the server
 
 ```sh
-node tasks/lsp.mjs          # produces exe/lsp in this checkout
+npm run build-lsp         # produces exe/lsp in this checkout
 ```
 
 ## Run it

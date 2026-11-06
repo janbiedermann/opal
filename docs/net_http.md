@@ -450,8 +450,8 @@ transpiler.
 
 ### The `up` command
 
-`tasks/up.mjs` builds `exe/up` from `lib/opal/exe/up.rb` (and
-`tasks/up_exe.mjs` the single-file `exe/up.exe`), in exe/ruby's bundle
+`npm run build-up` builds `exe/up` from `lib/opal/exe/up.rb` (`npm run
+build-up-exe` the single-file `exe/up.exe`), in exe/ruby's bundle
 shape: `opal`/`opal/full`/`thread`, the RubyGems port, `opal-parser`,
 and the server stack (`net/http/server`, `rack/handler/up`) booted at
 start, the whole stdlib requirable, and this program. The one
@@ -480,7 +480,7 @@ The command specs are the `up` suite (`spec/lib/up/up_exe.test.mjs`).
 
 The end-to-end drivers run an evented server and self-drive HTTP/WS
 clients, so they are plain scripts run through `exe/ruby` (which
-bundles the whole stdlib - rebuild it with `node tasks/ruby.mjs` after
+bundles the whole stdlib - rebuild it with `npm run build-ruby` after
 changing these files), not Minitest files: they stay out of the
 `test_*.rb` glob so the batch Minitest runner never picks them up.
 They run from the tree root with no setup - `ws` is vendored, and the
@@ -488,24 +488,13 @@ smokes' HTTP phase drives the server with `Net::HTTP::Client` itself:
 
 ```sh
 node exe/ruby test/opal/net_http_server_smoke.rb   # 8 checks
-node exe/ruby test/opal/rack_handler_smoke.rb      # 5 checks
+node exe/ruby test/opal/rack_handler_smoke.rb      # 7 checks
 ```
 
 `rack_handler_smoke.rb` wraps its HTTP phase in `Rack::Lint` when the
 rack gem is installed and Lint can load — since the Onigmo regexp
 passes landed, Lint loads (rack 3.0.9.1 and 3.2.7 both), so every HTTP
 and hijack check there runs spec-checked.
-
-Last results on this tree (2026-11-06): net smoke 8/8 (status 418,
-POST+PUT bodies, query, headers, 404, WS echo + pubsub through the
-vendored `ws`); rack handler smoke 7/7 through Rack::Lint
-(GET/POST/PUT echo/404, full `rack.hijack`, the `rack.hijack`
-response header, then WS upgrade echo/pubsub); cluster `workers: 2`
-(controller + 2 workers, HTTP round-robin, pubsub delivered to a WS
-client); rack-gem probe 39/45 on rack 3.2.7, every failure mapped to
-the gap table — rack 3.0.9.1 scores 31/45: like 3.1.10 its mock
-chain hits gap 9 (`rack/mock_response` needs `cgi/cookie`), so the
-MockRequest cascade rides over thirteen checks.
 
 One tree quirk the drivers work around: a script run through
 `exe/ruby` gets an implicit `Kernel#exit` at the end of the program,
@@ -561,17 +550,3 @@ upstream's; the transport and lifecycle are not. Deliberate deviations:
 9. **The server is not `TCPServer`**: evented handlers, no `accept`,
    buffered responses, node-only, and `workers:` instead of forking
    yourself.
-
-## Follow-ups
-
-- HTTP/2 WebSocket upgrade (RFC 8441 extended CONNECT) is out of
-  reach on node's built-in `http2`, probed on node 22.23.2 and
-  26.12.1: the server never advertises `ENABLE_CONNECT_PROTOCOL`
-  (`enableConnectProtocol: false` in its SETTINGS, and no
-  `enableConnect` server option exists), an extended CONNECT stream
-  is refused with `NGHTTP2_PROTOCOL_ERROR`, and the client session
-  has no `connect` method; the vendored `ws` has no h2 transport
-  either. It needs a server that speaks the setting — a hand-rolled
-  h2 layer or a native binding — or it stays a documented gap. The
-  HTTP/1 `Upgrade: websocket` path and `rack.hijack` (both Rack
-  interfaces) are supported instead.

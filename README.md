@@ -143,11 +143,11 @@ Opal needs Node.js (22 or later), git and npm. Setup the project:
 The test suite (the parser and compiler specs, [MSpec][] with ruby/spec
 and Opal's own specs, and the Minitest suites) can be run using:
 
-    $ node tasks/test.mjs
+    $ npm test
 
-`node tasks/test.mjs mspec_ruby` runs a single suite,
-`node tasks/test.mjs spec/ruby/core/string` the given specs, and
-`node tasks/test.mjs -R chrome mspec` the specs in a browser. See
+`npm run test-mspec-ruby` runs a single suite,
+`npm test -- spec/ruby/core/string` the given specs, and
+`npm run test-chrome -- mspec` the specs in a browser. See
 [HACKING.md](HACKING.md) for more.
 
 ## Code Overview
