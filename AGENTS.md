@@ -161,12 +161,21 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   x-string tail skips the `returns` wrap in returnedChildren (a prepended
   `return` over a splice is a syntax error); before the coverage work that
   shape was a latent miscompile.
-- Code coverage (P1): the `coverage` compiler option injects `$cov$[LINE]++`
-  before every statement (lib/opal/compiler/transforms/coverage.mjs) and
+- Code coverage (P1+P2): the `coverage` compiler option injects a per-line
+  hit before every statement (lib/opal/compiler/transforms/coverage.mjs) and
   registers the file's Int32Array through a `$cov$` scope temp (nodes/top.mjs
   reads `compiler.coverageData`); the registry is opal/runtime/coverage.js
-  (`Opal.coverage.counters`, keyed by the compiler's `file` - under drill
-  that is "corelib/array.rb", for a program its argv path). The pass runs
+  (`Opal.coverage.counters`), keyed by the `coverage_path` option - the real
+  source path, set by the Builder's `compilerOptions` (absPath), by
+  node_compatible.js's load_file and by lib/opal/exe/runtime_loader.rb
+  (`file` stays the require name). CRuby counts *one line event per move to a
+  new line*, tracked per frame (a def body, a block call, a class body each
+  restart): nodes/scope.mjs's `$pl$ = 0` temp plus nodes/coverage.mjs's
+  `$pl$ !== L ? ($cov$[L]++, $pl$ = L) : 0` guard give that, and WhileNode
+  resets `$pl$` to the loop's line (silently) at the top of every iteration -
+  a body line counts once per iteration, statements sharing a line collapse,
+  the test line counts once. tmp/covcmp (uncommitted) holds the 26-variant
+  Opal-vs-CRuby comparison harness that pinned those semantics. The pass runs
   FIRST in PASSES: normalize's `bodyOf` unwraps one-statement bodies and the
   tail-rewriting passes (returnableLogic, targetedPatches) swallow tail
   statements, so instrumenting later loses lines. `--coverage` is an ENTRY

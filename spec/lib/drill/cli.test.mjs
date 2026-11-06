@@ -53,17 +53,70 @@ describe("exe/drill", () => {
         "n = 0",
         "twice { n += 1 }",
         "`var out = { probe: 0, core: 0 }`",
-        "`for (var k in Opal.coverage.counters) { if (k.indexOf('cov.rb') >= 0) out.probe++; else if (k.indexOf('corelib/') === 0) out.core++; }`",
+        "`for (var k in Opal.coverage.counters) { if (k.indexOf('cov.rb') >= 0) out.probe++; else if (k.indexOf('/corelib/') >= 0) out.core++; }`",
         "puts `out.probe`",
         "puts `out.core > 0`",
         "puts `Opal.coverage.compile_enabled`",
       ].join("\n") + "\n");
       const spawned = run(["--coverage", "--no-source-map", file]);
       assert.equal(spawned.status, 0, spawned.stderr);
-      // one registered instrumented probe file, corelib instrumented too,
-      // and the boot line that lets the platform loaders instrument the
-      // run-time requires (lib/opal/compiler/cli/program.mjs)
+      // one registered instrumented probe file, corelib instrumented too
+      // (under its real path - the registry keys sources, not require
+      // names), and the boot line that lets the platform loaders instrument
+      // the run-time requires (lib/opal/compiler/cli/program.mjs)
       assert.equal(spawned.stdout, "1\ntrue\ntrue\n", spawned.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The counters follow CRuby's line-event semantics: one event per move to
+  // a new line, tracked per frame (a def body, a block call, a class body
+  // each restart), and a loop body counted afresh every iteration
+  // (nodes/coverage.mjs, nodes/scope.mjs, nodes/while.mjs).
+  test("--coverage counts lines the way CRuby does", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drill-coverage-shapes-"));
+    try {
+      const shapes = join(dir, "shapes.rb");
+      writeFileSync(shapes, [
+        "x = 1; y = 2", // 1: two statements on one line, one event
+        "c = 0", // 2: 1
+        "c += 1 if true", // 3: the modifier if counts once
+        "def twice", // 4: the def statement runs
+        "  yield", // 5: the block body, per frame, one line event
+        "  yield", // 6: another line, another event
+        "end", // 7: nil, never a statement
+        "n = 0", // 8: 1
+        "twice { n += 1 }", // 9: the call + a frame per block call = 3
+        "i = 0", // 10: 1
+        "while i < 2", // 11: the loop line counts once, not per test
+        "  i += 1", // 12: per iteration = 2
+        "end", // 13: nil
+        "class C", // 14: the class body is a frame
+        "  X = 1", // 15: 1
+        "end", // 16: nil
+        "def called", // 17: 1
+        "  42", // 18: the one call
+        "end", // 19: nil
+        "called", // 20: 1
+        "",
+      ].join("\n"));
+      // read the shapes file's own counters through the registry (a
+      // single-line backtick: a multiline body splices as statements)
+      const driver = join(dir, "driver.rb");
+      writeFileSync(driver, [
+        "# backtick_javascript: true",
+        "require 'opal-parser'",
+        `path = ${JSON.stringify(join(dir, "shapes"))}`,
+        "require path",
+        "puts `JSON.stringify((function () { var k = Object.keys(Opal.coverage.counters).filter(function (k) { return k.indexOf('shapes') >= 0 && k.indexOf('driver') < 0; })[0]; var c = Opal.coverage.counters[k]; var arr = []; for (var i = 1; i <= c.total; i++) arr.push(c.lines.indexOf(i) >= 0 ? c.hits[i] : null); return arr; })())`",
+        "",
+      ].join("\n"));
+      const spawned = run(["--coverage", "--no-source-map", driver]);
+      assert.equal(spawned.status, 0, spawned.stderr);
+      // ruby/spec's library/coverage specs pin the same shape
+      assert.equal(spawned.stdout.trim(),
+        "[1,1,1,1,1,1,null,1,3,1,1,2,null,1,1,null,1,1,null,1]");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

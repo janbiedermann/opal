@@ -919,12 +919,13 @@ if (Opal.platform.name == "node") {
       }
       let ruby = action(fs.readFileSync, read_path).toString(),
         compiler = Opal.Opal.Compiler.$new(ruby, new Map().set("requirable", true).set("file", normalized_path)
-          .set("coverage", !!(Opal.coverage && Opal.coverage.compile_enabled))),
+          .set("coverage", !!(Opal.coverage && Opal.coverage.compile_enabled))
+          .set("coverage_path", path.resolve(read_path))),
         js = compiler.$compile(),
         requires = compiler.$requires(),
-        path;
-      for (path of requires) {
-        platform.load_file(path, Opal.normalize(path));
+        req_path;
+      for (req_path of requires) {
+        platform.load_file(req_path, Opal.normalize(req_path));
       }
       eval(js);
     };

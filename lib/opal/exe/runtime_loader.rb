@@ -77,7 +77,12 @@ module RuntimeLoader
       # Coverage runs (OPAL_COVERAGE, or a started Coverage session) must
       # instrument uncompiled features too - and the cache key below tells
       # an instrumented compile apart from a plain one of the same source.
-      options[:coverage] = true if coverage_enabled?
+      # The counters key by the real path (Coverage.result's keys are file
+      # paths, while `file` here is the require name).
+      if coverage_enabled?
+        options[:coverage] = true
+        options[:coverage_path] = File.expand_path(file)
+      end
       js = cached_compile(File.read(file), options)
       `eval(js)`
     end
@@ -126,7 +131,10 @@ module RuntimeLoader
     def cache_entry(source, options)
       dir = ENV['OPAL_CACHE_DIR'] ? File.join(ENV['OPAL_CACHE_DIR'], 'opal-ruby') : File.join(ENV['HOME'] || '', '.cache', 'opal-ruby')
       kind = options[:requirable] ? 'requirable' : 'program'
-      key = `require("crypto").createHash("sha256").update(String(#{[source, options[:file].to_s, kind, options[:coverage] ? 'coverage' : '', compiler_key].join("\0")})).digest("base64url").slice(0, 32)`
+      # (coverage_path is part of the key: the compiled JS registers its
+      # counters under that exact path, so the same source read from two
+      # places must not share an entry)
+      key = `require("crypto").createHash("sha256").update(String(#{[source, options[:file].to_s, kind, options[:coverage] ? "coverage\0#{options[:coverage_path]}" : '', compiler_key].join("\0")})).digest("base64url").slice(0, 32)`
       File.join(dir, "#{key}.js")
     end
 
