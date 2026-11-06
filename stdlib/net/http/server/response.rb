@@ -16,6 +16,7 @@ module Net
           @finished = false
           @outcome = nil
           @ws_options = nil
+          @ws_block = nil
         end
 
         attr_reader :request, :status
@@ -45,11 +46,16 @@ module Net
 
         # Accept the upgrade request (only meaningful inside the on_ws
         # handler). Options: on_open, on_message, on_close and on_drain
-        # callables, called with (ws, ...).
-        def upgrade(options = {})
+        # callables, called with (ws, ...). With a block instead (or as
+        # well), the block runs with the new connection before the :open
+        # event, so handlers go through WebSocket#on:
+        #
+        #   res.upgrade {|ws| ws.on(:message) {|ws, m| ws.write(m) } }
+        def upgrade(options = {}, &block)
           raise 'upgrade can only be called in the on_ws handler' unless @upgrade_request
           @outcome = :websocket
           @ws_options = options
+          @ws_block = block
           self
         end
 
@@ -60,6 +66,11 @@ module Net
         # internal use
         def websocket_options
           @ws_options
+        end
+
+        # internal use: the block given to #upgrade
+        def websocket_block
+          @ws_block
         end
 
         # internal use: the raw backend handle (node ServerRequest/

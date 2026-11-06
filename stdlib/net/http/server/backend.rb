@@ -199,7 +199,7 @@ module Net
         def accept_upgrade(rb_req, rb_res, handles)
           %x{
             #@ws_server.handleUpgrade(rb_req.$raw(), handles.socket, handles.head, (ws) => {
-              #@server.$handle_ws_open(ws, rb_res.$websocket_options());
+              #@server.$handle_ws_open(ws, rb_res.$websocket_options(), rb_res.$websocket_block());
               ws.on('message', (message) => {
                 if (ws.rb_ws) {
                   #@server.$handle_ws_message(ws.rb_ws, new TextDecoder().decode(message));

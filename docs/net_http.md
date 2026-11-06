@@ -268,8 +268,9 @@ There is **no `backend:` argument**: the platform seam is the backend.
   done, see async below); with no handler registered every request is
   answered 501.
 - `on_ws { |req, res| … }` — every `Upgrade: websocket` request. The
-  handler decides whether to accept by calling `res.upgrade(options)`;
-  without it, upgrades are answered 426.
+  handler decides whether to accept by calling `res.upgrade(options)`
+  (or `res.upgrade { |ws| ws.on(…) }`, see below); without it, upgrades
+  are answered 426.
 - Handlers **may be async**: whatever the handler returns goes through
   `Promise.resolve`, so a handler that awaited something (in an
   await-capable file) finishes its response when the Promise settles —
@@ -298,14 +299,33 @@ platform handle).
   handlers and error recovery still produce a clean response).
 - `finish` sends status, headers and body and ends the response
   (idempotent; `finished?` reads it). Writing after finish raises.
-- `upgrade(options)` — only inside `on_ws`; the options Hash carries
-  `on_open`, `on_message`, `on_close`, `on_drain` callables.
-  `websocket?` says whether the upgrade was accepted.
+- `upgrade(options = {}) { |ws| … }` — only inside `on_ws`; the options
+  Hash carries `on_open`, `on_message`, `on_close`, `on_drain`
+  callables. With a block, it runs with the new connection before the
+  `:open` event fires, which is where `WebSocket#on` registers handlers
+  (see below). `websocket?` says whether the upgrade was accepted.
 
 ### WebSocket (`Net::HTTP::Server::WebSocket`)
 
 Handed to every event handler alongside its data:
 
+- `on(event, &handler)` — registers a handler for `:open`, `:message`,
+  `:close` or `:drain` (the same arguments as the matching option of
+  `#upgrade`, and an `on_<event>` key is accepted too). Several handlers
+  per event are allowed and run in registration order, after the
+  options-hash ones:
+
+  ```ruby
+  server.on_ws do |req, res|
+    res.upgrade do |ws|
+      ws.on(:open)    { |ws| ws.subscribe('news') }
+      ws.on(:message) {|ws, msg| ws.write(msg) }   # echo
+      ws.on(:close)   {|ws, code| }
+    end
+  end
+  ```
+
+  An unknown event raises `ArgumentError`.
 - `write(data)` sends a String frame; `pending` answers the bytes
   waiting in the write buffer (`-1` once closed) — watch it before
   writing in a loop, and use `on_drain` to resume.

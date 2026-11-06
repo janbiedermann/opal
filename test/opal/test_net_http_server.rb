@@ -187,9 +187,11 @@ class TestNetHttpServer < Test::Unit::TestCase
   # -- WebSockets through the vendored ws ------------------------------------
 
   # connects with node's own WebSocket client, sends each message, and
-  # answers the Promise of everything received (as Strings)
-  def ws_exchange(messages)
-    promise = `(() => { var port = #{port}; var sends = #{messages}; return new Promise((resolve) => { const ws = new WebSocket("ws://127.0.0.1:" + port + "/"); const got = []; ws.addEventListener("open", () => { sends.forEach((m) => ws.send(m)); }); ws.addEventListener("message", (e) => { got.push(String(e.data)); }); ws.addEventListener("error", () => { got.push("ws-error"); }); setTimeout(() => { try { ws.close(); } catch (e) {} resolve(got); }, 600); }); })()`
+  # answers the Promise of everything received (as Strings). The port
+  # parameter must not be named port: the IIFE's own `var port` shadows it
+  # (var hoisting), and the URL would read "...:undefined/".
+  def ws_exchange(messages, ws_port = @server.listening_port)
+    promise = `(() => { var port = #{ws_port}; var sends = #{messages}; return new Promise((resolve) => { const ws = new WebSocket("ws://127.0.0.1:" + port + "/"); const got = []; ws.addEventListener("open", () => { sends.forEach((m) => ws.send(m)); }); ws.addEventListener("message", (e) => { got.push(String(e.data)); }); ws.addEventListener("error", () => { got.push("ws-error"); }); setTimeout(() => { try { ws.close(); } catch (e) {} resolve(got); }, 600); }); })()`
     promise.await
   end
 
@@ -217,5 +219,42 @@ class TestNetHttpServer < Test::Unit::TestCase
     promise = `(() => { var push = #{pusher}; return new Promise((resolve) => { const ws = new WebSocket("ws://127.0.0.1:" + #{port} + "/"); const got = []; ws.addEventListener("open", () => { setTimeout(() => { push(); }, 200); }); ws.addEventListener("message", (e) => { got.push(String(e.data)); }); setTimeout(() => { try { ws.close(); } catch (e) {} resolve(got); }, 700); }); })()`
     got = promise.await
     assert_equal ["pushed"], got
+  end
+
+  # -- the WebSocket#on sugar API ---------------------------------------------
+
+  # the block of Response#upgrade runs with the connection before the
+  # :open event, so ws.on(...) registers the handlers; the options hash
+  # still works and its handlers run first
+  def test_websocket_on_sugar_and_handler_order
+    log = StringIO.new
+    seen = []
+    sugar = Net::HTTPServer.new(host: "127.0.0.1", port: 0, logger: Logger.new(log))
+    sugar.on_ws do |req, res|
+      assert_equal "GET", req.request_method
+      res.upgrade({ on_open: ->(_ws) { seen << 'options-open' } }) do |ws|
+        ws.on(:open) { |_ws| seen << "open=#{_ws.open?}" }
+        ws.on(:message) { |_ws, message| seen << "seen:#{message}" }
+        ws.on(:message) { |_ws, message| ws.write("sugar:#{message}") }
+        ws.on(:close) { |_ws, code| seen << "close:#{code}" }
+      end
+    end
+    start_listening(sugar).await
+    begin
+      got = ws_exchange(["ping"], sugar.listening_port).await
+      assert_equal ["sugar:ping"], got
+      # the client's close frame needs a moment to arrive
+      sleep(0.2).await
+      assert_equal ["options-open", "open=true", "seen:ping", "close:1005"], seen
+    ensure
+      sugar.stop
+    end
+  end
+
+  def test_websocket_on_rejects_an_unknown_event
+    ws = Net::HTTP::Server::WebSocket.new(nil, nil)
+    error = assert_raises(ArgumentError) { ws.on(:bogus) {} }
+    assert_match(/unknown WebSocket event/, error.message)
+    assert_equal ws, ws.on(:drain) {}
   end
 end

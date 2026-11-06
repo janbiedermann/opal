@@ -233,8 +233,11 @@ module Net
 
       # Called by the backend after a WebSocket upgrade completed. ws_js
       # must carry a reference to its Ruby Net::HTTP::Server::WebSocket in
-      # the property rb_ws (see the backend).
-      def handle_ws_open(ws_js, options)
+      # the property rb_ws (see the backend). +options+ is the options
+      # hash and +block+ the block given to Response#upgrade; both
+      # register handlers, the block first, and the :open event fires
+      # after them.
+      def handle_ws_open(ws_js, options, block = nil)
         ws = WebSocket.new(@backend, ws_js)
         %x{
           ws_js.rb_ws = #{ws};
@@ -242,6 +245,7 @@ module Net
           ws_js.unsubscribe = (channel) => { #{ws}.$unsubscribe(channel); };
         }
         ws.setup_handlers(options.is_a?(Hash) ? options : {})
+        block&.call(ws)
         ws_event(ws, :open)
         ws
       end
