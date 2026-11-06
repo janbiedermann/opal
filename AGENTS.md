@@ -582,6 +582,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    `stdlib/dependencies/` only - never part of a required graph); the
    unpack key is the payload's own sha256, so a rebuilt drill gets a
    fresh `sources-<key>` directory.
+- HTTP/2 WebSocket upgrade (RFC 8441 extended CONNECT) cannot be
+  built on node's own `http2`, probed on 22.23.2 and 26.12.1: the
+  server never advertises `ENABLE_CONNECT_PROTOCOL`
+  (`remoteSettings.enableConnectProtocol: false`, there is no
+  `enableConnect` server option), an extended CONNECT (`:method
+  CONNECT` + `:protocol websocket`) is answered
+  `NGHTTP2_PROTOCOL_ERROR`, and the client session has no `connect`
+  method (`session.connect: undefined`). Do not re-probe this; the
+  evidence is in the docs/net_http.md Follow-ups bullet.
 - The gem port (the ported gems, `stdlib/rubygems/`) requires its files eagerly - no
   `autoload` - so a compiled bundle can carry them; `tasks/ruby/bundle.mjs`
   bundles `stdlib/rubygems.rb` into `exe/ruby` (1.4MB -> 2.06MB as the port grew) and

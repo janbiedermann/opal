@@ -17,6 +17,7 @@ module Net
           @outcome = nil
           @ws_options = nil
           @ws_block = nil
+          @hijacked = false
         end
 
         attr_reader :request, :status
@@ -73,6 +74,47 @@ module Net
           @ws_block
         end
 
+        # -- hijack ----------------------------------------------------------
+
+        # Whether the connection can be handed to the application: an
+        # HTTP/1 connection (an HTTP/2 stream shares one) whose response
+        # has not gone out yet, and not a WebSocket handshake - those go
+        # through #upgrade.
+        def hijackable?
+          !@finished && !websocket? && !@upgrade_request && @backend.hijackable?
+        end
+
+        # Take the connection over (Rack's full hijack): the server writes
+        # no HTTP response for this request at all, and the connection -
+        # a Net::HTTP::Server::Hijack IO over the socket - is the caller's
+        # from here on. Answers nil when the connection cannot be
+        # hijacked; then the response still has to be finished normally.
+        def hijack
+          return nil unless hijackable?
+          io = @backend.hijack(@raw)
+          return nil if io.nil?
+          take_over
+          io
+        end
+
+        # The response-header form of hijacking (Rack's partial hijack):
+        # status and headers go out, the buffered body is dropped, and the
+        # block is called with the connection IO. Answers false when the
+        # connection cannot be hijacked.
+        def partial_hijack
+          return false unless hijackable?
+          @backend.write_status(@status, @headers, @raw)
+          io = @backend.hijack(@raw, send_headers: true)
+          return false if io.nil?
+          take_over
+          yield io
+          true
+        end
+
+        def hijacked?
+          @hijacked
+        end
+
         # internal use: the raw backend handle (node ServerRequest/
         # ServerResponse, or a socket for rejected upgrades)
         def raw
@@ -93,6 +135,16 @@ module Net
           @chunks.each { |chunk| @backend.write_chunk(chunk, @raw) }
           @backend.end_response(@raw)
           self
+        end
+
+        private
+
+        # The application owns the connection now: no HTTP response goes
+        # out (finish is already satisfied) and the buffered body drops.
+        def take_over
+          @hijacked = true
+          @finished = true
+          @chunks = []
         end
       end
     end

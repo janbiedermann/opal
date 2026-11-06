@@ -39,6 +39,7 @@ require 'json'
 require 'net/http/server/request'
 require 'net/http/server/response'
 require 'net/http/server/web_socket'
+require 'net/http/server/hijack'
 require 'net/http/server/backend'
 
 module Net

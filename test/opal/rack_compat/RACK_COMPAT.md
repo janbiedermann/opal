@@ -53,7 +53,7 @@ specific to this tree.
 ## What works today
 
 With gaps 1-4 and 8 and 10 fixed in the tree, the probe runs 39/45 on
-rack 3.2.7 and 3.0.9.1 (green: everything Request-dependent - GET/
+rack 3.2.7 (green: everything Request-dependent - GET/
 POST/url/trusted_proxies, `Rack::Lint pass` on a good app, Lint
 itself, Deflater's accept_encoding, Events, Mock basics minus the
 `<<` case). Green throughout (probe plus the hand-checks from the
@@ -73,10 +73,12 @@ stale-expectation notes:
 - out-buffer reads (gap 6): RewindableInput, Multipart.parse, and
   uploaded file temp (its `String#rstrip!` variant of gap 5 too).
 - `ERB#result` (gap 7): ShowStatus.
-- rack 3.1.10 scores lower (31/45) purely on gap 9: its mock chain
-  requires `cgi/cookie` (not in this stdlib - the gap 2 sibling), the
-  LoadError leaves `rack/mock` half-loaded, and every later
-  MockRequest use NameErrors far from its cause.
+- gap 9 (`rack/mock_response` requires `cgi/cookie`, not in this
+  stdlib - the gap 2 sibling) rides rack 3.0.9.1 and 3.1.10 alike:
+  the LoadError leaves `rack/mock` half-loaded, and every later
+  MockRequest use NameErrors far from its cause - those trees score
+  31/45. rack 3.2.7 is the version whose mock chain has no
+  `cgi/cookie`.
 - The probe now expects rack 3.x behavior where rack changed: 200
   without content-type passes Lint on 3.2 (the check moved to the
   protocol handler - CRuby agrees), Events fires `on_commit` (not

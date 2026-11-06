@@ -304,6 +304,44 @@ platform handle).
   callables. With a block, it runs with the new connection before the
   `:open` event fires, which is where `WebSocket#on` registers handlers
   (see below). `websocket?` says whether the upgrade was accepted.
+- `hijackable?` / `hijack` / `partial_hijack { |io| … }` — take the
+  connection over (see Hijack below).
+
+### Hijack (`Net::HTTP::Server::Hijack`)
+
+`res.hijack` hands the application the raw HTTP/1 connection — the
+server writes **no** HTTP response for that request, and the
+application's first byte is the wire's next byte. It answers a
+`Net::HTTP::Server::Hijack`, an `IO` subclass, and `nil` when the
+connection cannot be taken over (`hijackable?` answers the same
+question: an HTTP/1 connection, not an upgrade, whose response has not
+gone out yet — an HTTP/2 stream shares its connection, so there is
+nothing to hand over there).
+
+```ruby
+server.on_request do |req, res|
+  io = res.hijack
+  io.write 'RAW-PROTOCOL hi'
+  io.on_data { |s| s.write("ECHO:#{s.gets}") }   # the event-loop way
+end
+```
+
+- **Writing** is immediate: `write`/`<<` hand the bytes to the socket,
+  which queues them (so a write neither blocks nor loses data);
+  `pending` answers what the socket has not sent, `flush` is a no-op,
+  `close` ends the connection.
+- **Reading** belongs to the event loop: bytes are buffered as the
+  socket delivers them. `gets`/`readpartial`/`read` answer what has
+  already arrived, and raise `Errno::EAGAIN` — which answers
+  `IO::WaitReadable`, the marker modules a non-blocking read is rescued
+  through — when nothing has yet; `eof?` and a `nil`/`EOFError` read end
+  at the peer's close. No read ever blocks the server: an `on_data`
+  handler is how a hijacked connection is driven.
+- Reads and writes carry text (UTF-8 in both directions), since Opal
+  strings hold characters rather than bytes.
+- `partial_hijack { |io| … }` is the response-header form: status and
+  headers go out first, the buffered body is dropped, and the block gets
+  the same IO.
 
 ### WebSocket (`Net::HTTP::Server::WebSocket`)
 
@@ -363,6 +401,8 @@ http_server_on_request / http_server_on_upgrade       // the raw upgrade event:
                                                       // Backend completes the ws handshake
 http_req_method / http_req_path / http_req_query / http_req_headers
 http_res_write_status / http_res_write_chunk / http_res_end
+http_res_hijack                                     // rack.hijack: detach
+                                                    // the connection, or nil for an HTTP/2 stream
 ipc_send / ipc_on_cluster_message / ipc_on_worker_message
 ipc_worker_send / ipc_worker_kill                     // cluster: process.send / workers
 ```
@@ -391,13 +431,18 @@ appending `" OK"`.
 
 `require 'rack/handler/up'` provides a Rack 3 handler over this API,
 registered with `Rackup::Handler` under the name `up` when rackup is
-available. It builds the Rack env into an Opal Hash (`rack.input` as
-StringIO), reads the response status/headers/body (`each`/`call`/
-`close`), routes handler errors through the server logger, and offers
-the iodine-style `rack.upgrade` WebSocket/pubsub API
+available. It builds the Rack env into an Opal Hash (`rack.input` as a
+binary-mode StringIO on every request), reads the response
+status/headers/body (`each`/`call`/`close`), routes handler errors
+through the server logger, and offers the iodine-style
+`rack.upgrade` WebSocket/pubsub API
 (`on_open`/`on_message`/`on_drained`/`on_close` with a
-`PubSubClient`) — the original up! surface; `rack.hijack` was already
-absent there. Sync Rack apps behave as always; an app that returns a
+`PubSubClient`) — the original up! surface. Both Rack hijack
+interfaces work on an HTTP/1 server: `env['rack.hijack']` (full) and
+`env['rack.hijack?']` with the `rack.hijack` response header
+(partial), handing over a `Net::HTTP::Server::Hijack` (see Hijack
+above); an HTTP/2 env offers neither, since a stream shares its
+connection. Sync Rack apps behave as always; an app that returns a
 Promise (an async app) finishes through the same handler wrapper.
 rack itself is not vendored: the audit kit under
 `test/opal/rack_compat/` records how the rack gem fares on this
@@ -447,17 +492,20 @@ node exe/ruby test/opal/rack_handler_smoke.rb      # 5 checks
 ```
 
 `rack_handler_smoke.rb` wraps its HTTP phase in `Rack::Lint` when the
-rack gem is installed and Lint can load; on today's tree Lint cannot
-(its regex literals hit the gap documented in
-`test/opal/rack_compat/RACK_COMPAT.md`), so the test reports that and
-runs the checks unwrapped — it tightens itself once Lint loads.
+rack gem is installed and Lint can load — since the Onigmo regexp
+passes landed, Lint loads (rack 3.0.9.1 and 3.2.7 both), so every HTTP
+and hijack check there runs spec-checked.
 
-Last results on this tree (2026-11-03): net smoke 8/8 (status 418,
+Last results on this tree (2026-11-06): net smoke 8/8 (status 418,
 POST+PUT bodies, query, headers, 404, WS echo + pubsub through the
-vendored `ws`); rack handler smoke 5/5 (GET/POST/PUT echo/404, then
-WS upgrade echo/pubsub); cluster `workers: 2` (controller + 2
-workers, HTTP round-robin, pubsub delivered to a WS client);
-rack-gem probe 32/45 with every failure mapped to the gap table.
+vendored `ws`); rack handler smoke 7/7 through Rack::Lint
+(GET/POST/PUT echo/404, full `rack.hijack`, the `rack.hijack`
+response header, then WS upgrade echo/pubsub); cluster `workers: 2`
+(controller + 2 workers, HTTP round-robin, pubsub delivered to a WS
+client); rack-gem probe 39/45 on rack 3.2.7, every failure mapped to
+the gap table — rack 3.0.9.1 scores 31/45: like 3.1.10 its mock
+chain hits gap 9 (`rack/mock_response` needs `cgi/cookie`), so the
+MockRequest cascade rides over thirteen checks.
 
 One tree quirk the drivers work around: a script run through
 `exe/ruby` gets an implicit `Kernel#exit` at the end of the program,
@@ -516,6 +564,14 @@ upstream's; the transport and lifecycle are not. Deliberate deviations:
 
 ## Follow-ups
 
-- HTTP/2 WebSocket upgrade and `rack.hijack` remain unsupported;
-  consider a `Net::WebSocket#on(:event)` sugar API if review prefers
-  it over the options hash
+- HTTP/2 WebSocket upgrade (RFC 8441 extended CONNECT) is out of
+  reach on node's built-in `http2`, probed on node 22.23.2 and
+  26.12.1: the server never advertises `ENABLE_CONNECT_PROTOCOL`
+  (`enableConnectProtocol: false` in its SETTINGS, and no
+  `enableConnect` server option exists), an extended CONNECT stream
+  is refused with `NGHTTP2_PROTOCOL_ERROR`, and the client session
+  has no `connect` method; the vendored `ws` has no h2 transport
+  either. It needs a server that speaks the setting — a hand-rolled
+  h2 layer or a native binding — or it stays a documented gap. The
+  HTTP/1 `Upgrade: websocket` path and `rack.hijack` (both Rack
+  interfaces) are supported instead.

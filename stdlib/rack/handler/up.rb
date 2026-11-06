@@ -13,12 +13,16 @@ module Rack
     # cert_file, key_file, workers, logger. The transport is the
     # platform seam of the Net::HTTPServer.
     #
-    # rack.hijack is not implemented; instead rack.upgrade follows the
-    # iodine/WebSocket draft spec: on an upgrade request the env gets
-    # 'rack.upgrade?' set to :websocket and the app answers by putting
-    # the connection handler object into 'rack.upgrade'. The object
-    # receives on_open/on_message/on_drained/on_close calls with an
-    # iodine compatible PubSubClient.
+    # rack.hijack works on an HTTP/1 server (both Rack interfaces: the
+    # env's full hijack and the 'rack.hijack' response header for the
+    # stream form); Net::HTTP::Server::Hijack is the IO handed over. On
+    # HTTP/2 the env offers neither, since a stream shares its connection.
+    # The WebSocket surface is iodine's instead of Rack's hijack-based
+    # upgrade: on an upgrade request the env gets 'rack.upgrade?' set to
+    # :websocket and the app answers by putting the connection handler
+    # object into 'rack.upgrade'. The object receives
+    # on_open/on_message/on_drained/on_close calls with an iodine
+    # compatible PubSubClient.
     class Up
       class << self
         def run(app, options = {})
@@ -141,7 +145,13 @@ module Rack
       # -- plain HTTP requests -------------------------------------------
 
       def call(req, res)
-        status, headers, body = @app.call(rack_env(req))
+        status, headers, body = @app.call(rack_env(req, res))
+        # a full hijack: the application owns the connection, so the
+        # response tuple is dropped - only its body still gets closed
+        if res.hijacked?
+          body.close if body.respond_to?(:close)
+          return nil
+        end
         write_response(res, status, headers, body)
       rescue StandardError => e
         @logger.error { "application error: #{e.message}" }
@@ -153,7 +163,7 @@ module Rack
         e
       end
 
-      def rack_env(req)
+      def rack_env(req, res)
         env = {
           'rack.errors' => $stderr,
           'rack.logger' => @logger,
@@ -176,14 +186,38 @@ module Rack
             env['HTTP_' + key] = value
           end
         end
-        env['rack.input'] = req.body if req.body
+        # Rack requires an input stream on every request (Rack 3.0's
+        # Lint insists even on GETs), binary like any HTTP body: an empty
+        # request gets an empty StringIO.
+        env['rack.input'] = req.body || StringIO.new.binmode
+        # Rack's hijack interfaces. The full one (env['rack.hijack'])
+        # hands the whole connection to the application and its response
+        # is dropped; env['rack.hijack?'] answers true to say the
+        # response-header form is supported too - the app sets a
+        # 'rack.hijack' response header to a callable that receives the
+        # connection once the status and headers are out (see
+        # write_response). Neither is offered on an HTTP/2 server: a
+        # stream shares its connection with the others.
+        if res.hijackable?
+          env['rack.hijack?'] = true
+          env['rack.hijack'] = proc { res.hijack }
+        end
         env
       end
 
       def write_response(res, status, headers, body)
+        # Rack's partial hijack: the app hands over the response stream
+        # through a 'rack.hijack' response header. The body of the tuple
+        # is dropped (Rack's rule) and the callback gets the connection
+        # once the status and headers are out.
+        hijack_back = headers.delete('rack.hijack')
         res.status = status
         headers.each do |name, value|
           res[name] = value.is_a?(Array) ? value.join("\n") : value
+        end
+        if hijack_back && res.partial_hijack { |io| hijack_back.call(io) }
+          body.close if body.respond_to?(:close)
+          return nil
         end
         if body.respond_to?(:each)
           body.each { |part| res.write(part) }
@@ -198,7 +232,7 @@ module Rack
       # -- WebSocket upgrade ----------------------------------------------
 
       def call_upgrade(req, res)
-        env = rack_env(req)
+        env = rack_env(req, res)
         env['rack.upgrade?'] = :websocket
         status, headers, body = @app.call(env)
         handler = env['rack.upgrade']

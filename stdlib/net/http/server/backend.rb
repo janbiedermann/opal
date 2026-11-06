@@ -154,6 +154,37 @@ module Net
           `raw.readyState > 1 ? -1 : (raw.bufferedAmount || 0)`
         end
 
+        # -- hijack ----------------------------------------------------------
+
+        # Rack's hijack, and the core's own Response#hijack: the
+        # application takes the HTTP/1 connection over. The seam answers
+        # the raw handle pair for it; the Hijack IO owns the socket from
+        # then on. nil when there is no connection to hand over.
+        # +send_headers+ is the partial (response header) form: the status
+        # and headers go out through node before the hand-over.
+        def hijack(raw, send_headers: false)
+          pair = `$platform.http_res_hijack ? $platform.http_res_hijack(#{raw}, #{send_headers}) : nil`
+          # the pair is a plain JavaScript object, so the guard is one too
+          return nil unless `pair`
+          Hijack.new(self, pair)
+        end
+
+        # Whether this server can hand a connection over at all: an
+        # HTTP/2 response is a stream over a shared connection, so it has
+        # no raw connection, and a platform whose driver has no hijack
+        # seam has none either.
+        def hijackable?
+          @server.scheme != 'http2' &&
+            `typeof($platform.http_res_hijack) === "function"`
+        end
+
+        # internal use: an application's on_data handler failed; the
+        # event loop keeps running and the failure is only logged
+        def hijack_error(error)
+          @server.logger.error { "hijack handler raised #{error}" }
+          nil
+        end
+
         # -- pubsub ---------------------------------------------------------
 
         # called through WebSocket#subscribe/#unsubscribe; the Ruby
@@ -235,9 +266,11 @@ module Net
           end
         end
 
-        # body is a String or nil
+        # body is a String or nil; the StringIO is tagged binary: an HTTP
+        # body is bytes, and Rack's input stream must answer ASCII-8BIT
+        # external_encoding (Rack::Lint checks it).
         def handle_http_request(raw_req, raw_res, body)
-          body = StringIO.new(body) unless body.nil?
+          body = StringIO.new(body).binmode unless body.nil?
           request = Request.new(self, raw_req, body)
           response = Response.new(self, request, raw_res)
           @server.call_request(request, response)

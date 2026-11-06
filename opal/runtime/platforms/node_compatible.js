@@ -401,6 +401,40 @@ if (Opal.platform.name == "node") {
       raw.end();
     };
 
+    // rack.hijack: take the connection out of the HTTP parser's hands so
+    // the Ruby layer can speak any protocol on it. Answers {socket, fd}
+    // for an HTTP/1 connection, nil when there is no raw connection to
+    // hand over: an HTTP/2 response is a stream sharing a connection
+    // (hijacking it would break every other stream on it), and a socket
+    // that is already gone is nothing to hijack.
+    //
+    // The second argument says whether the response's status and headers
+    // should go out first - the partial (response header) form of
+    // hijacking, where the server speaks the HTTP half; a full hijack
+    // writes no HTTP at all, so it must not flush implicit headers.
+    //
+    // detachSocket is node's own detach (it clears the response's claim on
+    // the socket); the parser consumes the connection through the
+    // socket's "data" listener, so dropping that listener stops the
+    // parsing - the bytes and the writing are the application's from here
+    // on. The server's keep-alive timeout must not close the connection
+    // under the application either.
+    platform.http_res_hijack = (raw, flush_headers) => {
+      if (raw.stream) return Opal.nil; // an Http2ServerResponse
+      const socket = raw.socket;
+      if (!socket || socket.destroyed) return Opal.nil;
+      if (flush_headers && typeof raw.flushHeaders === "function") raw.flushHeaders();
+      // detachSocket asserts the socket still belongs to this response,
+      // so only call it while that is true
+      if (socket._httpMessage === raw && typeof raw.detachSocket === "function") raw.detachSocket(raw.socket);
+      socket.removeAllListeners("data");
+      socket.removeAllListeners("end");
+      socket.removeAllListeners("aborted");
+      socket.setTimeout(0);
+      if (socket.setNoDelay) socket.setNoDelay();
+      return { socket: socket, fd: socket._handle ? socket._handle.fd : Opal.nil };
+    };
+
     // cluster IPC: the pubsub channel of the Ruby server layer travels as
     // {c, m} payloads of primitive strings.
     platform.ipc_send = (channel, message) => {
