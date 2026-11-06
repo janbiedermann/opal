@@ -211,7 +211,7 @@ async function compare(requested, explicit) {
     console.log("for example with fetch-depth 0).");
     return 1;
   }
-  if (execSync("git status --porcelain", { cwd: ROOT, encoding: "utf8" }).trim()) {
+  if (execSync("git status --porcelain --untracked-files=no", { cwd: ROOT, encoding: "utf8" }).trim()) {
     console.log("A comparison checks the working tree out to the ref: commit or stash your changes first.");
     return 1;
   }
