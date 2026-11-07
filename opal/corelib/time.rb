@@ -431,13 +431,8 @@ class ::Time < `Date`
     `Opal.str(str, Opal.Encoding.US_ASCII)`
   end
 
-  def succ
-    %x{
-      var result = new Date(self.getTime() + 1000);
-      result.timezone = self.timezone;
-      return result;
-    }
-  end
+  # no succ/successor: modern CRuby's Time does not respond to either
+  # (Time ranges are not iterable), so these are intentionally absent
 
   def nsec
     `self.getMilliseconds() * 1000000`

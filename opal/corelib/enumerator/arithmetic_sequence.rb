@@ -31,10 +31,8 @@ class ::Enumerator
       @object = self
 
       ::Kernel.raise ArgumentError, "step can't be 0" if @step == 0
-      unless @step.respond_to? :to_int
-        ::Kernel.raise ArgumentError, "no implicit conversion of #{@step.class} " \
-                                      'into Integer'
-      end
+      # Since Ruby 3.4 the step is not coerced at creation time; an
+      # incompatible step only fails when the sequence is used
     end
 
     attr_reader :step
