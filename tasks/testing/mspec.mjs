@@ -14,6 +14,21 @@ export const STUBS = [
   "a_file",
   "lib/spec_helper",
   "mspec/commands/mspec-run",
+  // Its require_relative points at the ruby/spec repository's tool/lib
+  // (mspec is normally vendored there); standalone, the builder misses it.
+  // Only the --launchable-test-reports flag uses it, which we never pass.
+  "mspec/runner/formatters/launchable",
+  // The CHECK_LEAKS actions require it (a build-time literal); we never
+  // set those ENVs, so the Fiddle uses inside never run.
+  "fiddle",
+  // syntax_error_spec requires this fixture, which is deliberately broken
+  // Ruby; the builder compiles literal requires at build time, so stub it
+  // (the example that needs the real SyntaxError is filtered).
+  "ruby/core/exception/fixtures/syntax_error",
+  // language/method_spec requires it inside a helper lambda (a build-time
+  // literal); Ripper specs are not selected, the two Ripper examples in
+  // that spec are filtered.
+  "ripper",
 ];
 
 const isDirectory = (path) => existsSync(path) && statSync(path).isDirectory();
