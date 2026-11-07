@@ -27,9 +27,13 @@ The array has one entry per line of the file:
 - `0` - the line has a statement that never ran,
 - `N` - the line's statement ran `N` times.
 
-`Coverage.start` may name what to measure (`:lines` is the only supported
-mode - asking for `:branches`, `:methods` or `:eval` raises `ArgumentError`,
-and `Coverage.supported?` answers `false` for them). Calling it again while
+`Coverage.start` may name what to measure (`:lines` is the only measure
+and `eval:` the only switch - asking for `:branches` or `:methods` raises
+`ArgumentError`, and `Coverage.supported?` answers `false` for them;
+`eval: true` measures strings that `eval`, `instance_eval`, `module_eval`
+and `class_eval` compile, folded into the array of the file their file
+argument names, and the keyword form switches the result over to
+`{lines: [...]}` hashes). Calling it again while
 a measurement is running raises. `Coverage.result` stops the measurement
 and answers the counts; `Coverage.peek_result` answers them without
 stopping, and `Coverage.running?` tells whether one is running. A second
@@ -105,9 +109,10 @@ each side lands in `tmp/coverage/<side>/report.json`.
 
 ## Limitations
 
-- Line/statement granularity only for now: `:branches`, `:methods` and
-  `:eval` answer `supported? == false`, and `Coverage::OneLineMode` and
-  `line_stub` are not implemented.
+- Line/statement granularity only: `:branches` and `:methods` answer
+  `supported? == false` (the `eval:` switch has no reporting of its own -
+  an eval'd string's lines fold into the file it names), and
+  `Coverage::OneLineMode` and `line_stub` are not implemented.
 - Several statements sharing one line (a modifier `if`, a one-line `def`,
   `a; b`) share that line's counter.
 - Files loaded before `Coverage.start` are not tracked, including parts of

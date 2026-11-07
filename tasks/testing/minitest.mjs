@@ -20,6 +20,7 @@ const OPAL_FILES = [
   "opal/test_net_http_client.rb",
   "opal/test_net_http_server.rb",
   "opal/test_uri.rb",
+  "opal/test_coverage_eval.rb",
   "opal/unsupported_and_bugs.rb",
   "opal/test_matrix.rb",
   "opal/promisev2/test_always.rb",

@@ -242,6 +242,43 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `git checkout -` after `git checkout HEAD` (the detach) restores the
   *last branch switched from*, which once moved this session's tree from a
   detached HEAD to an unrelated branch.
+- Coverage P6 (the `eval: true` mode): the string-eval bridges instrument
+  only while a session started with `eval:` runs (`Opal.coverage_eval_on`,
+  state set by `Opal.coverage_start(eval_mode, hash_form)`), and the
+  keyword start form switches the result values to `{lines: [...]}`
+  Hashes. The eval'd string is compiled by THREE layers, and only two of
+  them go through the corelib methods: `call_specials.mjs` special-forms
+  `eval`/`instance_eval`/`module_eval`/`class_eval(string, file, line)`
+  with plain args into a runtime `$compile` + JS `eval` that never reaches
+  `Module#module_eval` (the `class_eval <<-RUBY, __FILE__, __LINE__ + 1`
+  fixture shape hits this - the corelib seam alone answers nothing). The
+  shared JS seam is `Opal.coverage_eval_opts` (opal/runtime/coverage.js);
+  `call_specials` calls it directly, and the corelib/`Kernel#eval` methods
+  reach it through `Coverage.eval_coverage` + `Opal.coverage_apply_eval_opts`
+  (guarded by `coverage_eval_on`, so `::Coverage` is loaded whenever the
+  call happens). Re-registering a path inside one session MERGES (lines
+  union, total grows, both compilations share the hits Int32Array) -
+  CRuby folds eval'd lines into the file's single array; the old
+  shape-change-replaces branch is gone (session bumps cover reloads).
+  `__FILE__` in a compiled file is its *requirable name* while the
+  registry keys the real path (`coverage_path`), so `resolveEvalKey` folds
+  the leading-slash/`.rb` spellings onto the registered key. A file-less
+  eval registers CRuby's `(eval at FILE:LINE)` entry with the string's
+  shape and NO counted line (the special forms know the call site at
+  compile time; the method bridges read `caller(2, 1)`), and its own
+  compile stays uninstrumented. Ruby `nil` interpolated into an xstring
+  argument is an object, not null - the seam tests `file.$$is_string`.
+  Line-count of a shape entry tolerates the trailing newline. The mspec
+  runner adds `require 'opal-parser'` ONLY for `COVERAGE && PATTERN` runs:
+  ~67 selected spec files call `eval` and would change behavior in the
+  full-matrix legs. `test/opal/test_coverage_eval.rb` keeps the bridge
+  lines covered in the coverage task's minitest leg (without it the
+  feature's own new corelib lines drop the corelib pp and the gate
+  fails); that leg runs the PINNED `OPAL_FILES` list in
+  tasks/testing/minitest.mjs - a new test/opal file is not in the
+  matrix until it is listed there. stdlib/coverage.rb, corelib
+  module.rb/basic_object.rb and opal-parser.rb changed - drill rebuild +
+  baked-index re-run needed.
 - The instrumentation must never disturb expression-shaped positions: a
   pattern guard (`in X if cond`) holds its pattern in the guard IfNode's
   `statements.body[0]` (normalize turns it into OpalInGuard *after* the
