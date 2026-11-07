@@ -739,7 +739,7 @@ module ::Kernel
 
   # untrace_var - not supported
 
-  def warn(*strs, uplevel: nil)
+  def warn(*strs, uplevel: nil, category: nil)
     # If warnings have been disabled (for example with the -W0 flag), does nothing.
     # Otherwise, converts each of the messages to strings,
     # appends a newline character to the string if the string does not end in a newline,
@@ -752,14 +752,17 @@ module ::Kernel
       strs = strs.map { |s| "#{location}warning: #{s}" }
     end
 
-    # the tail is the hot path and forwards a splat, so it runs through
-    # Opal.send; the uplevel branch above stays Ruby
-    %x{
-      const verbose = $gvars.VERBOSE;
-      if (verbose !== nil && verbose !== undefined && strs.length !== 0) {
-        $send($gvars.stderr, 'puts', strs);
-      }
-    }
+    return nil if `$gvars.VERBOSE === nil || $gvars.VERBOSE === undefined`
+
+    # both layers gate: Kernel#warn skips the call outright for a
+    # disabled category (Ruby >= 3.4) and Warning.warn gates standalone
+    return unless Warning[category] if category
+
+    strs.each do |str|
+      str = str.to_s
+      Warning.warn(str.end_with?("\n") ? str : "#{str}\n", category: category)
+    end
+    nil
   end
 
   # y - not supported
