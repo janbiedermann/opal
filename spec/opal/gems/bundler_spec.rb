@@ -21,8 +21,8 @@ describe 'Bundler' do
     end
 
     it "knows the running Ruby version" do
-      Bundler.current_ruby.on_32?.should == true
-      Bundler.current_ruby.ruby_32?.should == true
+      Bundler.current_ruby.on_40?.should == true
+      Bundler.current_ruby.ruby_40?.should == true
     end
 
     it "maps the Gemfile platform names onto Gem::Platform" do
