@@ -2,7 +2,7 @@
 // integration tests in test/opal) with exe/opal.
 //
 // Environment: FILES (a glob of test files, cruby suite), RANDOM_SEED,
-// USE_STRICT (node suite).
+// USE_STRICT (node suite), COVERAGE (instrument the cruby suite).
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { glob } from "./glob.mjs";
@@ -20,6 +20,7 @@ const OPAL_FILES = [
   "opal/test_net_http_client.rb",
   "opal/test_net_http_server.rb",
   "opal/test_uri.rb",
+  "opal/test_coverage_eval.rb",
   "opal/unsupported_and_bugs.rb",
   "opal/test_matrix.rb",
   "opal/promisev2/test_always.rb",
@@ -96,11 +97,14 @@ export async function minitestCruby(platform = "nodejs", env = process.env) {
     includes = [];
   }
   let status = 0;
+  // COVERAGE=true instruments the run (see tasks/testing/mspec.mjs); the
+  // gems tests are skipped under coverage by tasks/coverage.mjs anyway.
+  const coverage = env.COVERAGE ? ["--coverage"] : [];
   status |= await withHttpServer(async () => {
     if (files.length) {
       const filename = `tmp/minitest_cruby_${platform}.rb`;
       writeRunner(filename, files, env);
-      return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...includes, ...STUBS, `-R${platform}`, "-Dwarning", "-A", "--enable-source-location", filename], { env });
+      return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...includes, ...STUBS, `-R${platform}`, "-Dwarning", "-A", "--enable-source-location", ...coverage, filename], { env });
     }
     return 0;
   });
@@ -108,7 +112,7 @@ export async function minitestCruby(platform = "nodejs", env = process.env) {
     const filename = `tmp/minitest_gems_${platform}.rb`;
     status |= await withHttpServer(async () => {
       writeRunner(filename, ["test/unit", ...gemsFiles], env);
-      return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...includes, ...GEMS_STUBS, `-R${platform}`, "-Dwarning", "-A", "--enable-source-location", filename], { env });
+      return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...includes, ...GEMS_STUBS, `-R${platform}`, "-Dwarning", "-A", "--enable-source-location", ...coverage, filename], { env });
     });
   }
   return status;
@@ -119,5 +123,6 @@ export function minitestNode(env = process.env) {
   const filename = "tmp/minitest_node_nodejs.rb";
   writeRunner(filename, NODE_FILES, env);
   const strict = env.USE_STRICT ? ["--use-strict"] : [];
-  return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...STUBS, "-Rnodejs", "-Dwarning", "-A", "--enable-source-location", ...strict, filename], { env });
+  const coverage = env.COVERAGE ? ["--coverage"] : [];
+  return runOpal(["-Itest", "-Ilib", "-Ivendored-minitest", ...STUBS, "-Rnodejs", "-Dwarning", "-A", "--enable-source-location", ...strict, ...coverage, filename], { env });
 }

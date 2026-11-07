@@ -63,6 +63,10 @@ jobs:
             fetchdepth: '0'
             base_ref: ${{ github.base_ref || (github.ref != 'refs/heads/master' && !endsWith(github.ref, '-stable') && 'master') }}
             command: node tasks/codesize.mjs
+          - name: coverage
+            fetchdepth: '0'
+            base_ref: ${{ github.base_ref || (github.ref != 'refs/heads/master' && !endsWith(github.ref, '-stable') && 'master') }}
+            command: node tasks/coverage.mjs
 
     runs-on: ${{ matrix.combo.os || 'ubuntu-latest' }}
     continue-on-error: ${{ matrix.combo.permissive || false }}

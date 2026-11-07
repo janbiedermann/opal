@@ -19,11 +19,89 @@ Opal.coverage = {
 
 // Called by Coverage.start: from here, the platform loaders also compile
 // with coverage (they read compile_enabled), and registers join the session.
-Opal.coverage_start = function () {
+// The start's mode keywords ride along: eval_enabled lets the eval bridges
+// (Kernel#eval, Module#module_eval, BasicObject#instance_eval) decide whether
+// to instrument the string they compile, and hash_form records that the
+// kwargs form was used, the one whose result values are {lines: [...]}
+// hashes rather than the bare arrays.
+Opal.coverage_start = function (eval_enabled, hash_form) {
   var coverage = Opal.coverage;
   coverage.session_id++;
   coverage.session = { files: [], seen: Object.create(null) };
   coverage.compile_enabled = true;
+  coverage.eval_enabled = !!eval_enabled;
+  coverage.hash_form = !!hash_form;
+};
+
+// True while an eval'd string should be instrumented: a session is running
+// and it was started with the eval: mode.
+Opal.coverage_eval_on = function () {
+  var coverage = Opal.coverage;
+  return coverage.session !== null && coverage.eval_enabled === true;
+};
+
+// The eval bridges' seam (the compiler's instance_eval/module_eval/
+// class_eval/eval special forms, the corelib and opal-parser methods behind
+// them, and stdlib/coverage.rb's Coverage.eval_coverage): when the running
+// session started with the eval: mode, the string being eval'd is compiled
+// with line counters keyed by its file argument, and the line argument is
+// honored by padding newlines (the compiler takes no line offset), since
+// CRuby folds those lines into the file's one array. A file-less eval gets
+// CRuby's "(eval at FILE:LINE)" entry (callFile/callLine name the call
+// site, compiled in): the string's shape, no line counted, and its own
+// compile stays uninstrumented. Answers null when eval: mode is off.
+Opal.coverage_eval_opts = function (source, file, lineno, callFile, callLine) {
+  var coverage = Opal.coverage;
+  if (coverage.session === null || coverage.eval_enabled !== true) return null;
+  var opts;
+  if (file && file.$$is_string) {
+    // a Ruby nil answers false here (Opal's nil is an object), as intended
+    var path = resolveEvalKey(String(file));
+    lineno = Number(lineno);
+    if (lineno > 1) source = "\n".repeat(lineno - 1) + source;
+    opts = { coverage: true, coverage_path: path, source: source };
+  } else {
+    var anon = "(eval at " + callFile + ":" + callLine + ")";
+    var lines = String(source).replace(/\n$/, "").split("\n").length;
+    lineno = Number(lineno);
+    if (lineno > lines) lines = lineno;
+    Opal.coverage_register(anon, lines, []);
+    opts = { source: source };
+  }
+  return opts;
+};
+
+// The file argument of an eval names the enclosing file by its requirable
+// name (the __FILE__ literal) while the file's own registration is keyed
+// by the real path the Builder read it from (coverage_path). Fold the
+// argument onto that registered key when exactly one entry matches under
+// the leading-slash and .rb spelling changes; CRuby keeps one array per
+// file and the snippet belongs in it.
+function resolveEvalKey(path) {
+  var counters = Opal.coverage.counters;
+  if (Object.hasOwn(counters, path)) return path;
+  var bare = path.replace(/^\/+/, "").replace(/\.rb$/, "");
+  var found = null, n = 0;
+  for (var k in counters) {
+    if (k.replace(/^\/+/, "").replace(/\.rb$/, "") === bare) {
+      found = k;
+      n++;
+    }
+  }
+  return n === 1 ? found : path;
+}
+
+// The Ruby-side bridges' wrapper (stdlib/coverage.rb's eval_coverage):
+// puts the instrumenting options into the method's options Hash and
+// answers the (possibly padded) source.
+Opal.coverage_apply_eval_opts = function (options, source, file, lineno, key, key_line) {
+  var opts = Opal.coverage_eval_opts(source, file, lineno, key, key_line);
+  if (opts === null) return source;
+  if (opts.coverage) {
+    Opal.hash_put(options, "coverage", true);
+    Opal.hash_put(options, "coverage_path", opts.coverage_path);
+  }
+  return opts.source;
 };
 
 Opal.coverage_stop = function () {
@@ -77,13 +155,24 @@ Opal.coverage_register = function (file, total, lines) {
   var coverage = Opal.coverage;
   var counters = coverage.counters;
   var entry = Object.hasOwn(counters, file) ? counters[file] : null;
-  if (entry === null || entry.session_id !== coverage.session_id ||
-    entry.total !== total || entry.lines.length !== lines.length || entry.lines[0] !== lines[0]) {
-    // a first run, a run in a new session, or a recompiled file
+  if (entry === null || entry.session_id !== coverage.session_id) {
+    // a first run or a run in a new session: fresh counters
     entry = counters[file] = {
       file: file, total: total, lines: lines,
       hits: new Int32Array(total + 1), session_id: coverage.session_id,
     };
+  } else if (total > entry.total || lines.length > 0) {
+    // the same path registered again within one session: the eval bridges
+    // compile a snippet under the file argument it names, and CRuby folds
+    // those lines into the file's one array - so the lines union, the total
+    // grows, and the two compilations share one hits array.
+    if (total > entry.total) {
+      var hits = new Int32Array(total + 1);
+      hits.set(entry.hits);
+      entry.hits = hits;
+      entry.total = total;
+    }
+    entry.lines = unionLines(entry.lines, lines);
   }
   var session = coverage.session;
   if (session !== null && !Object.hasOwn(session.seen, file)) {
@@ -92,3 +181,19 @@ Opal.coverage_register = function (file, total, lines) {
   }
   return entry.hits;
 };
+
+// The sorted union of two registered line lists (each ascending with no
+// duplicates of its own).
+function unionLines(a, b) {
+  if (b.length === 0) return a;
+  if (a.length === 0) return b;
+  var out = [], i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] < b[j]) out.push(a[i++]);
+    else if (a[i] > b[j]) out.push(b[j++]);
+    else { out.push(a[i]); i++; j++; }
+  }
+  while (i < a.length) out.push(a[i++]);
+  while (j < b.length) out.push(b[j++]);
+  return out;
+}

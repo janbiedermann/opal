@@ -187,6 +187,10 @@ module Kernel
       }
     end
     default_eval_options = { file: file || '(eval)', eval: true }
+    # eval: coverage measures the string too (Coverage.eval_coverage)
+    if `Opal.coverage_eval_on()`
+      str = ::Coverage.eval_coverage(str, file, line, default_eval_options)
+    end
     compiling_options = __OPAL_COMPILER_CONFIG__.merge(default_eval_options)
     # the code can use and assign the binding's local variables
     compiling_options[:scope_variables] = binding.local_variables.map(&:to_s) if binding

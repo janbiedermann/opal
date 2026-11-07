@@ -83,6 +83,12 @@ export function writeRunner(filename, filters, specs, env) {
   const filterRequires = strip(filters).map((s) => `require ${s}`).join("\n");
   const specNames = strip(specs);
   const benchmark = env.BM_FILEPATH ? `OpalBM.main.register(${parseInt(env.BM, 10)}, '${env.BM_FILEPATH}')` : "";
+  // The eval-based coverage specs (Coverage.start(lines: true, eval: true),
+  // and the eval_code fixture's class_eval with a string) need the runtime
+  // compiler. The dedicated COVERAGE=true PATTERN job gets it; the
+  // full-matrix legs stay without it, so the specs that eval keep their
+  // current answer there.
+  const parser = env.COVERAGE && env.PATTERN ? "require 'opal-parser'\n" : "";
   const seed = randomSeed(env);
 
   mkdirSync(join(ROOT, "tmp"), { recursive: true });
@@ -91,7 +97,7 @@ export function writeRunner(filename, filters, specs, env) {
 require 'opal/full'
 require 'spec_helper'
 require 'securerandom'
-# Specs run with cwd = spec/; make the ruby_exe helper find the interpreter.
+${parser}# Specs run with cwd = spec/; make the ruby_exe helper find the interpreter.
 Object.const_set(:RUBY_EXE, File.expand_path(RUBY_EXE, "${ROOT}"))
 ${benchmark}
 

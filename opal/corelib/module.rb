@@ -594,8 +594,13 @@ class ::Module
     if block.nil? && `!!Opal.compile`
       ::Kernel.raise ::ArgumentError, 'wrong number of arguments (0 for 1..3)' unless (1..3).cover? args.size
 
-      string, file, _lineno = *args
+      string, file, lineno = *args
       default_eval_options = { file: file || '(eval)', eval: true }
+      # eval: coverage measures the string too; the guard reads the
+      # registry, and a running session implies stdlib/coverage.rb is loaded
+      if `Opal.coverage_eval_on()`
+        string = ::Coverage.eval_coverage(string, file, lineno, default_eval_options)
+      end
       compiling_options = __OPAL_COMPILER_CONFIG__.merge(default_eval_options)
       compiled = ::Opal.compile string, compiling_options
       block = ::Kernel.proc do

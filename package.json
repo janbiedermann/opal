@@ -21,6 +21,7 @@
     "codesize": "node tasks/codesize.mjs",
     "compiler-gen-fixtures": "node tasks/compiler/update_fixtures.mjs",
     "compiler-performance": "node tasks/compiler-performance.mjs",
+    "coverage": "node tasks/coverage.mjs",
     "format-filters": "node tasks/format-filters.mjs",
     "git-submodule-fast-install": "node tasks/git-submodule-fast-install.mjs",
     "lint": "node tasks/lint.mjs",
