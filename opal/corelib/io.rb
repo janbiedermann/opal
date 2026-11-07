@@ -1199,6 +1199,10 @@ class ::IO
 
         try {
           check_readable(self);
+          // coerce like CRuby: a non-numeric offset otherwise stringifies and
+          // the read loop below spins forever on NaN comparisons
+          if (length !== nil) length = $coerce_to_or_raise(length, Opal.Integer, 'to_int');
+          offset = $coerce_to_or_raise(offset, Opal.Integer, 'to_int');
           if (length !== nil && length < 0) $raise(Opal.ArgumentError, 'invalid length');
 
           let enc = #{::Encoding::BINARY};
@@ -1309,6 +1313,7 @@ class ::IO
     # Bypasses any user space buffering in the stream.
     %x{
       check_writable(self);
+      offset = $coerce_to_or_raise(offset, Opal.Integer, 'to_int');
       let string = $coerce_to_or_raise(object, Opal.String, "to_s");
       let total_wsize = 0;
       let ext_enc;
