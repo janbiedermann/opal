@@ -450,7 +450,10 @@ class ::Module
             try {
               return target.apply(self, args);
             } catch(e) {
-              if (e === target.$$brk || e === target.$$ret) return e.$v;
+              // an orphan thrower belongs to this block's dead definition
+              // context: a break in a method body returns from the method
+              if (e === target.$$brk || e === target.$$ret ||
+                  (e && e.$thrower_type !== undefined && e.is_orphan)) return e.$v;
               throw e;
             } finally {
               target.$$jsid = old_name;
@@ -687,10 +690,16 @@ class ::Module
       }
 
       var result = [], base = self;
+      // a self-referencing constant (m::N::Back = m) cycles the base-module
+      // chain; without this guard the walk below never stops
+      var visited = [];
 
       while (base) {
         // Give up if any of the ancestors is unnamed
         if (base.$$name === nil || base.$$name == null) return nil;
+
+        if (visited.indexOf(base) !== -1) return nil;
+        visited.push(base);
 
         result.unshift(base.$$name);
 
