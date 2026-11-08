@@ -898,9 +898,10 @@ class ::String < `String`
   # append_as_bytes - not supported, mutates string
 
   def ascii_only?
-    # non-ASCII-compatible encoding must return false
+    # a non-ASCII-compatible or dummy encoding never reports ASCII-only
     %x{
-      if (!self.encoding?.ascii) return false;
+      var enc = self.encoding;
+      if (!(enc && enc.ascii && !enc.dummy)) return false;
       return /^[\x00-\x7F]*$/.test(self.valueOf());
     }
   end

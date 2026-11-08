@@ -38,26 +38,79 @@ class ::Encoding
     end
 
     def compatible?(obj1, obj2)
-      # Opal is different from Ruby and enables a more universal comatibility
-      # of encodings, because the representation of a Ruby String with a JS String
-      # makes them all UTF-16 "internally". This makes them all concatenable.
-      # However, what matters is the binary representation. If the concatenated
-      # string is written and source strings would not have a compatible binary
-      # encoding, writing the concatened string into one file would lead to
-      # different bytes written than writing each string to the same file,
-      # concatenating them in the file.
-      # If following the facts, Opal fails specs, because its encodings are
-      # compatible in a different way than Ruby specs assume.
-      # Also when comparing the #binary_encoding of strings here to ensure compatibility,
-      # it makes no sense to return the #encoding. If later on the same #encoding is used
-      # for a new string, it may still not be compatible if the #binary_encoding differs.
-      # We should ideally return a encoding pair (#encoding and #binary_encoding) instead,
-      # to ensure compatible strings can be constructed.
-      # But thats way outside of Ruby specs for this method.
+      # CRuby's enc_compatible_latter: every argument contributes an
+      # encoding; a String (Symbols are Strings here) contributes its
+      # content too, a Regexp and an Encoding object only their encoding,
+      # and an object with no encoding at all answers nil.
+      isstr1 = obj1.is_a?(::String)
+      isstr2 = obj2.is_a?(::String)
 
-      # Maybe we can provide a Opal specific API in the future in ::Opal space.
+      if isstr1
+        enc1 = obj1.encoding
+      elsif obj1.is_a?(::Regexp)
+        source = obj1.source
+        enc1 = source.ascii_only? ? ::Encoding::US_ASCII : source.encoding
+      elsif obj1.is_a?(::Encoding)
+        enc1 = obj1
+      else
+        return nil
+      end
 
-      # For the moment just return nil (meaning: not compatible), still passes a few specs ;-)
+      if isstr2
+        enc2 = obj2.encoding
+      elsif obj2.is_a?(::Regexp)
+        source = obj2.source
+        enc2 = source.ascii_only? ? ::Encoding::US_ASCII : source.encoding
+      elsif obj2.is_a?(::Encoding)
+        enc2 = obj2
+      else
+        return nil
+      end
+
+      return enc1 if enc1 == enc2
+
+      # an empty String on the right answers the first encoding outright
+      return enc1 if isstr2 && obj2.empty?
+
+      # an empty String on the left keeps its own encoding unless the
+      # second carries non-7-bit content it cannot absorb
+      if isstr1 && isstr2 && obj1.empty?
+        return (enc1.ascii_compatible? && obj2.ascii_only?) ? enc1 : enc2
+      end
+
+      return nil if !enc1.ascii_compatible? || !enc2.ascii_compatible?
+
+      # a non-String argument tagged US-ASCII never breaks compatibility
+      return enc1 if !isstr2 && enc2 == ::Encoding::US_ASCII
+      return enc2 if !isstr1 && enc1 == ::Encoding::US_ASCII
+
+      # the 7-bit-ness of the String argument's content decides; enc1 and
+      # enc2 stay bound to their original side as in CRuby
+      str1, str2 = obj1, obj2
+      if !isstr1
+        str1, str2 = obj2, obj1
+        isstr1, isstr2 = isstr2, isstr1
+      end
+
+      # CRuby's coderange classes collapse to three here: empty content is
+      # not 7-bit content for the compatibility rules
+      to_cr = lambda do |str|
+        str.empty? ? :empty : (str.ascii_only? ? :seven : :other)
+      end
+
+      if isstr1
+        cr1 = to_cr.(str1)
+        if isstr2
+          cr2 = to_cr.(str2)
+          if cr1 != cr2
+            return enc2 if cr1 == :seven
+            return enc1 if cr2 == :seven
+          end
+          return enc1 if cr2 == :seven
+        end
+        return enc2 if cr1 == :seven
+      end
+
       nil
     end
 
@@ -126,16 +179,16 @@ class ::Encoding
   end
 
   def ascii_compatible?
-    @ascii
+    # a dummy encoding never carries its content's bytes, so CRuby's
+    # internal flag never reports ASCII-compatibility for one
+    @ascii && !@dummy
   end
 
   def dummy?
     @dummy
   end
 
-  def to_s
-    @name
-  end
+  alias to_s name
 
   def inspect
     "#<Encoding:#{@name}#{' (dummy)' if @dummy}>"
@@ -663,7 +716,7 @@ end
   end
 end
 
-::Encoding.register 'UTF-16LE', aliases: ['UTF-16'] do
+::Encoding.register 'UTF-16LE' do
   def bytes(str)
     res = []
     %x{
@@ -1236,6 +1289,9 @@ end
     str
   end
 end
+
+::Encoding.register 'UTF-16', dummy: true
+::Encoding.register 'UTF-32', dummy: true
 
 ::Encoding.register 'ASCII-8BIT', aliases: ['BINARY'], ascii: true do
   def bytes(str)

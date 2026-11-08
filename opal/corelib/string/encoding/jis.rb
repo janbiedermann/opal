@@ -53,7 +53,7 @@ require 'corelib/string/encoding/tables/jis_ext_inverted'
   }
 }
 
-::Encoding.register 'ISO-2022-JP', aliases: ['JIS'], ascii: true do
+::Encoding.register 'ISO-2022-JP', aliases: ['JIS'], ascii: true, dummy: true do
   def bytes(str)
     res = []
     %x{
