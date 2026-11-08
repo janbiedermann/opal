@@ -388,12 +388,11 @@ class Matrix
   #     # => prints the numbers 1 to 4
   #   Matrix[ [1,2], [3,4] ].each(:strict_lower).to_a # => [3]
   #
-  def each(which = :all) # :yield: e
-    return to_enum :each, which unless block_given?
+  def each(which = :all, &block) # :yield: e
+    return to_enum :each, which unless block
     last = column_count - 1
     case which
     when :all
-      block = Proc.new
       @rows.each do |row|
         row.each(&block)
       end
@@ -823,7 +822,7 @@ class Matrix
       column_count.times do |j|
         s = 0
         row_count.times do |k|
-          s += row[k].conj * rows[k][j]
+          s += rows[k][i].conj * rows[k][j]
         end
         return false unless s == (i == j ? 1 : 0)
       end
@@ -1072,9 +1071,14 @@ class Matrix
     case other
     when Integer
       x = self
-      if other <= 0
+      if other == 0
+        # CRuby answers the identity for any square matrix, singular
+        # included (the inverse must not run first), and
+        # ErrDimensionMismatch for a rectangular one
+        Matrix.Raise ErrDimensionMismatch unless square?
+        return self.class.identity(self.column_count)
+      elsif other < 0
         x = self.inverse
-        return self.class.identity(self.column_count) if other == 0
         other = -other
       end
       z = nil
