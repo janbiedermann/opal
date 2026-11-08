@@ -422,7 +422,9 @@ class ::Module
                 `#{method.to_proc}.$$unbound`
 
               when ::UnboundMethod
-                `Opal.wrap_method_body(method.$$method)`
+                # the wrapper keeps the same definition identity, as an alias
+                # does, so Method#== still answers true between them
+                `Object.assign(Opal.wrap_method_body(method.$$method), { $$alias_of: method.$$method.$$alias_of || method.$$method })`
 
               else
                 ::Kernel.raise ::TypeError, "wrong argument type #{method.class} (expected Proc/Method/UnboundMethod)"
