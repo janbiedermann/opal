@@ -1538,6 +1538,15 @@ module ::Enumerable
   end
 
   def to_set(klass = ::Set, *args, &block)
+    # Ruby >= 4.0 refuses to build a Set from an endless range
+    if `self.$$is_range && self.end === nil`
+      ::Kernel.raise ::RangeError, 'cannot convert endless range to a set'
+    end
+
+    # Ruby >= 4.0 deprecates passing arguments to to_set; a default argument
+    # cannot tell an omitted klass from an explicit one, so scan the arity
+    warn 'passing arguments to Enumerable#to_set is deprecated, without arguments is recommended', uplevel: 1 unless args.empty? && block.nil? && klass == ::Set
+
     `$send(klass, 'new', [self, ...args], block)`
   end
 
