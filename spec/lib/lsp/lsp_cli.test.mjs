@@ -559,7 +559,7 @@ describe("the opal-language-server command", () => {
     // String and its ancestors, no type inference - the P3 exit criterion
     assert.equal(answer.result.length, 1);
     assert.ok(answer.result[0].uri.endsWith("/opal/corelib/string.rb"));
-    assert.equal(answer.result[0].range.start.line, 1663); // def gsub
+    assert.equal(answer.result[0].range.start.line, 1664); // def gsub
     client.send({ jsonrpc: "2.0", method: "exit" });
   });
 
