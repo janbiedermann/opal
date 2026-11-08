@@ -1856,6 +1856,27 @@ class ::Array < `Array`
     }
   end
 
+  # Ruby 4.0: find the last matching element by walking from the end; the
+  # ifnone argument follows Enumerable#detect's protocol.
+  def rfind(if_none = undefined, &block)
+    return enum_for :rfind, if_none unless block_given?
+
+    %x{
+      for (let i = self.length - 1; i >= 0; i--) {
+        // the block may grow or shrink the array during the walk, and CRuby
+        // rechecks the size at every step
+        if (i > self.length - 1) i = self.length - 1;
+        if (i < 0) break;
+
+        let value = self[i];
+        if ($truthy($yield1(block, value))) return value;
+      }
+
+      if (if_none === undefined || if_none === nil) return nil;
+      return Opal.send(if_none, 'call');
+    }
+  end
+
   def reject(&block)
     return enum_for(:reject) { size } unless block_given?
 
