@@ -3169,10 +3169,15 @@ class ::String < `String`
         }
       } else {
         let s_l;
-        while (str_l <= stop_l && s <= stop) {
+        // CRuby's str_upto: only a same-length lexicographic comparison can stop
+        // the walk; a shorter current string always continues ('b' is emitted
+        // before 'aa' for 'a'..'aa')
+        while (str_l <= stop_l) {
+          if (str_l === stop_l && s > stop) break;
           if (excl && s == stop) break;
 
           block(s);
+          if (s == stop) break;
 
           s_l = s.length;
           s = s.$next();
