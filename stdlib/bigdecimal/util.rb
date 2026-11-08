@@ -8,69 +8,37 @@
 
 require 'bigdecimal'
 
-class Integer < Numeric
+class Number
   # call-seq:
-  #     int.to_d  -> bigdecimal
+  #     num.to_d             -> bigdecimal
+  #     num.to_d(precision)  -> bigdecimal
   #
-  # Returns the value of +int+ as a BigDecimal.
-  #
-  #     require 'bigdecimal'
-  #     require 'bigdecimal/util'
-  #
-  #     42.to_d   # => 0.42e2
-  #
-  # See also BigDecimal::new.
-  #
-  def to_d
-    BigDecimal(self)
+  # Returns the value as a BigDecimal. A Float's +precision+ rounds the
+  # result to that many significant digits (the default keeps the
+  # shortest round-trip decimal, as MRI's binary Float conversion does).
+  # (Opal answers Number for Integer and Float receivers, so both
+  # MRI extensions live here.)
+  def to_d(*args)
+    return BigDecimal(self) if args.empty?
+    BigDecimal(self, `Opal.coerce_to(args[0], Opal.Integer, 'to_int')`)
   end
 end
-
-
-class Float < Numeric
-  # call-seq:
-  #     float.to_d             -> bigdecimal
-  #     float.to_d(precision)  -> bigdecimal
-  #
-  # Returns the value of +float+ as a BigDecimal.
-  # The +precision+ parameter is used to determine the number of
-  # significant digits for the result (the default is Float::DIG).
-  #
-  #     require 'bigdecimal'
-  #     require 'bigdecimal/util'
-  #
-  #     0.5.to_d         # => 0.5e0
-  #     1.234.to_d(2)    # => 0.12e1
-  #
-  # See also BigDecimal::new.
-  #
-  def to_d(precision = Float::DIG)
-    BigDecimal(self, precision)
-  end
-end
-
 
 class String
   # call-seq:
   #     str.to_d  -> bigdecimal
   #
   # Returns the result of interpreting leading characters in +str+
-  # as a BigDecimal.
-  #
-  #     require 'bigdecimal'
-  #     require 'bigdecimal/util'
+  # as a BigDecimal; text after the number is ignored, and a string
+  # that does not start with one answers zero.
   #
   #     "0.5".to_d             # => 0.5e0
   #     "123.45e1".to_d        # => 0.12345e4
   #     "45.67 degrees".to_d   # => 0.4567e2
-  #
-  # See also BigDecimal::new.
-  #
   def to_d
-    BigDecimal(`#{self}.replace("_", '').replace(/ .*$/,'')`)
+    BigDecimal(`(Opal.BDH.scanPrefix(String(self)) || '0')`)
   end
 end
-
 
 class BigDecimal < Numeric
   # call-seq:
@@ -79,70 +47,42 @@ class BigDecimal < Numeric
   # Converts a BigDecimal to a String of the form "nnnnnn.mmm".
   # This method is deprecated; use BigDecimal#to_s("F") instead.
   #
-  #     require 'bigdecimal/util'
-  #
   #     d = BigDecimal("3.14")
   #     d.to_digits                  # => "3.14"
-  #
   def to_digits
-    if nan? || infinite? || zero?
-      to_s
-    else
-      i          = to_i.to_s
-      _, f, _, z = frac.split
-      i + '.' + ('0' * -z) + f
-    end
+    return to_s if nan? || infinite?
+    to_s('F')
   end
 
   # call-seq:
   #     a.to_d -> bigdecimal
   #
   # Returns self.
-  #
-  #     require 'bigdecimal/util'
-  #
-  #     d = BigDecimal("3.14")
-  #     d.to_d                       # => 0.314e1
-  #
   def to_d
     self
   end
 end
 
-
 class Rational < Numeric
   # call-seq:
   #     rat.to_d(precision)  -> bigdecimal
   #
-  # Returns the value as a BigDecimal.
-  #
-  # The required +precision+ parameter is used to determine the number of
-  # significant digits for the result.
-  #
-  #     require 'bigdecimal'
-  #     require 'bigdecimal/util'
+  # Returns the value as a BigDecimal at +precision+ significant
+  # digits.
   #
   #     Rational(22, 7).to_d(3)   # => 0.314e1
-  #
-  # See also BigDecimal::new.
-  #
   def to_d(precision)
     BigDecimal(self, precision)
   end
 end
 
-
 class NilClass
   # call-seq:
   #     nil.to_d -> bigdecimal
   #
-  # Returns nil represented as a BigDecimal.
-  #
-  #     require 'bigdecimal'
-  #     require 'bigdecimal/util'
+  # Returns nil represented as a BigDecimal (zero).
   #
   #     nil.to_d   # => 0.0
-  #
   def to_d
     BigDecimal(0)
   end

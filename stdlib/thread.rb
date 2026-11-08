@@ -1,3 +1,4 @@
+# backtick_javascript: true
 # This shim implementation of Thread is meant to only appease code that tries
 # to be safe in the presence of threads, but does not actually utilize them,
 # e.g., uses thread- or fiber-local variables.
@@ -47,7 +48,14 @@ class Thread
   end
 
   def thread_variable_set(key, value)
-    @thread_locals[coerce_key_name(key)] = value
+    # Ruby 4.1 (the pinned base example too): a nil value REMOVES the key -
+    # thread_variable? answers false and thread_variables drops it.
+    name = coerce_key_name(key)
+    if value.nil?
+      @thread_locals.delete(name)
+      return nil
+    end
+    @thread_locals[name] = value
   end
 
   def thread_variable?(key)
@@ -66,7 +74,7 @@ class Thread
   end
 
   def coerce_key_name(key)
-    ::Opal.coerce_to!(key, String, :to_s)
+    `Opal.coerce_to_or_raise(key, Opal.String, "to_s")`
   end
 
   class Queue
@@ -112,12 +120,14 @@ class Thread
 
   class Backtrace
     class Location
+      `Opal.prop(self.$$prototype, '$$is_location', true)`
+
       def initialize(str)
         @str = str
 
-        str =~ /^(.*?):(\d+):(\d+):in `(.*?)'$/
+        str =~ /^(.*?):(\d+)(?::\d+)?:in [`'](.*)'$/
         @path = Regexp.last_match(1)
-        @label = Regexp.last_match(4)
+        @label = Regexp.last_match(3)
         @lineno = Regexp.last_match(2).to_i
 
         @label =~ /(\w+)$/
