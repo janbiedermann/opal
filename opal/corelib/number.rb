@@ -239,16 +239,37 @@ class ::Number < ::Numeric
     nil
   end
 
+  # Ruby's shift contract (ruby/spec): a left shift of a non-zero number
+  # wider than 2**32 bits is a RangeError, a right shift wider than the
+  # number answers 0 (or -1, keeping the sign), and negative counts flip
+  # direction. Within range, an integer shift is a multiply or a
+  # floor-divide by a power of two: plain JS shifts wrap their width at
+  # 32 bits, which turns 1 << 31 into -2147483648.
+  %x{
+    var shift_number = function(n, count, left) {
+      if (count < 0) { count = -count; left = !left; }
+      if (n === 0) return 0;
+      if (count >= 4294967296) { // 2**32, the spec's non-CRuby limit
+        if (left) #{::Kernel.raise ::RangeError, 'shift width too big'};
+        return n < 0 ? -1 : 0;
+      }
+      var factor = Math.pow(2, count);
+      if (left) return n * factor;
+      if (!isFinite(factor)) return n < 0 ? -1 : 0;
+      return Math.floor(n / factor);
+    }
+  }
+
   def <<(count)
     count = `$coerce_to_or_raise(#{count}, Opal.Integer, "to_int")`
 
-    `#{count} > 0 ? self << #{count} : self >> -#{count}`
+    `shift_number(self, count, true)`
   end
 
   def >>(count)
     count = `$coerce_to_or_raise(#{count}, Opal.Integer, "to_int")`
 
-    `#{count} > 0 ? self >> #{count} : self << -#{count}`
+    `shift_number(self, count, false)`
   end
 
   def [](bit)
