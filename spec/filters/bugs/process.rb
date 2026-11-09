@@ -180,6 +180,8 @@ opal_filter "Process" do
   fails "Process.spawn with multiple arguments does not subject the arguments to shell expansion" # NotImplementedError: NotImplementedError
   fails "Process.spawn with multiple arguments preserves whitespace in passed arguments" # NotImplementedError: NotImplementedError
   fails "Process.spawn with multiple arguments raises a TypeError if an argument does not respond to #to_str" # Expected TypeError but no exception was raised (42716 was returned)
+  fails "Process.kill runs a registered signal handler immediately if called with the current process PID on the main Thread" # Signal.trap dispatch on self-kill is not implemented
+  fails "Process.kill runs a registered signal handler later on the main Thread if called with the current process PID on a non-main Thread" # Threads are not implemented
   fails "Process.wait doesn't block if no child is available when WNOHANG is used" # Process.fork runs the block in-process, the child pid is not waitable
   fails "Process.wait waits for a child whose process group ID is that of the calling process" # :pgroup option is not available
   fails "Process.waitall with Fiber scheduler waits for each child through the scheduler" # Fiber scheduler is not supported
