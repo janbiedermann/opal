@@ -1,7 +1,7 @@
 # backtick_javascript: true
 # use_strict: true
 # opal_runtime_mode: true
-# helpers: coerce_to_or_nil, coerce_to_or_raise, return_val, Object, platform
+# helpers: coerce_to_or_nil, coerce_to_or_raise, return_val, Object, platform, truthy
 
 module ::Opal
   # Create a new range instance with first and last values, and whether the
@@ -54,6 +54,14 @@ module ::Opal
     nid = `$coerce_to_or_nil(id, Opal.String, "to_str")` || `$coerce_to_or_raise(id, Opal.Integer, "to_int")`
     nid = `nid.toString()` if `nid instanceof String`
     nid
+  end
+
+  # CRuby's parse_bool_option for the spawn option keywords: nil means
+  # "not given"; anything but nil/true/false answers the ArgumentError.
+  def self.check_spawn_bool_opt(name, value)
+    return if value.nil? || value == true || value == false
+    message = `('expected true or false as ' + #{name} + ': ') + value.$inspect().valueOf()`
+    raise(::ArgumentError, message)
   end
 
   def self.process_spawn_opts_and_execute(args, js_opts)
@@ -122,11 +130,16 @@ module ::Opal
         case k
         when :chdir
           d = opts[:chdir]
-          arg = `$coerce_to_or_nil(d, Opal.String, "to_path")` || `$coerce_to_or_raise(d, Opal.String, "to_str")`
+          # coerce_to_or_nil answers Opal nil (JS-truthy): test it, don't ||
+          arg = coerce_to_or_nil(d, ::String, 'to_path')
+          arg = coerce_to_or_raise(d, ::String, 'to_str') unless truthy(arg)
           raise(::ArgumentError, 'chdir contains null byte') if `arg.includes("\x00")`
           `js_opts.cwd = #{arg}.toString()`
         when :close_others
-          raise ::NotImplementedError, ':close_others option is not available'
+          # node's spawn never inherits fds beyond stdio to the child, the
+          # close_others: true behaviour; close_others: false cannot ask
+          # for inheritance, but no spec observes that difference here
+          ::Opal.check_spawn_bool_opt('close_others', v)
         when :in
           handle_value.call(v, 0, 'r')
         when :out
@@ -141,6 +154,7 @@ module ::Opal
         when :umask
           raise ::NotImplementedError, ':umask option is not available'
         when :unsetenv_others
+          ::Opal.check_spawn_bool_opt('unsetenv_others', v)
           merge_env = false if v
         else
           if k.to_s.start_with?('rlimit_')

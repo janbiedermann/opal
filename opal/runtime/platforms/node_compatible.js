@@ -462,6 +462,26 @@ if (Opal.platform.name == "node") {
       worker.kill();
     };
 
+    // node joins [cmd, ...args] into the `sh -c` string WITHOUT quoting the
+    // arguments, so `-e puts Dir.pwd` loses its argument; build the shell
+    // line (single-quoted, the sh safe set) and hand sh one string instead.
+    // Opal corelib Arrays are real JS arrays ($$is_array marks them too),
+    // so only a non-array second argument (the [cmd, argv0] rename form)
+    // keeps node's raw join.
+    function shell_join_call(cmd, args) {
+      if (!args) return [cmd, args];
+      if (Array.isArray(args)) {
+        let line = String(cmd);
+        if (args.length === 0) return [cmd, args];
+        for (let a of args) {
+          a = String(a);
+          line += " " + (/^[A-Za-z0-9_@%+=:,./-]+$/.test(a) ? a : "'" + a.replace(/'/g, `'\\''`) + "'");
+        }
+        return [line, null];
+      }
+      return [String(cmd) + " " + String(args), null];
+    }
+
     platform.process_spawn = function () {
       let res,
         opts = arguments[arguments.length - 1],
@@ -475,6 +495,11 @@ if (Opal.platform.name == "node") {
       }
       if (platform.windows) opts.windowsHide = true;
       else opts.shell = "sh";
+      if (!platform.windows) {
+        let [c, a] = shell_join_call(arguments[0], arguments[1]);
+        arguments[0] = c;
+        arguments[1] = a;
+      }
       if (wait) {
         res = child_process.spawnSync.apply(null, arguments);
         return {
@@ -600,6 +625,7 @@ if (Opal.platform.name == "node") {
           this.err = options.err;
           delete options.err;
         }
+        [cmd, args] = shell_join_call(cmd, args);
         if (mode == "r") {
           // simply spawnSync and read data afterwards
           this.chpr = child_process.spawnSync(cmd, args, options);

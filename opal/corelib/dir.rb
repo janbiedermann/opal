@@ -18,7 +18,10 @@ class ::Dir
           dir = ::ENV['HOME'] || ::ENV['LOGDIR']
           return 0 unless dir
         end
-        dir = `Opal.coerce_to_or_nil(dir, Opal.String, "to_path")` || `$coerce_to_or_raise(dir, Opal.String, "to_str")`
+        # coerce_to_or_nil answers Opal nil (JS-truthy in a || chain): a
+        # boxed String has no #to_path, so test truthiness, don't || it
+        dir = `Opal.coerce_to_or_nil(#{dir}, Opal.String, "to_path")`
+        dir = `Opal.truthy(dir) ? Opal.coerce_to_or_raise(#{dir}, Opal.String, "to_str") : dir`
         unless block_given?
           `$platform.chdir(#{dir}.toString())`
           return 0
