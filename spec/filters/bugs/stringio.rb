@@ -18,7 +18,6 @@ opal_filter "StringIO" do
   fails "StringIO#printf formatting integer formats d works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
   fails "StringIO#printf formatting integer formats i works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
   fails "StringIO#printf formatting integer formats u works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
-  fails "StringIO#printf formatting other formats c raises TypeError if argument is nil" # Expected TypeError (no implicit conversion from nil to integer) but got: TypeError (no implicit conversion of NilClass into Integer)
   fails "StringIO#printf formatting other formats c raises TypeError if converting to Integer with to_int returns non-Integer" # Expected TypeError (can't convert BasicObject to Integer) but got: TypeError (can't convert BasicObject into Integer (BasicObject#to_int gives String))
   fails "StringIO#printf formatting other formats c raises TypeError if converting to String with to_str returns non-String" # Expected TypeError (can't convert BasicObject to String) but no exception was raised ("f" was returned)
   fails "StringIO#putc when passed [String] handles concurrent writes correctly" # NotImplementedError: Thread creation not available

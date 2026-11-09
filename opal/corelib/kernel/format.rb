@@ -18,8 +18,17 @@ module ::Kernel
 
     # A format without a % is the format string itself, which is what String#%
     # gets most of the time. Looking for the % with indexOf costs less than
-    # the loop below, which reads the format one character at a time.
-    return `Opal.str(format_string.valueOf(), format_string.encoding)` if `format_string.indexOf('%') === -1`
+    # the loop below, which reads the format one character at a time. Extra
+    # arguments still check the sprint_exit rule: $DEBUG raises, $VERBOSE
+    # warns, and the lone Hash (left-over kwargs) stays silent.
+    if `format_string.indexOf('%') === -1`
+      if `args.length > 0 && !(args.length === 1 && args[0] != null && args[0].$$is_hash)`
+        too_many = 'too many arguments for format string'
+        raise(::ArgumentError, too_many) if $DEBUG
+        warn(too_many) if $VERBOSE
+      end
+      return `Opal.str(format_string.valueOf(), format_string.encoding)`
+    end
 
     # rb_must_asciicompat(format_string)
     enc = format_string.encoding
@@ -46,6 +55,10 @@ module ::Kernel
     nextarg = 1
     posarg = 0
     nextvalue = tmp = str = hash = nil
+    # nextvalue's nil can be a legitimate formatted value ("%{a}" with a
+    # nil value, "%1$s" % nil), so the unset marker is a separate flag
+    # (rb_str_format uses Qundef)
+    nextvalue_set = false
 
     argc = args.size
 
@@ -62,7 +75,7 @@ module ::Kernel
 
     # just like in ruby/sprintf.c
     get_arg = -> do
-      return nextvalue if nextvalue
+      return nextvalue if nextvalue_set
       get_next_arg.()
     end
 
@@ -95,7 +108,9 @@ module ::Kernel
       return hsh if hsh
       raise(::ArgumentError, 'one hash required') if ac != 1
       tmp = av[0]
-      tmp.to_hash rescue nil
+      tmp = tmp.to_hash rescue nil
+      raise(::ArgumentError, 'one hash required') unless tmp
+      tmp
     end
 
     get_aster = ->(ppi, val) do
@@ -479,11 +494,11 @@ module ::Kernel
     # just like in ruby/sprintf.c, not doing much
     sprint_exit = -> do
       # We cannot validate the number of arguments if (digit)$ style used.
-      # if (posarg >= 0 && nextarg < argc && !(argc == 2 && args[1].is_a?(::Hash)))
-      #   mesg = "too many arguments for format string"
-      #   raise(::ArgumentError, "%s", mesg) if (RTEST(ruby_debug))
-      #   warn("%s", mesg) if (RTEST(ruby_verbose))
-      # end
+      if posarg >= 0 && nextarg <= argc && `!(argc === 1 && args[0] != null && args[0].$$is_hash)`
+        too_many = 'too many arguments for format string'
+        raise(::ArgumentError, too_many) if $DEBUG
+        warn(too_many) if $VERBOSE
+      end
 
       `Opal.str(result, enc)`
     end
@@ -493,7 +508,7 @@ module ::Kernel
       t = `format_string.indexOf('%', pi)`
       t = pe if t == -1
 
-      raise(::ArgumentError, 'incomplete format specifier; use %%%% (double %%) instead') if t + 1 == pe
+      raise(::ArgumentError, 'incomplete format specifier; use %% (double %) instead') if t + 1 == pe
 
       push.(format_string, pi, t - pi)
 
@@ -503,6 +518,7 @@ module ::Kernel
 
       width = prec = -1
       nextvalue = nil
+      nextvalue_set = false
 
       begin
         case `format_string[pi] || nil`
@@ -541,6 +557,7 @@ module ::Kernel
           if `format_string[pi] == '$'`
             raise(::ArgumentError, "value given twice - #{n}") unless nextvalue.nil?
             nextvalue = get_pos_arg.(n)
+            nextvalue_set = true
             pi += 1
             raise retry_exception
           end
@@ -566,8 +583,14 @@ module ::Kernel
           # ^ without parenthesis
           check_name_arg.(sym)
           unless sym.nil?
-            raise(::KeyError.new("key #{sym} not found", receiver: hash, key: sym)) unless hash.key?(sym)
+            # an unknown name is answered by Hash#default/default_proc; only
+            # a nil answer is the KeyError (existing keys may hold nil)
             nextvalue = hash[sym]
+            nextvalue_set = true
+            if nextvalue.nil? && !hash.key?(sym)
+              bracket = term == '}' ? '{' : '<'
+              raise(::KeyError.new("key#{bracket}#{sym}#{term} not found", receiver: hash, key: sym))
+            end
           end
           if term == '}'
             width = format_s.(prec)
@@ -603,6 +626,9 @@ module ::Kernel
           end
 
           pi, prec = get_num.(pi)
+          # get_num answers nil when no digits follow the dot: a bare '.'
+          # keeps precision 0 (rb_str_format leaves prec = 0 there)
+          prec = 0 if prec.nil?
           raise(::ArgumentError, 'precision too big') if `Number.MAX_SAFE_INTEGER - 1` < prec
           raise retry_exception
 
@@ -698,6 +724,7 @@ module ::Kernel
             num = val.numerator
           else
             nextvalue = val
+            nextvalue_set = true
             float_value.(prec)
             flags = fnoneC
             next
@@ -752,7 +779,7 @@ module ::Kernel
 
         else
           if /[[:graph:]]/.match?(format_string[pi])
-            raise(::ArgumentError, "malformed format string - %%#{format_string[pi]}")
+            raise(::ArgumentError, "malformed format string - %#{format_string[pi]}")
           else
             raise(::ArgumentError, 'malformed format string')
           end
@@ -776,4 +803,9 @@ module ::Kernel
   end
 
   alias sprintf format
+
+  # CRuby exposes these as public Kernel singletons (the private instance
+  # side needs runtime visibility, unsupported in this port, so the instance
+  # copies stay public like every other corelib method).
+  module_function :format, :sprintf, :printf
 end

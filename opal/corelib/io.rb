@@ -400,14 +400,45 @@ class ::IO
             env = nil;
           }
           if (cmd.$$is_array) {
+            // the array form is [env_hash, command, arg1, ..., opts_hash];
+            // the trailing options Hash must not become a shell argument
+            // (CRuby's popen spawns it through the same parse as spawn)
+            if (cmd.length > 1 && cmd[cmd.length - 1].$$is_hash) {
+              Opal.send(cmd.pop(), 'each', [], function (k, v) { opts['$[]='](k, v); });
+            }
             let command = cmd.shift();
+            if (command.$$is_hash) {
+              js_opts.env = js_opts.env || {};
+              Opal.send(command, 'each', [], function (k, v) {
+                js_opts.env[k.$to_s()] = v.$to_s();
+              });
+              command = cmd.shift();
+            }
             args = cmd.map(function (a) { return a.$to_s(); });
             cmd = command;
           }
           if (cmd === '-') $raise(Opal.NotImplementedError, "popen with fork '-' is not available");
           mode = truthy(mode) ? $coerce_to_or_raise(mode, Opal.String, "to_str") : 'r';
           js_opts.shell = true;
-          if (opts['$key?']('chdir')) js_opts.cwd = $hash_get(opts, 'chdir');
+          if (opts['$key?']('close_others')) {
+            // node's spawn never inherits fds beyond stdio to the child,
+            // the close_others: true behaviour (see the spawn opts seam)
+            Opal.check_spawn_bool_opt('close_others', $hash_get(opts, 'close_others'));
+          }
+          if (opts['$key?']('unsetenv_others')) {
+            Opal.check_spawn_bool_opt('unsetenv_others', $hash_get(opts, 'unsetenv_others'));
+            // a given env hash still joins (the array form sets it above);
+            // an explicit empty env keeps the process seam from backfilling
+            if ($hash_get(opts, 'unsetenv_others')) js_opts.env = js_opts.env || {};
+          }
+          if (opts['$key?']('chdir')) {
+            // coerce_to_or_nil answers Opal nil (JS-truthy!), so the fallback
+            // must test truthiness, and the path may be a boxed String whose
+            // String()/toString are empty — read it with valueOf()
+            let dir = $coerce_to_or_nil(opts['$[]']('chdir'), Opal.String, 'to_path');
+            dir = truthy(dir) ? dir : $coerce_to_or_raise(opts['$[]']('chdir'), Opal.String, 'to_str');
+            js_opts.cwd = String(dir.valueOf());
+          }
           if (opts['$key?']('err')) {
             let err = $hash_get(opts, 'err');
             if (err.$$is_array && err[0] === 'child' && (err[1] === 'out' || err[1] === 1)) js_opts.err = 'out';
