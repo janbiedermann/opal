@@ -1,4 +1,4 @@
-# helpers: coerce_to, prop, freeze, annotate_regexp, escape_metacharacters
+# helpers: coerce_to, prop, freeze, annotate_regexp, escape_metacharacters, str
 # backtick_javascript: true
 # use_strict: true
 
@@ -179,7 +179,10 @@ class ::Regexp < `RegExp`
         }
 
         var result = Opal.transform_regexp(regexp, options);
-        return Opal.annotate_regexp(new RegExp(result[0], result[1]), $escape_metacharacters(regexp), options);
+        // keep the pattern's encoding on the shown source, as CRuby's
+        // Regexp carries the encoding of its pattern string
+        var shown = $str($escape_metacharacters(regexp), regexp['$encoding']());
+        return Opal.annotate_regexp(new RegExp(result[0], result[1]), shown, options);
       }
     end
 
@@ -188,7 +191,11 @@ class ::Regexp < `RegExp`
   end
 
   def ==(other)
-    `other instanceof RegExp && self.$options() == other.$options() && self.$source() == other.$source()`
+    return false unless ::Regexp === other
+
+    # the sources are Strings: compare them with Ruby semantics, boxed
+    # sources would otherwise fail a raw JavaScript identity check
+    options == other.options && source == other.source
   end
 
   def ===(string)

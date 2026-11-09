@@ -1,4 +1,4 @@
-# helpers: truthy, eqeq, eqeqeq, rb_gt, rb_lt, is_a, thrower, find_super, send2
+# helpers: truthy, eqeq, eqeqeq, rb_gt, rb_lt, is_a, thrower, find_super, send2, coerce_to_or_raise, respond_to, raise
 # backtick_javascript: true
 # use_strict: true
 
@@ -30,6 +30,15 @@ class ::Range
           self.begin === -Infinity || self.end === Infinity ||
           self.begin === Infinity || self.end === -Infinity) return true;
       return false;
+    }
+
+    // a value's class name spelled like CRuby's error messages do
+    function $range_value_name(v) {
+      if (v === nil) return 'NilClass';
+      if (v.$$is_number) return Number.isInteger(v) ? 'Integer' : 'Float';
+      if (v.$$is_string) return 'String';
+      var cls = v.$$class;
+      return cls && cls.$name ? String(cls.$name()) : 'Object';
     }
 
     // `a <=> b || 1`: an incomparable pair counts as "a after b"
@@ -76,8 +85,25 @@ class ::Range
         if ($truthy(excl)) return cmp > 0;
         if (cmp >= 0) return true;
 
-        let val_max = value.$max();
-        return val_max !== nil && range_compare(val_max, $end) <= 0;
+        // self.end sits below val_end and val excludes its end: only a
+        // walkable val range has a known rightmost value to compare here
+        if (!(val_begin.$$is_number && val_end.$$is_number) &&
+            !(val_begin !== nil && (val_begin.$$is_string || $is_a(val_begin, #{::Numeric}) ||
+                                    $respond_to(val_begin, '$succ')))) {
+          return false;
+        }
+
+        let right;
+        if (val_begin.$$is_number && val_end.$$is_number) {
+          right = val_end % 1 === 0 ? val_end - 1 : val_end;
+        } else {
+          let last = nil;
+          value['$each'].$$p = function (v) { last = v; };
+          value['$each']();
+          right = last;
+        }
+
+        return $truthy(excl) ? range_compare(right, $end) < 0 : range_compare(right, $end) <= 0;
       }
 
       if ($begin !== nil && range_compare($begin, value) > 0) return false;
@@ -133,10 +159,22 @@ class ::Range
   def reverse_each(&block)
     unless block_given?
       return enum_for(:reverse_each) do
-        # CRuby >= 3.4 refuses to size a reverse walk that cannot start
-        if @end.nil?
-          ::Kernel.raise ::TypeError, "can't iterate from NilClass"
+        # CRuby >= 3.4 sizes the reverse walk only when it can start from
+        # the end, and the message names the end value's class
+        raise ::TypeError, "can't iterate from NilClass" if @end.nil?
+
+        if `self.end.$$is_number`
+          if @begin.nil?
+            next ::Float::INFINITY if `Number.isFinite(self.end) && self.end % 1 === 0`
+            raise ::TypeError, "can't iterate from Float"
+          end
+          unless `Number.isFinite(self.begin) && self.begin % 1 === 0`
+            name = `Number.isInteger(self.end) ? 'Integer' : 'Float'`
+            raise ::TypeError, "can't iterate from #{name}"
+          end
+          next size
         end
+
         size
       end
     end
@@ -201,16 +239,14 @@ class ::Range
       let $begin = self.begin,
           $end = self.end;
 
-      // `Integer.try_convert` answers Ruby nil, which is a truthy JS object
-      if ($begin.$$is_number || $end.$$is_number ||
-          $is_a($begin, #{::Time}) || $is_a($end, #{::Time}) ||
-          #{::Integer.try_convert(@begin)} !== nil || #{::Integer.try_convert(@end)} !== nil) {
-        return self['$cover?'](val);
-      }
-
+      // String bounds walk the successor sequence (as String#upto does, but
+      // without the Enumerator and the Enumerable#any? on top of it),
+      // coercing the argument with to_str first
       if ($begin.$$is_string && $end.$$is_string) {
-        // walk the successor sequence, as String#upto does, but without the
-        // Enumerator and the Enumerable#any? on top of it
+        if (!val.$$is_string && $respond_to(val, '$to_str')) {
+          val = $coerce_to_or_raise(val, Opal.String, 'to_str');
+        }
+
         let $return = $thrower('return');
 
         try {
@@ -231,22 +267,77 @@ class ::Range
         return false;
       }
 
-      if ($begin.$$is_string || $end.$$is_string) {
-        let cmp;
-
-        if ($begin === nil) {
-          cmp = val['$<=>']($end);
-          return cmp !== nil && ($truthy(self.excl) ? cmp < 0 : cmp <= 0);
-        }
-
-        if ($end === nil) {
-          cmp = $begin['$<=>'](val);
-          return cmp !== nil && cmp <= 0;
-        }
+      // a Numeric or Time value is decided by comparison against the bounds;
+      // unbounded ends simply do not constrain
+      if ((val.$$is_number || $is_a(val, #{::Numeric}) || $is_a(val, #{::Time})) &&
+          ($begin === nil || $end === nil ||
+           $begin.$$is_number || $end.$$is_number ||
+           $is_a($begin, #{::Numeric}) || $is_a($end, #{::Numeric}) ||
+           $is_a($begin, #{::Time}) || $is_a($end, #{::Time}))) {
+        return self['$cover?'](val);
       }
 
-      // super: Enumerable#include?
+      // bounds that answer to_int (mspec's SpecVersion among them) or are
+      // Times are decided by comparison too
+      if (($begin !== nil || $end !== nil) &&
+          ($begin === nil || $respond_to($begin, '$to_int') || $is_a($begin, #{::Time})) &&
+          ($end === nil || $respond_to($end, '$to_int') || $is_a($end, #{::Time}))) {
+        return self['$cover?'](val);
+      }
+
+      // beginless/endless ranges of any other element kind cannot be decided
+      if ($begin === nil || $end === nil) {
+        #{::Kernel.raise ::TypeError, 'cannot determine inclusion in beginless/endless ranges'};
+      }
+
+      // bounded: the successor walk decides when the elements are iterable
+      // and CRuby raises when they are not
+      if (!($begin.$$is_number || $begin.$$is_string || $is_a($begin, #{::Numeric}) ||
+            $respond_to($begin, '$succ'))) {
+        #{::Kernel.raise ::TypeError, "can't iterate from #{`self.begin`.class}"};
+      }
+
+      // super: Enumerable#include? walks with each
       return $send2(self, $find_super(self, 'include?', self['$include?'], false, true), 'include?', [val], nil);
+    }
+  end
+
+  def overlap?(other)
+    unless `$is_a(other, #{::Range})`
+      # the message names the argument's type like CRuby's C check
+      name = if `other.$$is_number`
+               `Number.isInteger(other) ? 'Integer' : 'Float'`
+             else
+               other.class.name
+             end
+      ::Kernel.raise ::TypeError, "wrong argument type #{name} (expected Range)"
+    end
+
+    %x{
+      let b1 = self.begin, e1 = self.end, x1 = self.excl,
+          b2 = other.$begin(), e2 = other.$end(), x2 = other['$exclude_end?']();
+
+      function is_empty(b, e, x) {
+        if (b === nil || e === nil) return false;
+        let c = range_compare(b, e);
+        return c > 0 || (c === 0 && $truthy(x));
+      }
+
+      if (is_empty(b1, e1, x1) || is_empty(b2, e2, x2)) return false;
+
+      if (e2 !== nil && b1 !== nil) {
+        let c = range_compare(e2, b1);
+        if (c < 0) return false;
+        if (c === 0 && $truthy(x2)) return false;
+      }
+
+      if (b2 !== nil && e1 !== nil) {
+        let c = range_compare(b2, e1);
+        if (c > 0) return false;
+        if (c === 0 && $truthy(x1)) return false;
+      }
+
+      return true;
     }
   end
 
@@ -256,30 +347,154 @@ class ::Range
     to_a.last(n)
   end
 
-  # FIXME: currently hardcoded to assume range holds numerics
-  def max
+  def max(n = undefined, &block)
+    if `n !== undefined`
+      n = `$coerce_to_or_raise(n, Opal.Integer, "to_int")`
+      ::Kernel.raise ::ArgumentError, 'negative argument' if n < 0
+      return [] if n == 0
+      ::Kernel.raise ::RangeError, 'cannot get the maximum of endless range' if @end.nil?
+
+      if block
+        ::Kernel.raise ::RangeError, 'cannot get the maximum of beginless range' if @begin.nil?
+        return super(n, &block)
+      end
+
+      if `self.end.$$is_number && self.end % 1 === 0 && (self.begin === nil || (self.begin.$$is_number && self.begin % 1 === 0))`
+        top = @excl ? @end - 1 : @end
+        unless @begin.nil?
+          return [] if @begin > top
+          span = top - @begin + 1
+          n = span if span < n
+        end
+        return Array.new(n) { |i| top - i }
+      end
+
+      if `self.begin.$$is_string && self.end.$$is_string`
+        acc = []
+        @begin.upto(@end, @excl) do |str|
+          acc << str
+          acc.shift if `acc.length` > n
+        end
+        return acc.reverse
+      end
+
+      # Float/Time/Array boundaries: Enumerable#max over #each, which answers
+      # the TypeError CRuby raises for uniterable element classes
+      return super(n, &block)
+    end
+
     if @end.nil?
       ::Kernel.raise ::RangeError, 'cannot get the maximum of endless range'
-    elsif block_given?
-      super
-    elsif !@begin.nil? && (@begin > @end ||
-                           @excl && @begin == @end)
-      nil
+    end
+
+    if block
+      ::Kernel.raise ::RangeError, 'cannot get the maximum of beginless range' if @begin.nil?
+      return super(&block)
+    end
+
+    cmp = @begin.nil? ? -1 : @begin <=> @end
+
+    if @excl
+      # an empty exclusive range answers nil without iterating, for any
+      # element class (Ruby >= 4.0)
+      return nil if cmp && cmp >= 0
+      if `self.end.$$is_number && self.end % 1 === 0`
+        @end - 1
+      elsif `self.begin.$$is_string && self.end.$$is_string`
+        last = nil
+        @begin.upto(@end, true) { |str| last = str }
+        last
+      elsif `self.begin !== nil && $respond_to(self.begin, '$succ')`
+        # bounded iterable elements: the forward walk gives the last value
+        # (and raises the TypeError CRuby does for uniterable elements)
+        last = nil
+        each { |value| last = value }
+        last
+      else
+        ::Kernel.raise ::TypeError, 'cannot exclude non Integer end value'
+      end
     else
-      `#{@excl} ? #{@end} - 1 : #{@end}`
+      return nil if cmp && cmp > 0
+      @end
     end
   end
 
-  def min
+  def min(n = undefined, &block)
+    if `n !== undefined`
+      n = `$coerce_to_or_raise(n, Opal.Integer, "to_int")`
+      ::Kernel.raise ::ArgumentError, 'negative argument' if n < 0
+      return [] if n == 0
+      ::Kernel.raise ::RangeError, 'cannot get the minimum of beginless range' if @begin.nil?
+
+      if block
+        ::Kernel.raise ::RangeError, 'cannot get the minimum of endless range' if @end.nil?
+        return super(n, &block)
+      end
+
+      if `self.begin.$$is_number && self.begin % 1 === 0`
+        bottom = @begin
+        unless @end.nil?
+          top = @excl ? @end - 1 : @end
+          return [] if bottom > top
+          span = top - bottom + 1
+          n = span if span < n
+        end
+        return Array.new(n) { |i| bottom + i }
+      end
+
+      if `self.begin.$$is_string`
+        acc = []
+        if @end.nil?
+          str = @begin
+          while acc.length < n
+            acc << str
+            str = str.succ
+          end
+        else
+          @begin.upto(@end, @excl) do |str|
+            acc << str
+            break if acc.length >= n
+          end
+        end
+        return acc
+      end
+
+      if @end.nil?
+        ::Kernel.raise ::TypeError, "can't iterate from #{@begin.class}"
+      end
+      return super(n, &block)
+    end
+
     if @begin.nil?
       ::Kernel.raise ::RangeError, 'cannot get the minimum of beginless range'
-    elsif block_given?
-      super
-    elsif !@end.nil? && (@begin > @end ||
-                         @excl && @begin == @end)
+    end
+
+    if block
+      ::Kernel.raise ::RangeError, 'cannot get the minimum of endless range' if @end.nil?
+      return super(&block)
+    end
+
+    cmp = @end.nil? ? -1 : @begin <=> @end
+
+    # an exclusive range with equal bounds is empty for any element class
+    if @excl && cmp == 0
       nil
     else
+      return nil if cmp && cmp > 0
       @begin
+    end
+  end
+
+  def minmax(n = undefined, &block)
+    if `n !== undefined`
+      [min(n), max(n)]
+    elsif block
+      if @begin.nil? || @end.nil?
+        ::Kernel.raise ::RangeError, 'cannot iterate an unbounded range with a block'
+      end
+      super(&block)
+    else
+      [min, max]
     end
   end
 
@@ -287,37 +502,46 @@ class ::Range
     %x{
       var b = this.begin, e = this.end;
 
-      // If begin is Numeric
-      if (#{::Numeric === `b`}) {
-        // If end is Numeric
-        if (#{::Numeric === `e`}) {
-          // Calculating size based on whether range is exclusive or inclusive
+      if (b !== nil && e !== nil) {
+        if (b.$$is_number && e.$$is_number) {
+          // Ruby >= 3.4 sizes ranges by walking them, so only an Integer
+          // start has an arithmetic size; a Float or Infinity start raises
+          if (!Number.isFinite(b) || b % 1 !== 0) {
+            $raise(Opal.TypeError, "can't iterate from Float");
+          }
+          if (e === Infinity) return Infinity;
+
           var size = #{`e` - `b`};
-          if (size < 0) {
-            return 0;
+          if (!Number.isFinite(e) || e % 1 !== 0) {
+            // a Float end spans partially between the integers
+            if (size < 0) return 0;
+            return this.excl ? Math.ceil(size) : Math.floor(size + 1);
           }
-          if (!this.excl) {
-            size += 1;
-          }
-          return (#{::Float === `b`} || #{::Float === `e`}) ? Math.floor(size) : size;
+          if (size < 0) return 0;
+          return this.excl ? size : size + 1;
         }
-        // If end is nil
-        else if (e === nil) {
-          return Infinity;
-        }
-      }
-      // If begin is nil
-      else if (b === nil) {
-        // If end is Numeric
-        if (#{::Numeric === `e`}) {
-          return Infinity;
-        }
+
+        // non-Numeric bounds have no arithmetic size
+        return nil;
       }
 
-      // If neither begin nor end is Numeric
-      return nil;
+      if (b === nil) {
+        // beginless ranges (nil..nil included) cannot size the reverse walk
+        $raise(Opal.TypeError, "can't iterate from NilClass");
+      }
+
+      // endless: an Integer start walks forever, a succ-able start has an
+      // unknown size, anything else cannot start walking at all
+      if (b.$$is_number) {
+        if (Number.isFinite(b) && b % 1 === 0) return Infinity;
+        $raise(Opal.TypeError, "can't iterate from Float");
+      }
+
+      if ($respond_to(b, '$succ')) return nil;
+      $raise(Opal.TypeError, "can't iterate from " + $range_value_name(b));
     }
   end
+
 
   def step(n = undefined)
     %x{
@@ -461,14 +685,17 @@ class ::Range
   end
 
   def bsearch(&block)
+    # a range whose bounds are neither Numeric nor nil raises even before
+    # handing back an Enumerator; nil bounds keep the Enumerator path
+    unless (`self.begin === nil || self.begin.$$is_number`) &&
+           (`self.end === nil || self.end.$$is_number`)
+      ::Kernel.raise ::TypeError, "can't do binary search for #{@begin.class}"
+    end
+
     return enum_for(:bsearch) unless block_given?
 
     if `is_infinite(self) && (self.begin.$$is_number || self.end.$$is_number)`
       ::Kernel.raise ::NotImplementedError, "Can't #bsearch an infinite range"
-    end
-
-    unless `self.begin.$$is_number && self.end.$$is_number`
-      ::Kernel.raise ::TypeError, "can't do binary search for #{@begin.class}"
     end
 
     to_a.bsearch(&block)
@@ -508,5 +735,6 @@ class ::Range
   end
 
   alias == eql?
+  alias entries to_a
   alias member? include?
 end

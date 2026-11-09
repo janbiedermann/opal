@@ -1,5 +1,14 @@
 # backtick_javascript: true
 
+%x{
+  // an alias wraps its original body; two methods are the same method when
+  // their original bodies are the same function
+  function resolve_method_body(body) {
+    while (body.$$alias_of) body = body.$$alias_of;
+    return body;
+  }
+}
+
 class ::Method
   attr_reader :owner, :receiver, :name
 
@@ -48,6 +57,15 @@ class ::Method
 
   def unbind
     ::UnboundMethod.new(@receiver.class, @owner, @method, @name)
+  end
+
+  def ==(other)
+    return false unless ::Method === other
+
+    # same receiver object, same defining module or class, and the same
+    # original definition (aliases included)
+    receiver.equal?(other.receiver) && owner == other.owner &&
+      `resolve_method_body(#{@method}) === resolve_method_body(#{other.instance_variable_get(:@method)})`
   end
 
   def to_proc
@@ -109,6 +127,14 @@ class ::UnboundMethod
 
   def bind_call(object, *args, &block)
     bind(object).call(*args, &block)
+  end
+
+  def ==(other)
+    return false unless ::UnboundMethod === other
+
+    # defined in the same class or module from the same original definition
+    source == other.source && owner == other.owner &&
+      `resolve_method_body(#{@method}) === resolve_method_body(#{other.instance_variable_get(:@method)})`
   end
 
   def inspect

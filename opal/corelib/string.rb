@@ -525,6 +525,33 @@ class ::String < `String`
       return null;
     }
 
+    // Ruby 4.0: String#strip and friends take character selectors like
+    // String#delete's sets, and remove the matching leading and trailing
+    // characters.
+    function strip_with_selectors(self, sets, leading, trailing) {
+      // CRuby first checks every selector's encoding against the receiver
+      // and refuses an incompatible one.
+      for (let i = 0, length = sets.length; i < length; i++) {
+        sets[i] = $coerce_to(sets[i], Opal.String, 'to_str');
+        if (self.encoding !== sets[i].encoding &&
+            #{::Encoding}['$compatible?'](self, sets[i]) === nil) {
+          let message = 'incompatible character encodings: ' +
+            self.encoding.name + ' and ' + sets[i].encoding.name;
+          #{::Kernel.raise ::Encoding::CompatibilityError, `message`};
+        }
+      }
+
+      let char_class = char_class_from_char_sets(sets);
+      if (char_class === null) return self;
+
+      const string = self.valueOf();
+      if (leading && trailing)
+        return box_string(string.replace(new RegExp('^(?:' + char_class + ')+|(?:' + char_class + ')+$', 'gu'), ''), self.encoding);
+      if (leading)
+        return box_string(string.replace(new RegExp('^(?:' + char_class + ')+', 'gu'), ''), self.encoding);
+      return box_string(string.replace(new RegExp('(?:' + char_class + ')+$', 'gu'), ''), self.encoding);
+    }
+
     function slice_by_string(string, index, length) {
       if (length != null) #{::Kernel.raise ::TypeError};
       if (find_index_of(string, index) === -1) return nil;
@@ -898,9 +925,10 @@ class ::String < `String`
   # append_as_bytes - not supported, mutates string
 
   def ascii_only?
-    # non-ASCII-compatible encoding must return false
+    # a non-ASCII-compatible or dummy encoding never reports ASCII-only
     %x{
-      if (!self.encoding?.ascii) return false;
+      var enc = self.encoding;
+      if (!(enc && enc.ascii && !enc.dummy)) return false;
       return /^[\x00-\x7F]*$/.test(self.valueOf());
     }
   end
@@ -1950,12 +1978,16 @@ class ::String < `String`
     `$str(self.valueOf() + padding(padstr, width - l), self.encoding)`
   end
 
-  def lstrip
+  def lstrip(*sets)
     %x{
-      const string = self.valueOf();
-      let start = 0;
-      while (start < string.length && is_strippable(string.charCodeAt(start))) start++;
-      return box_string(string.slice(start), self.encoding);
+      if (sets.length === 0) {
+        const string = self.valueOf();
+        let start = 0;
+        while (start < string.length && is_strippable(string.charCodeAt(start))) start++;
+        return box_string(string.slice(start), self.encoding);
+      }
+
+      return strip_with_selectors(self, sets, true, false);
     }
   end
 
@@ -2272,12 +2304,16 @@ class ::String < `String`
     }
   end
 
-  def rstrip
+  def rstrip(*sets)
     %x{
-      const string = self.valueOf();
-      let last = string.length;
-      while (last > 0 && is_strippable(string.charCodeAt(last - 1))) last--;
-      return box_string(string.slice(0, last), self.encoding);
+      if (sets.length === 0) {
+        const string = self.valueOf();
+        let last = string.length;
+        while (last > 0 && is_strippable(string.charCodeAt(last - 1))) last--;
+        return box_string(string.slice(0, last), self.encoding);
+      }
+
+      return strip_with_selectors(self, sets, false, true);
     }
   end
 
@@ -2535,13 +2571,17 @@ class ::String < `String`
     }
   end
 
-  def strip
+  def strip(*sets)
     %x{
-      const string = self.valueOf();
-      let start = 0, last = string.length;
-      while (start < last && is_strippable(string.charCodeAt(start))) start++;
-      while (last > start && is_strippable(string.charCodeAt(last - 1))) last--;
-      return box_string(string.slice(start, last), self.encoding);
+      if (sets.length === 0) {
+        const string = self.valueOf();
+        let start = 0, last = string.length;
+        while (start < last && is_strippable(string.charCodeAt(start))) start++;
+        while (last > start && is_strippable(string.charCodeAt(last - 1))) last--;
+        return box_string(string.slice(start, last), self.encoding);
+      }
+
+      return strip_with_selectors(self, sets, true, true);
     }
   end
 
@@ -3169,10 +3209,15 @@ class ::String < `String`
         }
       } else {
         let s_l;
-        while (str_l <= stop_l && s <= stop) {
+        // CRuby's str_upto: only a same-length lexicographic comparison can stop
+        // the walk; a shorter current string always continues ('b' is emitted
+        // before 'aa' for 'a'..'aa')
+        while (str_l <= stop_l) {
+          if (str_l === stop_l && s > stop) break;
           if (excl && s == stop) break;
 
           block(s);
+          if (s == stop) break;
 
           s_l = s.length;
           s = s.$next();

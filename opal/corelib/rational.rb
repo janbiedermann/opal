@@ -351,43 +351,19 @@ class ::Rational < ::Numeric
     end
   end
 
+  # String#to_r's conversion: Opal.kernel_to_r parses the exact-decimal
+  # number prefix as CRuby's String#to_r does (a binary Float round-trip
+  # here answers 3.33 as 1874623344892969/562949953421312, not 333/100).
   def self.from_string(string)
     %x{
-      var str = string.trimLeft(),
-          re = /^[+-]?[\d_]+(\.[\d_]+)?/,
-          match = str.match(re),
-          numerator, denominator;
+      var value = Opal.kernel_to_r(string);
 
-      function isFloat() {
-        return re.test(str);
-      }
+      if (value !== null && value.$$kernel_zde)
+        #{::Kernel.raise ::ZeroDivisionError, 'divided by 0'}; // "1/0".to_r raises, as CRuby's
 
-      function cutFloat() {
-        var match = str.match(re);
-        var number = match[0];
-        str = str.slice(number.length);
-        return number.replaceAll('_', '');
-      }
-
-      if (isFloat()) {
-        numerator = parseFloat(cutFloat());
-
-        if (str[0] === '/') {
-          // rational real part
-          str = str.slice(1);
-
-          if (isFloat()) {
-            denominator = parseFloat(cutFloat());
-            return #{::Kernel.Rational(`numerator`, `denominator`)};
-          } else {
-            return #{::Kernel.Rational(`numerator`, 1)};
-          }
-        } else {
-          return #{::Kernel.Rational(`numerator`, 1)};
-        }
-      } else {
-        return #{::Kernel.Rational(0, 1)};
-      }
+      if (value === null) return #{::Kernel.Rational(0, 1)};
+      if (typeof value === 'number') return #{::Kernel.Rational(`value`)};
+      return value;
     }
   end
 

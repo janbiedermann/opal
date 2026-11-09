@@ -350,3 +350,203 @@ class ::Numeric
   alias phase arg
   alias rectangular rect
 end
+
+%x{
+  // Strict numeric string parsers for Kernel#Complex and Kernel#Rational,
+  // mirroring CRuby's parse_numeric as the kernels apply it: an optional
+  // blank around a core that itself holds no blanks (CRuby rejects
+  // "1 + 2i", "3 / 4", "0b11"), decimal-only digits with single internal
+  // underscores, an optional attached n/d fraction whose denominator
+  // carries no sign, the i/I/j/J imaginary unit and the m@a polar form.
+  // A failed parse answers nil; the ZeroDivisionError of "1/0" is raised
+  // while building the value, as in CRuby.
+  var kernel_number_ws = /[ \t\n\v\f\r]/;
+
+  function kernel_number_parser(str, lenient) {
+    // boxed strings are new String(...) wrappers, so content is read with
+    // valueOf; String(...) covers both shapes
+    var s = typeof str === 'string' ? str : str.valueOf(),
+        n = s.length;
+    var p = 0;
+
+    function skip_ws() {
+      while (p < n && kernel_number_ws.test(s.charAt(p))) p++;
+    }
+
+    // digits with single internal underscores: "1_2" ok, "_1", "1_", "1__2" not;
+    // a lenient (String#to_r style) parse stops at the bad underscore and
+    // keeps the digits it already has, as CRuby's String#to_r does
+    function digits() {
+      var out = '', start = p, last_us = true;
+      while (p < n) {
+        var c = s.charAt(p);
+        if (c === '_') {
+          if (last_us) {
+            if (lenient && out !== '') return out;
+            p = start;
+            return null;
+          }
+          last_us = true; p++; continue;
+        }
+        if (c >= '0' && c <= '9') { out += c; last_us = false; p++; continue; }
+        break;
+      }
+      if (out === '' || last_us) {
+        if (lenient && out !== '') return out;
+        p = start;
+        return null;
+      }
+      return out;
+    }
+
+    // [+|-] digits [. digits] [eE [+-] digits], an attached /n/d fraction;
+    // exact decimals answer Rational values when rational_exact is set
+    // (Kernel#Rational needs 0.52 as 13/25), Floats otherwise.
+    function number(rational_exact, allow_slash, allow_sign) {
+      var start = p, sign = 1;
+      if (allow_sign) {
+        if (s.charAt(p) === '+') p++;
+        else if (s.charAt(p) === '-') { sign = -1; p++; }
+      }
+      var ip = digits(), fp = null, exp = null;
+      if (s.charAt(p) === '.' && s.charAt(p + 1) >= '0' && s.charAt(p + 1) <= '9') {
+        p++;
+        fp = digits();
+        if (fp === null) { p = start; return null; }
+      }
+      if (ip === null && fp === null) { p = start; return null; } // a bare sign or ".x"
+      if (s.charAt(p) === 'e' || s.charAt(p) === 'E') {
+        var se = p;
+        p++;
+        var esign = 1;
+        if (s.charAt(p) === '+') p++;
+        else if (s.charAt(p) === '-') { esign = -1; p++; }
+        var ed = digits();
+        if (ed === null) p = se;
+        else exp = esign * parseInt(ed, 10);
+      }
+      var value;
+      if (rational_exact && (fp !== null || exp !== null)) {
+        var num = parseInt((ip === null ? '' : ip) + (fp === null ? '' : fp), 10) * sign,
+            den = fp === null ? 1 : Math.pow(10, fp.length);
+        if (exp !== null) {
+          if (exp >= 0) num *= Math.pow(10, exp);
+          else den *= Math.pow(10, -exp);
+        }
+        if (num === 0) num = 0; // JS -0 from a "-0" sign, which CRuby drops
+        value = #{::Kernel.Rational(`num`, `den`)};
+      } else if (fp !== null || exp !== null) {
+        value = sign * parseFloat((ip === null ? '' : ip) + (fp === null ? '' : '.' + fp) + (exp === null ? '' : 'e' + exp));
+      } else {
+        value = sign * parseInt(ip, 10);
+        if (value === 0) value = 0; // JS -0 from a "-0" sign, which CRuby drops
+      }
+      if (allow_slash && s.charAt(p) === '/') {
+        p++;
+        var den_c = number(true, false, false);
+        if (den_c === null) return null;
+        if (den_c !== nil && den_c.$$kernel_zde) return den_c;
+        if (den_c['$=='](0)) return kernel_zero_division();
+        value = #{::Kernel.Rational(`value`, `den_c`)};
+      }
+      return value;
+    }
+
+    return { skip_ws: skip_ws, number: number,
+            char: function (back) { return s.charAt(p + (back || 0)); },
+            eat: function (count) { p += count; },
+            eat_ws_and_check_end: function () { skip_ws(); return p === n; } };
+  }
+
+  function kernel_imaginary_unit(c) {
+    return c === 'i' || c === 'I' || c === 'j' || c === 'J';
+  }
+
+  // A slash denominator of zero fails while the value is being built, as
+  // CRuby's parse_numeric does: the parser answers this marker and the
+  // kernels turn it into the ZeroDivisionError ("1/0b2" divides 1 by the
+  // parsed 0 before the trailing "b2" is even looked at).
+  function kernel_zero_division() {
+    return { $$kernel_zde: true };
+  }
+
+  Opal.kernel_parse_complex = function (str, lenient) {
+    var k = kernel_number_parser(str, lenient);
+
+    k.skip_ws();
+    var real = k.number(false, true, true), result;
+
+    if (real !== null && real.$$kernel_zde) return real;
+    if (real === null) {
+      // a bare imaginary: [+-]? i
+      if (k.char() === '+' || k.char() === '-') k.eat(1);
+      var sign = k.char(-1) === '-' ? -1 : 1;
+      if (!kernel_imaginary_unit(k.char())) return nil;
+      k.eat(1);
+      result = #{::Complex.new(0, `sign`)};
+    } else if (kernel_imaginary_unit(k.char())) {
+      // "7i" is the imaginary unit times the number
+      k.eat(1);
+      result = #{::Complex.new(0, `real`)};
+    } else if (k.char() === '@') {
+      // polar m@a, both sides attached; a missing theta only falls back to
+      // the modulus in the lenient String#to_c shape ("79@" => 79+0i)
+      k.eat(1);
+      var theta = k.number(false, false, true);
+      if (theta !== null && theta.$$kernel_zde) return theta;
+      if (theta === null) {
+        if (!lenient) return nil;
+        result = real;
+      } else {
+        result = #{::Complex.polar(`real`, `theta`)};
+      }
+    } else if (k.char() === '+' || k.char() === '-') {
+      // the imaginary tail: [+-] n [n/d] i, or a bare [+-] i ("79+i").
+      // The sign stays with the number: "-2/3" parses attached as -2/3, so
+      // the value is never negated in JavaScript (Rational values are boxed
+      // objects and a JS unary minus over one answers NaN).
+      var sign2 = k.char() === '-' ? -1 : 1;
+      k.eat(1);
+      var imag = k.number(false, true, false);
+      if (imag !== null && imag.$$kernel_zde) return imag;
+      if (imag !== null && kernel_imaginary_unit(k.char())) {
+        k.eat(1);
+        result = #{::Complex.new(`real`, `sign2 === -1 ? imag['$-@']() : imag`)};
+      } else if (imag === null && kernel_imaginary_unit(k.char())) {
+        // "79+i": a sign and a unit with no number (number() rewound to
+        // just after the sign it consumed)
+        k.eat(1);
+        result = #{::Complex.new(`real`, `sign2`)};
+      } else if (lenient) {
+        // "1+2"/"1-" keep the real part and drop the tail ("1+2".to_c is
+        // (1+0i)); the strict Kernel#Complex rejects it instead
+        result = real;
+      } else {
+        return nil;
+      }
+    } else {
+      result = real;
+    }
+
+    if (!lenient && !k.eat_ws_and_check_end()) return nil;
+    return result;
+  };
+
+  Opal.kernel_parse_rational = function (str) {
+    var k = kernel_number_parser(str);
+    k.skip_ws();
+    var value = k.number(true, true, true);
+    if (value !== null && value.$$kernel_zde) return value;
+    if (value === null) return nil;
+    if (!k.eat_ws_and_check_end()) return nil;
+    return value;
+  };
+
+  // String#to_r's shape: an exact-decimal number prefix with no full-string
+  // check; answers null when nothing numeric starts the string
+  Opal.kernel_to_r = function (str) {
+    var k = kernel_number_parser(str, true);
+    k.skip_ws();
+    return k.number(true, true, true);
+  };
+}

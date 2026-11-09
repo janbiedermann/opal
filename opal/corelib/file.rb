@@ -1234,6 +1234,11 @@ class ::File < ::IO
         # Sets the access and modification times of each named file to the first two arguments.
         # If a file is a symlink, this method acts upon the link itself as opposed to its referent
         %x{
+          if (atime === nil || mtime === nil) {
+            let t = #{::Time}.$now();
+            if (atime === nil) atime = t;
+            if (mtime === nil) mtime = t;
+          }
           for (let file_name of file_names) {
             file_name = coerce_to_path(file_name);
             $platform.file_lutime(file_name.toString(), atime, mtime);

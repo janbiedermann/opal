@@ -347,8 +347,13 @@ class ::Struct
       `inspect_stack` << __id__
       pushed = true
 
-      if ::Struct === self && self.class.name
-        result += "#{self.class} "
+      # CRuby spells the class name from the class's stored path, never
+      # through #name (the specs override it), and answers NULL for names
+      # starting with '#' (a struct nested in an anonymous class/module).
+      # Opal.Module.$name.call bypasses the method override the same way.
+      class_name = `Opal.Module.$name.call(self.$$class)`
+      if ::Struct === self && class_name && !class_name.start_with?('#')
+        result += "#{class_name} "
       end
 
       result += `inspect_pairs(self)`.join ', '
