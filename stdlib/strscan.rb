@@ -13,28 +13,41 @@ class StringScanner
   attr_reader :string, :matched
 
   def initialize(string, fixed_anchor: false)
-    # CRuby's strscan counts bytes: pos, peek, rest_size, skip, match?,
-    # exist?, scan_full and search_full all answer bytes. The regex engine
-    # here works on JavaScript strings, so the scan pointer is kept as a
-    # character index (@pos) plus a byte offset inside that character
-    # (@mid, only pos=/scan_byte style calls land mid-character), with
-    # @pos_bytes the authoritative byte offset. @s is the primitive string
-    # the engine works on (@string stays the object the reader answers, a
-    # String subclass instance included). @match is the last match record:
-    # a JS exec result array (named groups in .groups) or [text] for the
-    # byte/character scans; nil answers "no current match". @mstart is
-    # where that match began (pre_match/post_match read it), @prev_* the
-    # position before the last operation, the record unscan rewinds to and
-    # every failed or clearing operation drops.
+    # CRuby's strscan counts bytes and characters: pos, peek, rest_size,
+    # skip, match?, exist?, scan_full and search_full all answer bytes,
+    # and charpos counts characters plus the in-character byte offset
+    # a byte-wise pos= / scan_byte left behind. The regex engine here
+    # works on JavaScript strings, where an offset counts UTF-16 units:
+    # 𠀀 (U+20000) is 4 UTF-8 bytes, 2 units and 1 Ruby character, so
+    # the scan pointer is kept in three coordinates: @pos the character
+    # (code point) index of the current character, @u its UTF-16 unit
+    # offset in @s (what the engine slices and anchors on) and
+    # @pos_bytes the authoritative byte offset, with @mid the byte
+    # offset inside the current character (only pos=/scan_byte style
+    # calls land mid-character). @s_length and @s_bytesize cache the
+    # Ruby #length/#bytesize of @s for the eos?/rest/peek/terminate
+    # hot paths (@s is a primitive string, so only initialize/string=/
+    # << change it). @s is the primitive string the engine works on
+    # (@string stays the object the reader answers, a String subclass
+    # instance included). @match is the last match record: a JS exec
+    # result array (named groups in .groups) or [text] for the byte/
+    # character scans; nil answers "no current match". @mstart is where
+    # that match began in units (pre_match/post_match slice it),
+    # @prev_* the position before the last operation, the record unscan
+    # rewinds to and every failed or clearing operation drops.
     @string       = coerced = `$coerce_to_or_raise(string, Opal.String, "to_str")`
     @s            = `typeof #{coerced} === 'object' ? #{coerced}['$to_s']() : #{coerced}`
+    @s_length     = @s.length
+    @s_bytesize   = @s.bytesize
     @pos          = 0
+    @u            = 0
     @mid          = 0
     @pos_bytes    = 0
     @matched      = nil
     @match        = nil
     @mstart       = nil
     @prev_pos     = nil
+    @prev_u       = nil
     @prev_mid     = nil
     @prev_bytes   = nil
     @fixed_anchor = !!fixed_anchor
@@ -45,7 +58,7 @@ class StringScanner
   end
 
   def beginning_of_line?
-    `#{@pos} === 0 || #{@s}.charAt(#{@pos} - 1) === "\n"`
+    `#{@u} === 0 || #{@s}.charCodeAt(#{@u} - 1) === 10`
   end
 
   def pos
@@ -55,39 +68,58 @@ class StringScanner
   alias pointer pos
 
   def charpos
-    @pos
+    @pos + @mid
   end
 
   def pos=(newpos)
     newpos = `$coerce_to_or_raise(newpos, Opal.Integer, "to_int")`
-    total  = @s.bytesize
+    total  = @s_bytesize
     newpos += total if newpos < 0
     raise(::RangeError, 'argument out of range') if newpos < 0 || newpos > total
 
-    i   = 0
-    acc = 0
-    while `acc < newpos`
-      cs = @s[i].bytesize
-      break if `acc + cs > newpos`
-      acc += cs
-      i   += 1
-    end
-    @pos       = i
-    @mid       = newpos - acc
-    @pos_bytes = newpos
+    # walk whole code points counting UTF-8 bytes, landing mid-character
+    # when the offset falls inside one (CRuby's byte-based seek)
+    %x{
+      var s = #{@s}, i = 0, c = 0, acc = 0, cp, bl;
+      while (acc < newpos) {
+        cp = s.codePointAt(i);
+        bl = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp > 0xffff ? 4 : 3;
+        if (acc + bl > newpos) break;
+        acc += bl;
+        i   += bl === 4 ? 2 : 1;
+        c++;
+      }
+      self.pos       = c;
+      self.u         = i;
+      self.mid       = newpos - acc;
+      self.pos_bytes = newpos;
+    }
     newpos
   end
 
   alias pointer= pos=
 
+  # not a method of strscan 3.1.6 (CRuby answers NoMethodError for it),
+  # kept as the documented extension newer strscan releases gained: it
+  # jumps to a code point boundary, counting characters not units
   def charpos=(newpos)
     newpos = `$coerce_to_or_raise(newpos, Opal.Integer, "to_int")`
-    total  = `#{@s}.length`
+    total  = @s_length
     newpos += total if newpos < 0
     raise(::RangeError, 'argument out of range') if newpos < 0 || newpos > total
-    @pos       = newpos
-    @mid       = 0
-    @pos_bytes = @s.slice(0, newpos).bytesize
+
+    %x{
+      var s = #{@s}, i = 0, b = 0, cp;
+      for (var c = 0; c < newpos; c++) {
+        cp = s.codePointAt(i);
+        b += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp > 0xffff ? 4 : 3;
+        i += cp > 0xffff ? 2 : 1;
+      }
+      self.pos       = newpos;
+      self.u         = i;
+      self.mid       = 0;
+      self.pos_bytes = b;
+    }
     newpos
   end
 
@@ -98,6 +130,8 @@ class StringScanner
   def string=(newstring)
     @string = newstring = `$coerce_to_or_raise(newstring, Opal.String, "to_str")`
     @s      = `typeof #{newstring} === 'object' ? #{newstring}['$to_s']() : #{newstring}`
+    @s_length   = @s.length
+    @s_bytesize = @s.bytesize
     reset
     @string
   end
@@ -106,54 +140,52 @@ class StringScanner
     result = anchored_match(pattern)
     return scan_failed if result.nil?
 
-    len  = `result[0].length`
-    span = byte_span(@pos, @mid, len)
-    note_match(result, `result[0]`)
-    advance(@pos + len, 0, @pos_bytes + span)
+    text = `result[0]`
+    note_match(result, text)
+    advance(@pos + char_count(text), @u + `text.length`, 0,
+      @pos_bytes + text.bytesize - @mid)
 
-    `result[0]`
+    text
   end
 
   def scan_full(pattern, advance_p, convert_to_str_p)
     result = anchored_match(pattern)
     return scan_failed if result.nil?
 
-    len  = `result[0].length`
-    span = byte_span(@pos, @mid, len)
-    note_match(result, `result[0]`)
+    text = `result[0]`
+    span = text.bytesize - @mid
+    note_match(result, text)
     if `!!#{advance_p}`
-      advance(@pos + len, 0, @pos_bytes + span)
+      advance(@pos + char_count(text), @u + `text.length`, 0, @pos_bytes + span)
     end
 
-    `#{convert_to_str_p}` ? `result[0]` : span
+    `#{convert_to_str_p}` ? text : span
   end
 
   def scan_until(pattern)
     result = search_match(pattern)
     return scan_failed if result.nil?
 
-    consumed = `result.index + result[0].length`
-    span     = byte_span(@pos, @mid, consumed)
-    advanced = @s.slice(@pos, consumed)
-    note_match(result, `result[0]`, @pos + `result.index`)
-    advance(@pos + consumed, 0, @pos_bytes + span)
+    text = `#{@s}.slice(#{@u}, #{@u} + result.index + result[0].length)`
+    span = text.bytesize - @mid
+    note_match(result, `result[0]`, @u + `result.index`)
+    advance(@pos + char_count(text), @u + `text.length`, 0, @pos_bytes + span)
 
-    advanced
+    text
   end
 
   def search_full(pattern, advance_p, convert_to_str_p)
     result = search_match(pattern)
     return scan_failed if result.nil?
 
-    consumed = `result.index + result[0].length`
-    span     = byte_span(@pos, @mid, consumed)
-    start    = @pos
-    note_match(result, `result[0]`, @pos + `result.index`)
+    text = `#{@s}.slice(#{@u}, #{@u} + result.index + result[0].length)`
+    span = text.bytesize - @mid
+    note_match(result, `result[0]`, @u + `result.index`)
     if `!!#{advance_p}`
-      advance(@pos + consumed, 0, @pos_bytes + span)
+      advance(@pos + char_count(text), @u + `text.length`, 0, @pos_bytes + span)
     end
 
-    `#{convert_to_str_p}` ? @s.slice(start, consumed) : span
+    `#{convert_to_str_p}` ? text : span
   end
 
   def check(pattern)
@@ -169,20 +201,20 @@ class StringScanner
     result = search_match(pattern)
     return scan_failed if result.nil?
 
-    consumed = `result.index + result[0].length`
-    note_match(result, `result[0]`, @pos + `result.index`)
+    text = `#{@s}.slice(#{@u}, #{@u} + result.index + result[0].length)`
+    note_match(result, `result[0]`, @u + `result.index`)
 
-    @s.slice(@pos, consumed)
+    text
   end
 
   def skip(pattern)
     result = anchored_match(pattern)
     return scan_failed if result.nil?
 
-    len  = `result[0].length`
-    span = byte_span(@pos, @mid, len)
-    note_match(result, `result[0]`)
-    advance(@pos + len, 0, @pos_bytes + span)
+    text = `result[0]`
+    span = text.bytesize - @mid
+    note_match(result, text)
+    advance(@pos + char_count(text), @u + `text.length`, 0, @pos_bytes + span)
 
     span
   end
@@ -191,10 +223,10 @@ class StringScanner
     result = search_match(pattern)
     return scan_failed if result.nil?
 
-    consumed = `result.index + result[0].length`
-    span     = byte_span(@pos, @mid, consumed)
-    note_match(result, `result[0]`, @pos + `result.index`)
-    advance(@pos + consumed, 0, @pos_bytes + span)
+    text = `#{@s}.slice(#{@u}, #{@u} + result.index + result[0].length)`
+    span = text.bytesize - @mid
+    note_match(result, `result[0]`, @u + `result.index`)
+    advance(@pos + char_count(text), @u + `text.length`, 0, @pos_bytes + span)
 
     span
   end
@@ -203,27 +235,28 @@ class StringScanner
     result = anchored_match(pattern)
     return scan_failed if result.nil?
 
-    span = byte_span(@pos, @mid, `result[0].length`)
-    note_match(result, `result[0]`)
+    text = `result[0]`
+    note_match(result, text)
 
-    span
+    text.bytesize - @mid
   end
 
   def exist?(pattern)
     # since strscan 3.1.1 a String pattern is searched as a plain substring
     if pattern.is_a?(::String)
-      idx = `#{@s}.indexOf(#{pattern}, #{@pos})`
+      ptext = `String(#{pattern})`
+      idx   = `#{@s}.indexOf(#{ptext}, #{@u})`
       return scan_failed if `idx < 0`
-      span = byte_span(@pos, @mid, `idx + #{pattern}.length - #{@pos}`)
-      note_match(`[#{pattern}]`, pattern, idx)
-      span
+      found = `#{@s}.slice(#{@u}, idx + #{ptext}.length)`
+      note_match(`[#{ptext}]`, ptext, idx)
+      found.bytesize - @mid
     else
       result = search_match(pattern)
       return scan_failed if result.nil?
 
-      span = byte_span(@pos, @mid, `result.index + result[0].length`)
-      note_match(result, `result[0]`, @pos + `result.index`)
-      span
+      found = `#{@s}.slice(#{@u}, #{@u} + result.index + result[0].length)`
+      note_match(result, `result[0]`, @u + `result.index`)
+      found.bytesize - @mid
     end
   end
 
@@ -234,19 +267,20 @@ class StringScanner
 
     # bytes from the scan pointer, whole characters only: a cut inside a
     # multi-byte character cannot be represented by a JavaScript string
-    # (the pointer mid-character keeps the character intact here)
-    out = ''
-    rem = length + @mid
-    i   = @pos
-    while `rem > 0 && i < #{@s}.length`
-      ch = @s[i]
-      cs = ch.bytesize
-      break if `cs > rem`
-      out += ch
-      rem -= cs
-      i   += 1
-    end
-    out
+    # (CRuby answers raw partial bytes there; the pointer mid-character
+    # keeps the character intact here)
+    %x{
+      var rem = #{length} + #{@mid}, i = #{@u}, s = #{@s}, out = '', cp, bl;
+      while (rem > 0 && i < s.length) {
+        cp = s.codePointAt(i);
+        bl = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp > 0xffff ? 4 : 3;
+        if (bl > rem) break;
+        out += s.slice(i, i + (bl === 4 ? 2 : 1));
+        rem -= bl;
+        i   += bl === 4 ? 2 : 1;
+      }
+      return out;
+    }
   end
 
   def peek_byte
@@ -283,7 +317,7 @@ class StringScanner
 
     span = ch.bytesize - @mid
     note_match(`[#{ch}]`, ch)
-    advance(@pos + 1, 0, @pos_bytes + span)
+    advance(@pos + 1, @u + `ch.length`, 0, @pos_bytes + span)
 
     ch
   end
@@ -345,7 +379,8 @@ class StringScanner
 
   def size
     return nil if @match.nil?
-    `#{@match}.length - 1`
+    # CRuby's count includes the whole-match group, like MatchData#size
+    `#{@match}.length`
   end
 
   def matched_size
@@ -359,7 +394,7 @@ class StringScanner
 
   def pre_match
     return nil if @matched.nil?
-    @s.slice(0, @mstart)
+    `#{@s}.slice(0, #{@mstart})`
   end
 
   def post_match
@@ -369,12 +404,14 @@ class StringScanner
 
   def reset
     @pos        = 0
+    @u          = 0
     @mid        = 0
     @pos_bytes  = 0
     @matched    = nil
     @match      = nil
     @mstart     = nil
     @prev_pos   = nil
+    @prev_u     = nil
     @prev_mid   = nil
     @prev_bytes = nil
     self
@@ -382,21 +419,20 @@ class StringScanner
 
   def rest
     return '' if eos?
-    `#{@s}.slice(#{@pos})`
+    `#{@s}.slice(#{@u})`
   end
 
   def rest?
-    @pos_bytes < @s.bytesize
+    @pos_bytes < @s_bytesize
   end
 
   def rest_size
-    total = @s.bytesize
-    return 0 if @pos_bytes >= total
-    total - @pos_bytes
+    return 0 if @pos_bytes >= @s_bytesize
+    @s_bytesize - @pos_bytes
   end
 
   def eos?
-    @pos_bytes >= @s.bytesize
+    @pos_bytes >= @s_bytesize
   end
 
   def terminate
@@ -404,11 +440,13 @@ class StringScanner
     @matched    = nil
     @mstart     = nil
     @prev_pos   = nil
+    @prev_u     = nil
     @prev_mid   = nil
     @prev_bytes = nil
-    @pos        = `#{@s}.length`
+    @pos        = @s_length
+    @u          = `#{@s}.length`
     @mid        = 0
-    @pos_bytes  = @s.bytesize
+    @pos_bytes  = @s_bytesize
     self
   end
 
@@ -416,9 +454,11 @@ class StringScanner
     raise(::StringScanner::Error, 'unscan failed: previous match record not exist') if @prev_pos.nil?
 
     @pos        = @prev_pos
+    @u          = @prev_u
     @mid        = @prev_mid
     @pos_bytes  = @prev_bytes
     @prev_pos   = nil
+    @prev_u     = nil
     @prev_mid   = nil
     @prev_bytes = nil
     @match      = nil
@@ -431,6 +471,8 @@ class StringScanner
   def <<(str)
     @string = @string + `$coerce_to_or_raise(str, Opal.String, "to_str")`
     @s      = `typeof #{@string} === 'object' ? #{@string}['$to_s']() : #{@string}`
+    @s_length   = @s.length
+    @s_bytesize = @s.bytesize
     self
   end
 
@@ -461,17 +503,22 @@ class StringScanner
 
   private
 
-  # bytes of the chars [@from, @from + len), minus the bytes already
-  # consumed inside the first character (@mid)
-  def byte_span(from, mid, len)
-    @s.slice(from, len).bytesize - mid
+  # code points in a JavaScript string: the engine counts UTF-16 units,
+  # an astral character is 2 units but one character
+  def char_count(text)
+    %x{
+      var n = 0, i = 0, len = text.length;
+      while (i < len) { n++; i += text.codePointAt(i) > 0xffff ? 2 : 1; }
+      return n;
+    }
   end
 
   # record a successful operation: @match the group record, @matched its
-  # text, @mstart the character index where the match began (defaults to
-  # the pointer), @prev_* the position this operation started from
-  def note_match(result, text, mstart = @pos)
+  # text, @mstart the unit offset where the match began (defaults to the
+  # pointer), @prev_* the position this operation started from
+  def note_match(result, text, mstart = @u)
     @prev_pos   = @pos
+    @prev_u     = @u
     @prev_mid   = @mid
     @prev_bytes = @pos_bytes
     @match      = result
@@ -479,8 +526,9 @@ class StringScanner
     @mstart     = mstart
   end
 
-  def advance(pos, mid, pos_bytes)
+  def advance(pos, u, mid, pos_bytes)
     @pos       = pos
+    @u         = u
     @mid       = mid
     @pos_bytes = pos_bytes
   end
@@ -490,6 +538,7 @@ class StringScanner
     @mid += 1
     if @mid >= ch.bytesize
       @pos += 1
+      @u   += `ch.length`
       @mid  = 0
     end
     @pos_bytes += 1
@@ -501,6 +550,7 @@ class StringScanner
     @match      = nil
     @mstart     = nil
     @prev_pos   = nil
+    @prev_u     = nil
     @prev_mid   = nil
     @prev_bytes = nil
     nil
@@ -524,21 +574,21 @@ class StringScanner
         // on the whole string, so ^ and \A keep their real line/string
         // meanings there
         var rx = new RegExp(p.source, p.flags.indexOf('y') >= 0 ? p.flags : p.flags + 'y');
-        rx.lastIndex = #{@pos};
+        rx.lastIndex = #{@u};
         result = rx.exec(#{@s});
       } else {
         var rx2 = new RegExp('^(?:' + p.source + ')', p.flags.replace('y', ''));
-        result = rx2.exec(#{@s}.slice(#{@pos}));
-        if (result !== null) { result.index += #{@pos}; }
+        result = rx2.exec(#{@s}.slice(#{@u}));
+        if (result !== null) { result.index += #{@u}; }
       }
       return result === null ? Opal.nil : result;
     }
   end
 
-  # unanchored search from the scan pointer; result.index is relative to @pos
+  # unanchored search from the scan pointer; result.index is relative to @u
   def search_match(pattern)
     pattern = pattern_to_regexp(pattern)
-    `new RegExp(pattern.source, pattern.flags.replace('y', '')).exec(#{@s}.slice(#{@pos})) || Opal.nil`
+    `new RegExp(pattern.source, pattern.flags.replace('y', '')).exec(#{@s}.slice(#{@u})) || Opal.nil`
   end
 
   def group_by_name(name)
