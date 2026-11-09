@@ -595,7 +595,27 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (`PATTERN=spec/ruby/core/time`) dies with MissingRequire on the directory.
   Use `PATTERN='spec/ruby/core/time/*_spec.rb'`; under PATTERN the
   `Time#_dump`/`Time._load` marshal specs fail (they are excluded by the normal
-  selection) - pre-existing, not a regression.
+  selection) - pre-existing, not a regression. PATTERN also bypasses the `!`
+  exclusions in `spec/selection/common`, and some of those files break the
+  *build* when selected (`PATTERN=spec/ruby/core/module/*_spec.rb` dies with
+  MissingRequire from `autoload_spec`'s fixtures): check the selection before
+  calling a name seen in a PATTERN run a regression.
+- Never combine `INVERT_RUNNING_MODE` with `PATTERN` (the inverted selection is
+  the filter files, and PATTERN then selects 0 examples). To find filters that
+  became stale after a targeted fix, read the runner's `Filters for failed
+  examples:` block of the plain PATTERN run instead. And never run two
+  mspec_ruby legs concurrently: they share `tmp/mspec_nodejs.rb`.
+- The compiled-corelib lint step fails on *warnings* too
+  (`tasks/linting-parse-eslint-results.js` counts every eslint message), so an
+  inline `/* eslint rule: "warn" */` inside an x-string fails the gate; use a
+  `/* eslint-disable rule */` ... `/* eslint-enable rule */` pair (comments in
+  x-string bodies survive compilation verbatim).
+- A frozen module/class is JS-frozen-in-extend: writing a *new* property to it
+  throws "object is not extensible" (existing own properties stay writable).
+  boot.js's `const_set` and `Module#name` must therefore guard the
+  `$$temp_cleared`/`$$full_name` cache writes (skip when the property is
+  absent or `Object.isExtensible` answers false) - a frozen anonymous module
+  assigned to a constant is a spec (spec/opal/core/module_spec.rb).
 - Files reached only through an `autoload` (like `opal/set.rb` - the target
   of `autoload :Set, 'set'` - and `corelib/struct.rb`) are in none of the
   `tasks/codesize.mjs` bundles; measure
