@@ -23,7 +23,6 @@ opal_filter "IO" do
   fails "IO#ioctl raises a system call error when ioctl fails" # Expected SystemCallError but got: NotImplementedError (IO.ioctl is not available on nodejs and compatible platforms)
   fails "IO#isatty returns true if this stream is a terminal device (TTY)" # Expected false == true to be truthy but was false
   fails "IO#lineno= does not accept Integers that don't fit in a C int" # Expected RangeError but no exception was raised (4294967296 was returned)
-  fails "IO#lineno= raises TypeError if cannot convert argument to Integer implicitly" # Expected TypeError (no implicit conversion from nil to integer) but got: TypeError (no implicit conversion of NilClass into Integer)
   fails "IO#nonblock? returns true for pipe by default" # Expected false == true to be truthy but was false
   fails "IO#nonblock? returns true for socket by default" # NameError: uninitialized constant TCPServer
   fails "IO#pos= does not accept Integers that don't fit in a C off_t" # Expected RangeError but no exception was raised (3.402823669209385e+38 was returned)

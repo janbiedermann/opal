@@ -109,7 +109,9 @@ module ::Kernel
           return #{::Kernel.Integer(`str`)};
         }
 
-        if (!/^\s*[-+]?[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?\s*$/.test(str)) {
+        // CRuby 3.4+ also accepts the trailing-dot form ("10.", "10.e5"),
+        // but still no bare "." and no "10..0"
+        if (!/^\s*[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?\s*$/.test(str)) {
           if (exception) {
             #{::Kernel.raise ::ArgumentError, "invalid value for Float(): \"#{value}\""}
           } else {

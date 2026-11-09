@@ -52,10 +52,16 @@ module ::Opal
 
   def self.type_error(object, type, method, coerced)
     %x{
-      object = object.$$class;
+      // CRuby names nil/true/false by value, not class, in conversion
+      // messages ("no implicit conversion of nil into Integer")
+      if (object === nil) object = "nil";
+      else if (object === true || object === false) object = String(object);
+      else object = object.$$class;
 
-      if (coerced && method) {
-        coerced = coerced.$$class;
+      if (method && coerced !== undefined) {
+        if (coerced === nil) coerced = "nil";
+        else if (coerced === true || coerced === false) coerced = String(coerced);
+        else coerced = coerced.$$class;
         $raise(Opal.TypeError,
           "can't convert " + object + " into " + type +
           " (" + object + "#" + method + " gives " + coerced + ")"
