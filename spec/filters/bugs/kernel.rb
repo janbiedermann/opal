@@ -1,6 +1,9 @@
 # NOTE: run npm run format-filters after changing this file
 opal_filter "Kernel" do
   fails "Kernel#=== does not call #object_id nor #equal? but still returns true for #== or #=== on the same object" # Mock '#<Object:0x2514>' expected to receive object_id("any_args") exactly 0 times but received it 2 times
+  fails "Kernel#Complex is a private method" # Expected Kernel to have private instance method 'Complex' but it does not
+  fails "Kernel#Complex when passed a non-Numeric second argument raises TypeError" # Symbol is a String at run time, so :sym parses as the String "sym"
+  fails "Kernel#Complex when passed exception: false and [non-Numeric, Numeric] argument throws a TypeError" # Symbol is a String at run time; CRuby answers TypeError "not a real" for it
   fails "Kernel#Float for hexadecimal literals with binary exponent allows embedded _ in a number on either side of the P" # ArgumentError: invalid value for Float(): "0x1_0P10"
   fails "Kernel#Float for hexadecimal literals with binary exponent allows embedded _ in a number on either side of the p" # ArgumentError: invalid value for Float(): "0x1_0p10"
   fails "Kernel#Float for hexadecimal literals with binary exponent allows hexadecimal points on the left side of the 'P'" # ArgumentError: invalid value for Float(): "0x1.8P0"
@@ -13,6 +16,9 @@ opal_filter "Kernel" do
   fails "Kernel#Float for hexadecimal literals with binary exponent returns 0 for '0x1p-10000'" # ArgumentError: invalid value for Float(): "0x1p-10000"
   fails "Kernel#Float for hexadecimal literals with binary exponent returns Infinity for '0x1P10000'" # ArgumentError: invalid value for Float(): "0x1P10000"
   fails "Kernel#Float for hexadecimal literals with binary exponent returns Infinity for '0x1p10000'" # ArgumentError: invalid value for Float(): "0x1p10000"
+  fails "Kernel#Rational is a private method" # Expected Kernel to have private instance method 'Rational' but it does not
+  fails "Kernel#Rational raises a TypeError if the first argument is a Symbol" # Symbol is a String at run time, so :sym parses as the String "sym"
+  fails "Kernel#Rational raises a TypeError if the second argument is a Symbol" # Symbol is a String at run time, so :sym parses as the String "sym"
   fails "Kernel#String calls #to_s if #respond_to?(:to_s) returns true" # TypeError: no implicit conversion of MockObject into String
   fails "Kernel#String raises a TypeError if #to_s is not defined, even though #respond_to?(:to_s) returns true" # Expected TypeError but got: NoMethodError (undefined method `to_s' for #<Object:0x2961a>)
   fails "Kernel#__dir__ returns the expanded path of the directory when used in the main script" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x2b0e6>
@@ -103,6 +109,14 @@ opal_filter "Kernel" do
   fails "Kernel#open opens an io when path starts with a pipe" # Errno::ENOENT: No such file or directory - ENOENT: no such file or directory, open '|date'
   fails "Kernel#pp lazily loads the 'pp' library and delegates the call to that library" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x572a>
   fails "Kernel#print prints $_ when no arguments are given" # Expected:   $stdout: "foo"       got:   $stdout: ""
+  fails "Kernel#printf formatting io is not specified integer formats d works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
+  fails "Kernel#printf formatting io is not specified integer formats i works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
+  fails "Kernel#printf formatting io is not specified integer formats u works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
+  fails "Kernel#printf formatting io is not specified other formats c raises TypeError if converting to String with to_str returns non-String" # Symbol is a String at run time, so to_str returning :foo answers "f"
+  fails "Kernel#printf formatting io is specified integer formats d works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
+  fails "Kernel#printf formatting io is specified integer formats i works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
+  fails "Kernel#printf formatting io is specified integer formats u works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
+  fails "Kernel#printf formatting io is specified other formats c raises TypeError if converting to String with to_str returns non-String" # Symbol is a String at run time, so to_str returning :foo answers "f"
   fails "Kernel#public_method changes the method called for super on a target aliased method" # NoMethodError: undefined method `public_method' for #<#<Class:0x5a558>:0x5a556>
   fails "Kernel#public_method raises a NameError if we only repond_to_missing? method, true" # Expected NameError but no exception was raised ("Done public_method(handled_privately)" was returned)
   fails "Kernel#public_method returns a method object for a valid method" # NoMethodError: undefined method `public_method' for #<KernelSpecs::Foo:0x5a56c>
@@ -226,24 +240,10 @@ opal_filter "Kernel" do
   fails "Kernel.printf formatting io is specified integer formats u works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
   fails "Kernel.printf formatting io is specified other formats c raises TypeError if converting to Integer with to_int returns non-Integer" # Expected TypeError (can't convert BasicObject to Integer) but got: TypeError (can't convert BasicObject into Integer (BasicObject#to_int gives String))
   fails "Kernel.printf formatting io is specified other formats c raises TypeError if converting to String with to_str returns non-String" # Expected TypeError (can't convert BasicObject to String) but no exception was raised ("f" was returned)
-  fails "Kernel#printf formatting io is not specified integer formats d works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
-  fails "Kernel#printf formatting io is not specified integer formats i works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
-  fails "Kernel#printf formatting io is not specified integer formats u works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
-  fails "Kernel#printf formatting io is not specified other formats c raises TypeError if converting to String with to_str returns non-String" # Symbol is a String at run time, so to_str returning :foo answers "f"
-  fails "Kernel#printf formatting io is specified integer formats d works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
-  fails "Kernel#printf formatting io is specified integer formats i works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
-  fails "Kernel#printf formatting io is specified integer formats u works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
-  fails "Kernel#printf formatting io is specified other formats c raises TypeError if converting to String with to_str returns non-String" # Symbol is a String at run time, so to_str returning :foo answers "f"
   fails "Kernel.proc returned the passed Proc if given an existing Proc" # Expected false to be true
   fails "Kernel.spawn executes the given command" # Expected (STDOUT): "spawn\n"           but got: "" Backtrace
   fails "Kernel.sprintf %c raises error when a codepoint isn't representable in an encoding of a format string" # Expected RangeError (out of char range) but no exception was raised ("Ԇ" was returned)
   fails "Kernel.sprintf %c uses the encoding of the format string to interpret codepoints" # Exception: Invalid code point 9415601
-  fails "Kernel#Complex is a private method" # Expected Kernel to have private instance method 'Complex' but it does not
-  fails "Kernel#Complex when passed a non-Numeric second argument raises TypeError" # Symbol is a String at run time, so :sym parses as the String "sym"
-  fails "Kernel#Complex when passed exception: false and [non-Numeric, Numeric] argument throws a TypeError" # Symbol is a String at run time; CRuby answers TypeError "not a real" for it
-  fails "Kernel#Rational is a private method" # Expected Kernel to have private instance method 'Rational' but it does not
-  fails "Kernel#Rational raises a TypeError if the first argument is a Symbol" # Symbol is a String at run time, so :sym parses as the String "sym"
-  fails "Kernel#Rational raises a TypeError if the second argument is a Symbol" # Symbol is a String at run time, so :sym parses as the String "sym"
   fails "Kernel.sprintf can produce a string with invalid encoding" # Expected #<Encoding:ASCII-8BIT> == #<Encoding:UTF-8> to be truthy but was false
   fails "Kernel.sprintf integer formats d works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
   fails "Kernel.sprintf integer formats i works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
