@@ -270,81 +270,26 @@ class ::Complex < ::Numeric
 
   I = new(0, 1)
 
-  def self.from_string(str)
+  # String#to_c's conversion: the lenient prefix parse of CRuby's
+  # string_to_c — trailing garbage keeps the parsed prefix, a run of
+  # underscores ends the number ("12__3" => 12+0i), NUL bytes are ordinary
+  # characters, and anything not starting with a number answers (0+0i).
+  def self.from_string(string)
     %x{
-      var re = /[+-]?[\d_]+(\.[\d_]+)?(e\d+)?/,
-          match = str.match(re),
-          real, imag, denominator;
-
-      function isFloat() {
-        return re.test(str);
+      var enc = string['$encoding']();
+      if (!enc['$ascii_compatible?']()) {
+        var emsg = 'ASCII incompatible encoding: ' + String(enc.$name());
+        #{::Kernel.raise ::Encoding::CompatibilityError, `emsg`};
       }
 
-      function cutFloat() {
-        var match = str.match(re);
-        var number = match[0];
-        str = str.slice(number.length);
-        return number.replaceAll('_', '');
-      }
+      var value = Opal.kernel_parse_complex(string, true);
 
-      // handles both floats and rationals
-      function cutNumber() {
-        if (isFloat()) {
-          var numerator = parseFloat(cutFloat());
+      if (value !== null && value.$$kernel_zde)
+        #{::Kernel.raise ::ZeroDivisionError, 'divided by 0'}; // "1/0".to_c raises, as CRuby's
 
-          if (str[0] === '/') {
-            // rational real part
-            str = str.slice(1);
-
-            if (isFloat()) {
-              var denominator = parseFloat(cutFloat());
-              return #{::Kernel.Rational(`numerator`, `denominator`)};
-            } else {
-              // reverting '/'
-              str = '/' + str;
-              return numerator;
-            }
-          } else {
-            // float real part, no denominator
-            return numerator;
-          }
-        } else {
-          return null;
-        }
-      }
-
-      real = cutNumber();
-
-      if (!real) {
-        if (str[0] === 'i') {
-          // i => Complex(0, 1)
-          return #{::Kernel.Complex(0, 1)};
-        }
-        if (str[0] === '-' && str[1] === 'i') {
-          // -i => Complex(0, -1)
-          return #{::Kernel.Complex(0, -1)};
-        }
-        if (str[0] === '+' && str[1] === 'i') {
-          // +i => Complex(0, 1)
-          return #{::Kernel.Complex(0, 1)};
-        }
-        // anything => Complex(0, 0)
-        return #{::Kernel.Complex(0, 0)};
-      }
-
-      imag = cutNumber();
-      if (!imag) {
-        if (str[0] === 'i') {
-          // 3i => Complex(0, 3)
-          return #{::Kernel.Complex(0, `real`)};
-        } else {
-          // 3 => Complex(3, 0)
-          return #{::Kernel.Complex(`real`, 0)};
-        }
-      } else {
-        // 3+2i => Complex(3, 2)
-        return #{::Kernel.Complex(`real`, `imag`)};
-      }
+      if (value === nil) return #{::Complex.new(0, 0)};
+      if (Opal.is_a(value, #{::Complex})) return value;
+      return #{::Complex.new(`value`, 0)};
     }
   end
 
