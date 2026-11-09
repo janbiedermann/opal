@@ -18,10 +18,12 @@ class ::Dir
           dir = ::ENV['HOME'] || ::ENV['LOGDIR']
           return 0 unless dir
         end
-        # coerce_to_or_nil answers Opal nil (JS-truthy in a || chain): a
-        # boxed String has no #to_path, so test truthiness, don't || it
-        dir = `Opal.coerce_to_or_nil(#{dir}, Opal.String, "to_path")`
-        dir = `Opal.truthy(dir) ? Opal.coerce_to_or_raise(#{dir}, Opal.String, "to_str") : dir`
+        # coerce_to_or_nil answers Opal nil (JS-truthy in a || chain) when
+        # there is no #to_path: fall back to #to_str on the original object
+        # (a String has no to_path!), and coerce_to_or_raise gives CRuby's
+        # TypeError when neither conversion exists
+        path = `Opal.coerce_to_or_nil(#{dir}, Opal.String, "to_path")`
+        dir = `Opal.truthy(path) ? path : Opal.coerce_to_or_raise(#{dir}, Opal.String, "to_str")`
         unless block_given?
           `$platform.chdir(#{dir}.toString())`
           return 0
@@ -744,9 +746,21 @@ class ::Dir
   end
 
   if `$platform.chdir`
-    def chdir
-      # Changes the current working directory to self.
-      `$platform.chdir(self.path.toString())`
+    def chdir(&block)
+      # Changes the current working directory to self; with a block it yields
+      # with no argument inside that directory and returns the block's value,
+      # restoring the old directory, without one it returns 0.
+      unless block
+        `$platform.chdir(self.path.toString())`
+        return 0
+      end
+      cwd = Dir.pwd
+      begin
+        `$platform.chdir(self.path.toString())`
+        yield
+      ensure
+        `$platform.chdir(cwd.toString())`
+      end
     end
   else
     alias chdir __not_implemented__
