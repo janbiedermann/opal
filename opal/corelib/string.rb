@@ -1621,8 +1621,147 @@ class ::String < `String`
     `self.length === 0`
   end
 
-  def encode(encoding)
-    `$str(self, encoding)`
+  def encode(encoding = nil, from = nil, **options)
+    # Opal models encodings as tags over JavaScript's UTF-16 strings, so a
+    # real transcode table between the multibyte codecs is out of scope;
+    # what is implementable over the tag model is done here: same-encoding
+    # copies, newline normalization, the xml escapes, and the undefined
+    # character handling (replace / fallback) when the destination cannot
+    # represent source characters (US-ASCII and ASCII-8BIT targets).
+    src = self.encoding
+    begin
+      to = encoding.nil? ? ::Encoding.default_internal : ::Encoding.find(encoding)
+    rescue ::StandardError
+      raise(::Encoding::ConverterNotFoundError,
+            "code converter not found (#{src.name} to #{encoding})")
+    end
+    unless from.nil?
+      begin
+        src = ::Encoding.find(from)
+      rescue ::StandardError
+        raise(::Encoding::ConverterNotFoundError,
+              "code converter not found (#{from} to #{encoding})")
+      end
+    end
+
+    nl = nil
+    nl = :universal if options[:universal_newline]
+    nl = :crlf if options[:crlf_newline]
+    nl = :cr if options[:cr_newline]
+
+    xml = options[:xml]
+    unless xml.nil? || xml == :text || xml == :attr
+      raise(::ArgumentError, 'expected xml: :predicate, :text or :attr')
+    end
+
+    body = self
+    if nl
+      body = case nl
+             when :universal then gsub(/\r\n?/, "\n")
+             when :crlf      then gsub("\n", "\r\n")
+             else                 gsub("\n", "\r")
+             end
+    end
+
+    # an ASCII-incompatible destination keeps the current tag-copy behavior:
+    # only the codec tables CRuby has would say more, and those specs stay
+    # filtered
+    if to.nil? || !to.ascii_compatible? || (to == src && xml.nil? && nl.nil?)
+      return `Opal.str(#{body}, (#{to} || src).name)`
+    end
+
+    # the code point ceiling of the destination codec: what the ASCII
+    # compatible single byte destinations can represent (windows-1252 is
+    # the registered dummy model, see opal/corelib/string/encoding/dummy.rb)
+    tname = to.name
+    undef_target =
+      if to == ::Encoding::US_ASCII
+        0x7f
+      elsif `['ASCII-8BIT','ISO-8859-1','Windows-1252'].indexOf(tname) >= 0`
+        0xff
+      end
+    has_work = !undef_target.nil? || !xml.nil? || !nl.nil?
+    return `Opal.str(#{body}, #{to}.name)` unless has_work
+
+    # CRuby's precedence for a character the destination cannot represent:
+    # the replacement chain (replace: option or undef: :replace answers the
+    # replacement string, ignoring the fallback), then the xml escape, then
+    # the fallback handler, else UndefinedConversionError
+    fallback = options[:fallback]
+    replace  = options[:replace]
+    # CRuby's rule for a character the destination cannot represent: a
+    # bare replace: option turns on the replacement for both the invalid
+    # and the undefined category, but naming one of the two flags
+    # (invalid: :replace / undef: :replace) restricts it to that one;
+    # undef: :replace alone answers the default "?". The chain after the
+    # replacement is off: the xml escape, then the fallback handler,
+    # else UndefinedConversionError.
+    replace_mode = options[:undef] == :replace ||
+      (!replace.nil? && options[:invalid].nil? && options[:undef].nil?)
+
+    out = ''
+    i   = 0
+    while `i < #{body}.length`
+      ch = `#{body}[i]`
+      cp = `ch.codePointAt(0)`
+      `i += ch.length`
+      if !undef_target.nil? && cp > undef_target
+        if replace_mode
+          out += replace.nil? ? '?' : replace.to_s
+        elsif xml
+          out += xml_escape(ch, xml)
+        elsif !fallback.nil?
+          value = fallback_value(fallback, ch)
+          raise(::Encoding::UndefinedConversionError,
+                ("U+%04X" % cp) + " from #{src.name} to #{to.name}") if value.nil?
+          value = `$coerce_to(value, Opal.String, "to_str")`
+          unless representable?(value, undef_target)
+            raise(::ArgumentError, 'too big fallback string')
+          end
+          out += value
+        else
+          raise(::Encoding::UndefinedConversionError,
+                ("U+%04X" % cp) + " from #{src.name} to #{to.name}")
+        end
+      else
+        out += xml.nil? ? ch : xml_escape(ch, xml)
+      end
+    end
+
+    out = "\"#{out}\"" if xml == :attr
+    `Opal.str(out, #{to}.name)`
+  end
+
+  def fallback_value(fallback, char)
+    if fallback.respond_to?(:call)
+      fallback.call(char)
+    elsif fallback.respond_to?(:[])
+      fallback[char]
+    end
+  end
+
+  def representable?(str, limit)
+    %x{
+      for (var i = 0; i < str.length; i++) {
+        var cp = str.codePointAt(i);
+        if (cp > limit) return false;
+        if (cp > 0xffff) i++;
+      }
+      return true;
+    }
+  end
+
+  def xml_escape(ch, mode)
+    case ch
+    when '&' then '&amp;'
+    when '<' then '&lt;'
+    when '>' then '&gt;'
+    when '"' then mode == :attr ? '&quot;' : '"'
+    else
+      cp = `#{ch}.codePointAt(0)`
+      return ch unless cp > 0x7f
+      '&#x' + `cp.toString(16).toUpperCase()` + ';'
+    end
   end
 
   # encode! - not supported, mutates string

@@ -79,59 +79,42 @@ opal_filter "Encoding" do
   fails "String#each_char returns a different character if the String is transcoded" # ArgumentError: unknown encoding name - iso-8859-15
   fails "String#each_char uses the String's encoding to determine what characters it contains" # Expected ["�"] == ["𤭢"] to be truthy but was false
   fails "String#each_codepoint round-trips to the original String using Integer#chr" # NotImplementedError: String#<< not supported. Mutable String methods are not supported in Opal.
-  fails "String#encode given the xml: :attr option replaces all instances of '&' with '&amp;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :attr option replaces all instances of '<' with '&lt;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :attr option replaces all instances of '>' with '&gt;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :attr option replaces all instances of '\"' with '&quot;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :attr option replaces undefined characters with their upper-case hexadecimal numeric character references" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :attr option surrounds the encoded text with double-quotes" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :text option does not replace '\"'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :text option replaces all instances of '&' with '&amp;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :text option replaces all instances of '<' with '&lt;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :text option replaces all instances of '>' with '&gt;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode given the xml: :text option replaces undefined characters with their upper-case hexadecimal numeric character references" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed no options raises an Encoding::ConverterNotFoundError when no conversion is possible" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed no options returns a copy for a ASCII-only String when Encoding.default_internal is nil" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed no options returns a copy when Encoding.default_internal is nil" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed no options transcodes a 7-bit String despite no generic converting being available" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed no options transcodes to Encoding.default_internal when set" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options calls #to_hash to convert the object" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options does not process transcoding options if not transcoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options normalizes newlines" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options raises an Encoding::ConverterNotFoundError when no conversion is possible despite 'invalid: :replace, undef: :replace'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options replaces invalid characters when replacing Emacs-Mule encoded strings" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options replaces invalid encoding in source using a specified replacement even when a fallback is given" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options replaces invalid encoding in source using replace even when fallback is given as proc" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options replaces invalid encoding in source with a specified replacement" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options replaces invalid encoding in source with default replacement" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options replaces undefined encoding in destination using a fallback proc" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options replaces undefined encoding in destination with a specified replacement even if a fallback is given" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options replaces undefined encoding in destination with a specified replacement" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options replaces undefined encoding in destination with default replacement" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options returns a copy when Encoding.default_internal is nil" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed options transcodes to Encoding.default_internal when set" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to encoding accepts a String argument" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to encoding calls #to_str to convert the object to an Encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to encoding raises an Encoding::ConverterNotFoundError for an invalid encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to encoding raises an Encoding::ConverterNotFoundError when no conversion is possible" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to encoding returns a copy when passed the same encoding as the String" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to encoding transcodes Japanese multibyte characters" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to encoding transcodes a 7-bit String despite no generic converting being available" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to encoding transcodes to the passed encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from calls #to_str to convert the from object to an Encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from returns a copy in the destination encoding when both encodings are the same" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from returns the transcoded string" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from transcodes between the encodings ignoring the String encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from, options calls #to_hash to convert the options object" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from, options calls #to_str to convert the from object to an encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from, options calls #to_str to convert the to object to an encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from, options replaces invalid characters in the destination encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from, options replaces undefined characters in the destination encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, from, options returns a copy when both encodings are the same" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, options calls #to_hash to convert the options object" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, options replaces invalid characters in the destination encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, options replaces undefined characters in the destination encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode when passed to, options returns a copy when the destination encoding is the same as the String encoding" # NoMethodError: undefined method `default_internal' for Encoding
+  fails "String#encode when passed no options raises an Encoding::ConverterNotFoundError when no conversion is possible" # NameError: uninitialized constant Encoding::Emacs_Mule
+  fails "String#encode when passed no options returns a copy for a ASCII-only String when Encoding.default_internal is nil" # Expected "abc".equal? "abc" to be falsy but was true
+  fails "String#encode when passed no options returns a copy when Encoding.default_internal is nil" # Expected "あ".equal? "あ" to be falsy but was true
+  fails "String#encode when passed no options transcodes a 7-bit String despite no generic converting being available" # Expected Encoding::ConverterNotFoundError but got: NameError
+  fails "String#encode when passed no options transcodes to Encoding.default_internal when set" # Expected "¤¢" == "あ" to be truthy but was false
+  fails "String#encode when passed options raises an Encoding::ConverterNotFoundError when no conversion is possible despite 'invalid: :replace, undef: :replace'" # NameError: uninitialized constant Encoding::Emacs_Mule
+  fails "String#encode when passed options replace multiple invalid bytes at the end with a single replacement character" # Expected "こã\u0081" == "こ\uFFFD" to be truthy but was false
+  fails "String#encode when passed options replaces invalid characters when replacing Emacs-Mule encoded strings" # ArgumentError: unknown encoding name - Emacs-Mule
+  fails "String#encode when passed options replaces invalid encoding in source using a specified replacement even when a fallback is given" # Expected "\u3061\u00E3\u0081\u00FF" == "\u3061foofoo" to be truthy but was false
+  fails "String#encode when passed options replaces invalid encoding in source using replace even when fallback is given as proc" # Expected "\u3061\u00E3\u0081\u00FF" == "\u3061foofoo" to be truthy but was false
+  fails "String#encode when passed options replaces invalid encoding in source with a specified replacement" # Expected "\u3061\u00E3\u0081\u00FF" == "\u3061foofoo" to be truthy but was false
+  fails "String#encode when passed options replaces invalid encoding in source with default replacement" # Expected "\u3061\u00E3\u0081\u00FF" == "\u3061\uFFFD\uFFFD" to be truthy but was false
+  fails "String#encode when passed options returns a copy when Encoding.default_internal is nil" # Expected "あ".equal? "あ" to be falsy but was true
+  fails "String#encode when passed options transcodes to Encoding.default_internal when set" # Expected "¤¢" == "あ" to be truthy but was false
+  fails "String#encode when passed to encoding accepts a String argument" # Expected "¤¢" == "あ" to be truthy but was false
+  fails "String#encode when passed to encoding calls #to_str to convert the object to an Encoding" # Expected "¤¢" == "あ" to be truthy but was false
+  fails "String#encode when passed to encoding raises an Encoding::ConverterNotFoundError when no conversion is possible" # Expected Encoding::ConverterNotFoundError but got: NameError
+  fails "String#encode when passed to encoding returns a copy when passed the same encoding as the String" # Expected "あ".equal? "あ" to be falsy but was true
+  fails "String#encode when passed to encoding transcodes Japanese multibyte characters" # Expected "あいうえお" == "\e$B$\"$$$&$($*\e(B" to be truthy but was false
+  fails "String#encode when passed to encoding transcodes a 7-bit String despite no generic converting being available" # Expected Encoding::ConverterNotFoundError but got: NameError
+  fails "String#encode when passed to encoding transcodes to the passed encoding" # Expected "¤¢" == "あ" to be truthy but was false
+  fails "String#encode when passed to, from calls #to_str to convert the from object to an Encoding" # Expected "\x{A4A2}" == "\xA6\xD0\x8F\xAB\xE4\x8F\xAB\xB1" to be truthy but was false
+  fails "String#encode when passed to, from returns a copy in the destination encoding when both encodings are the same" # Expected "あ".equal? "あ" to be falsy but was true
+  fails "String#encode when passed to, from returns the transcoded string" # Expected "\u0000\u0000\u0000\u001F" == "\u0000\u001F" to be truthy but was false
+  fails "String#encode when passed to, from transcodes between the encodings ignoring the String encoding" # Expected "\x{A4A2}" == "\xA6\xD0\x8F\xAB\xE4\x8F\xAB\xB1" to be truthy but was false
+  fails "String#encode when passed to, from, options calls #to_hash to convert the options object" # Expected "ab\xFFc" == "ab?c" to be truthy but was false
+  fails "String#encode when passed to, from, options calls #to_str to convert the from object to an encoding" # Expected "ab\xFFc" == "ab?c" to be truthy but was false
+  fails "String#encode when passed to, from, options calls #to_str to convert the to object to an encoding" # Expected "ab\xFFc" == "ab?c" to be truthy but was false
+  fails "String#encode when passed to, from, options replaces invalid characters in the destination encoding" # Expected "ab\xFFc" == "ab?c" to be truthy but was false
+  fails "String#encode when passed to, from, options replaces undefined characters in the destination encoding" # Expected "\x{A4A2}?\x{A4A2}" == "\xA4\xA2?\xA4\xA2" to be truthy but was false
+  fails "String#encode when passed to, from, options returns a copy in the destination encoding when both encodings are the same" # Expected "あ".equal? "あ" to be falsy but was true
+  fails "String#encode when passed to, from, options returns a copy when both encodings are the same" # Expected "あ".equal? "あ" to be falsy but was true
+  fails "String#encode when passed to, options calls #to_hash to convert the options object" # Expected "\x{A4A2}?\x{A4A2}" == "\xA4\xA2?\xA4\xA2" to be truthy but was false
+  fails "String#encode when passed to, options replaces invalid characters in the destination encoding" # Expected "ab\xFFc" == "ab?c" to be truthy but was false
+  fails "String#encode when passed to, options replaces undefined characters in the destination encoding" # Expected "\x{A4A2}?\x{A4A2}" == "\xA4\xA2?\xA4\xA2" to be truthy but was false
+  fails "String#encode when passed to, options returns a copy when the destination encoding is the same as the String encoding" # Expected "あ".equal? "あ" to be falsy but was true
   fails "String#encoding for Strings with \\u escapes returns the given encoding if #encode!has been called" # NameError: uninitialized constant Encoding::SHIFT_JIS
   fails "String#encoding for Strings with \\x escapes returns the given encoding if #encode!has been called" # NameError: uninitialized constant Encoding::SHIFT_JIS
   fails "String#encoding for Strings with \\x escapes returns the given encoding if #force_encoding has been called" # NameError: uninitialized constant Encoding::SHIFT_JIS

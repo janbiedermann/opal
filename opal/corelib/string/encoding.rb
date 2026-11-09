@@ -270,6 +270,7 @@ class ::Encoding
   class ::CompatibilityError < ::EncodingError; end
   class InvalidByteSequenceError < ::EncodingError; end
   class UndefinedConversionError < ::EncodingError; end
+  class ConverterNotFoundError < ::EncodingError; end
 end
 
 %x{
