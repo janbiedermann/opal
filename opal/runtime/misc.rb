@@ -132,7 +132,7 @@ module ::Opal
           d = opts[:chdir]
           # coerce_to_or_nil answers Opal nil (JS-truthy): test it, don't ||
           arg = coerce_to_or_nil(d, ::String, 'to_path')
-          arg = coerce_to_or_raise(d, ::String, 'to_str') unless truthy(arg)
+          arg = coerce_to_or_raise(d, ::String, 'to_str') unless `$truthy(arg)`
           raise(::ArgumentError, 'chdir contains null byte') if `arg.includes("\x00")`
           `js_opts.cwd = #{arg}.toString()`
         when :close_others
@@ -183,7 +183,9 @@ module ::Opal
     args.map! do |ag|
       ag = `$coerce_to_or_raise(ag, Opal.String, "to_str")`
       raise(::ArgumentError, 'arg contains null byte') if `ag.includes("\x00")`
-      `ag.$inspect().toString()`
+      # no #inspect here: shell_join_call quotes each word for sh itself,
+      # and inspect-quotes would become literal quote characters
+      ag
     end
 
     env = ::ENV.to_h.merge!(env) if merge_env

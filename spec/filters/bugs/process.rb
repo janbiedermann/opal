@@ -180,6 +180,9 @@ opal_filter "Process" do
   fails "Process.spawn with multiple arguments does not subject the arguments to shell expansion" # NotImplementedError: NotImplementedError
   fails "Process.spawn with multiple arguments preserves whitespace in passed arguments" # NotImplementedError: NotImplementedError
   fails "Process.spawn with multiple arguments raises a TypeError if an argument does not respond to #to_str" # Expected TypeError but no exception was raised (42716 was returned)
+  fails "Process.wait doesn't block if no child is available when WNOHANG is used" # Process.fork runs the block in-process, the child pid is not waitable
+  fails "Process.wait waits for a child whose process group ID is that of the calling process" # :pgroup option is not available
+  fails "Process.waitall with Fiber scheduler waits for each child through the scheduler" # Fiber scheduler is not supported
   fails "Process::Constants Process::RLIMIT_SBSIZE" # Expected nil == 9 to be truthy but was false
   fails "Process::Constants has the correct constant values on BSD-like systems" # Expected nil == 0 to be truthy but was false
   fails_badly "Process.detach produces the exit Process::Status as the thread value" # NotImplementedError: NotImplementedError

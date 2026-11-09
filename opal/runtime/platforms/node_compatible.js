@@ -160,12 +160,22 @@ if (Opal.platform.name == "node") {
     platform.initgroups =
       typeof process.initgroups === "function" ? (user, gid) => action(process.initgroups, user, gid) : () => [];
     platform.kill = (pid, signal) => {
-      if (children[pid]) {
+      // signal is a bare signal name ("TERM"), or "0" for the liveness
+      // probe; answers "ESRCH" when the process is gone so the corelib can
+      // raise the Ruby errno itself (a thrown node error would only reach a
+      // bare rescue and vanish)
+      if (signal !== "0" && children[pid]) {
         children[pid].kill(platform.process_sig_list.get("SIG" + signal));
         delete children[pid];
-      } else {
-        action(process.kill, pid, platform.process_sig_list.get("SIG" + signal));
+        return null;
       }
+      const sig = signal === "0" ? 0 : platform.process_sig_list.get("SIG" + signal);
+      try {
+        process.kill(pid, sig);
+      } catch (e) {
+        return e.code === "ESRCH" ? "ESRCH" : null;
+      }
+      return null;
     };
     platform.link = (path_name, new_path_name) => action(fs.linkSync, path_name, new_path_name);
     platform.lstat = (file_name) => action(fs.lstatSync, file_name);
@@ -482,6 +492,195 @@ if (Opal.platform.name == "node") {
       return [String(cmd) + " " + String(args), null];
     }
 
+    // Process.spawn / Process.wait children.
+    //
+    // The main thread is synchronous (the Opal queue never pumps while Ruby
+    // code runs), so libuv cannot report an async child and node exposes no
+    // waitpid. Each async spawn therefore runs under a small sentinel shell
+    // (the old bin/opal wrapper's trick): it records the child's exit status
+    // into a status file through its EXIT trap, which fires both after a
+    // normal wait and when the sentinel is signaled. Process.spawn polls
+    // that file (CRuby's fork+errno pipe gives the same answer: a command
+    // the shell cannot exec raises, with $? holding the shell's exit 126 or
+    // 127), and Process.wait blocks on the file, through Atomics-free file
+    // polling only. The command's stdin is the requested stdio fd (not a
+    // tty), so the status file is written before the sentinel reports.
+    const SPAWN_TMP = os.tmpdir();
+    const SPAWN_PROBE_MS = 300;
+    const spawn_managed = { __proto__: null }; // sentinel-or-command pid -> paths
+    const popen_pids = { __proto__: null }; // IO.popen children (no sentinel)
+    let err_seq = 0;
+    // /proc process state: null when gone, "Z" for a zombie, else running
+    function proc_state(pid) {
+      try {
+        const s = fs.readFileSync("/proc/" + pid + "/stat", "utf8");
+        const at = s.lastIndexOf(") ");
+        return at > 0 && s.length > at + 2 ? s[at + 2] : "?";
+      } catch {
+        return null;
+      }
+    }
+    function spawn_files(pid) {
+      const base = path.join(SPAWN_TMP, `opal-spawn-${process.pid}-${pid}`);
+      return { script: base + ".sh", status: base + ".st", link: base + ".lk", pidfile: base + ".pid" };
+    }
+    function spawn_cleanup(f) {
+      for (const p of [f.status, f.link, f.pidfile, f.script, f.errfile]) {
+        if (!p) continue;
+        try {
+          fs.unlinkSync(p);
+        } catch {
+          /* gone */
+        }
+      }
+    }
+    // single-quoted for POSIX sh
+    function sh_quote(s) {
+      return "'" + String(s).replace(/'/g, "'\\''") + "'";
+    }
+    function spawn_poll_ms(ms) {
+      const deadline = Date.now() + ms;
+      while (Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+    }
+    function spawn_read_status(file) {
+      try {
+        const t = fs.readFileSync(file, "utf8").trim();
+        return t === "" ? null : parseInt(t, 10);
+      } catch {
+        return null;
+      }
+    }
+    function spawn_child_dead(f) {
+      try {
+        const pid = parseInt(fs.readFileSync(f.pidfile, "utf8").trim(), 10);
+        if (!pid) return false;
+        process.kill(pid, 0);
+        return false;
+      } catch (e) {
+        return e.code === "ESRCH";
+      }
+    }
+    // sh's own exec failures, reported on the captured stderr. bash writes
+    // "sh: line N: SUBJECT: MESSAGE", dash writes "sh: SUBJECT: MESSAGE".
+    // token is the command word from the spawn line: a word with no slash
+    // was found through a PATH search, and CRuby reports those failures as
+    // ENOENT (the file is not executable *through PATH*), not EACCES.
+    function sh_exec_error(errfile, token) {
+      let text = "";
+      try {
+        text = fs.readFileSync(errfile, "utf8");
+      } catch {
+        return null;
+      }
+      const MESSAGES = [
+        "command not found",
+        "not found",
+        "Permission denied",
+        "Is a directory",
+        "Not a directory",
+        "No such file or directory",
+        "no such file or directory",
+        "not a directory",
+        "cannot execute existing file",
+        "cannot execute",
+        "Text file busy",
+        "Argument list too long",
+      ];
+      for (const line of text.split("\n")) {
+        const trimmed = line.trimEnd();
+        let msg = null;
+        for (const m of MESSAGES) {
+          if (trimmed.endsWith(": " + m)) {
+            msg = m;
+            break;
+          }
+        }
+        if (!msg) continue;
+        let subject = trimmed.slice(0, trimmed.lastIndexOf(": " + msg));
+        let is_cd = false;
+        const cut2 = subject.lastIndexOf(": ");
+        if (cut2 > 0) {
+          const tail = subject.slice(cut2 + 2);
+          if (tail.startsWith("cd: ")) {
+            is_cd = true;
+            subject = tail.slice(4);
+          } else subject = tail;
+        }
+        let code;
+        if (is_cd) {
+          if (msg.toLowerCase() === "not a directory") code = "ENOTDIR";
+          else if (msg.toLowerCase().startsWith("no such file")) code = "ENOENT";
+          else code = "EACCES";
+          return { code, subject };
+        }
+        const via_path = !String(token).includes("/");
+        if (msg === "command not found" || msg === "not found") code = "ENOENT";
+        else if (msg.toLowerCase().startsWith("no such file")) code = "ENOENT";
+        else if (msg.toLowerCase() === "not a directory") code = "ENOTDIR";
+        else if (msg === "Text file busy") code = "EBUSY";
+        else if (msg === "Argument list too long") code = "E2BIG";
+        else code = via_path ? "ENOENT" : "EACCES";
+        if (via_path && (msg === "Permission denied" || msg === "Is a directory")) subject = token;
+        return { code, subject };
+      }
+      return null;
+    }
+    function spawn_claim_status(f) {
+      // exactly one waiter reaps the sentinel's status (link() is atomic)
+      try {
+        fs.linkSync(f.status, f.link);
+      } catch (e) {
+        if (e.code === "ENOENT") return null; // not exited yet
+        return spawn_read_status(f.status); // another waiter claimed it
+      }
+      return spawn_read_status(f.link);
+    }
+    // never wait forever for a child that outlives the session
+    process.on("exit", () => {
+      for (const k of Object.keys(spawn_managed)) spawn_cleanup(spawn_managed[k]);
+    });
+    function spawn_waitpid(pid, flags) {
+      const nohang = (flags & 1) === 1;
+      const keys = pid === -1 ? Object.keys(spawn_managed) : spawn_managed[pid] ? [String(pid)] : [];
+      if (keys.length === 0) {
+        if (pid > 0 && popen_pids[pid]) {
+          // an IO.popen child: no sentinel status file for it, its exit
+          // status belongs to IO#close; wait only sees liveness
+          if (proc_state(pid) === null) return { pid: -1, errno: 10 };
+          if (nohang) return { pid: null, status: null, exited: false, code: 0, signal: null };
+          const until = Date.now() + 10 * 60000;
+          for (;;) {
+            const stt = proc_state(pid);
+            if (stt === null || stt === "Z") break;
+            if (Date.now() > until) return { pid: -1, errno: 10 };
+            spawn_poll_ms(3);
+          }
+          delete popen_pids[pid];
+          return { pid, status: null, exited: false, code: 0, signal: null };
+        }
+        return { pid: -1, errno: 10 };
+      }
+      const deadline = Date.now() + 10 * 60000;
+      for (;;) {
+        for (const k of keys) {
+          const f = spawn_managed[k];
+          if (!f) continue;
+          const st = spawn_claim_status(f);
+          if (st !== null || (spawn_child_dead(f) && !fs.existsSync(f.status))) {
+            delete spawn_managed[k];
+            spawn_cleanup(f);
+            // a sentinel reports a signaled child as 128 + signum (its own
+            // TERM trap answers 143); CRuby models that as WIFSIGNALED
+            const signal = st !== null && st > 128 && st <= 128 + 64 ? st - 128 : null;
+            const spid = parseInt(k, 10);
+            return { pid: spid, status: signal === null ? st : null, exited: signal === null && st !== null, signal, code: 0 };
+          }
+        }
+        if (nohang) return { pid: null, status: null, exited: false, code: 0, signal: null };
+        if (Date.now() > deadline) return { pid: -1, errno: 10 };
+        spawn_poll_ms(3);
+      }
+    }
     platform.process_spawn = function () {
       let res,
         opts = arguments[arguments.length - 1],
@@ -495,12 +694,12 @@ if (Opal.platform.name == "node") {
       }
       if (platform.windows) opts.windowsHide = true;
       else opts.shell = "sh";
-      if (!platform.windows) {
-        let [c, a] = shell_join_call(arguments[0], arguments[1]);
-        arguments[0] = c;
-        arguments[1] = a;
-      }
       if (wait) {
+        if (!platform.windows) {
+          let [c, a] = shell_join_call(arguments[0], arguments[1]);
+          arguments[0] = c;
+          arguments[1] = a;
+        }
         res = child_process.spawnSync.apply(null, arguments);
         return {
           status: res.status,
@@ -509,13 +708,123 @@ if (Opal.platform.name == "node") {
           stdout: res.stdout ? res.stdout.toString() : null,
           stderr: res.stderr ? res.stderr.toString() : null,
         };
-      } else {
+      } else if (platform.windows) {
         res = child_process.spawn.apply(null, arguments);
         children[res.pid] = res;
         return { status: res.exitCode, pid: res.pid, error: null, stdout: "", stderr: "" };
       }
+      // the sentinel command line: node's shell join semantics for the argv
+      // form (quoted once, sh parses it exactly like `sh -c` would)
+      let [line] = shell_join_call(arguments[0], arguments[1]);
+      line = String(line);
+      if (line.length > 100000) {
+        // fall back to the plain async spawn for an oversized command line
+        res = child_process.spawn.apply(null, arguments);
+        children[res.pid] = res;
+        return { status: null, pid: res.pid, error: null, stdout: "", stderr: "" };
+      }
+      const id = process.pid + "-" + err_seq++;
+      const f = {
+        script: path.join(SPAWN_TMP, `opal-spawn-${id}.sh`),
+        status: path.join(SPAWN_TMP, `opal-spawn-${id}.st`),
+        link: path.join(SPAWN_TMP, `opal-spawn-${id}.lk`),
+        pidfile: path.join(SPAWN_TMP, `opal-spawn-${id}.pid`),
+      };
+      let errfile = null,
+        errfd = null;
+      if (opts.shell) {
+        // the shell reports exec failures (127/126) on stderr; capture them
+        errfile = path.join(SPAWN_TMP, `opal-spawn-${id}.err`);
+        f.errfile = errfile;
+        errfd = fs.openSync(errfile, "w");
+      }
+      const stdio = opts.stdio;
+      const stdio2 = [stdio[0], stdio[1], errfd !== null ? errfd : stdio[2]];
+      let script =
+        "#!/bin/sh\n" +
+        'trap \'echo $? > "' +
+        f.status +
+        '"\' EXIT\n' +
+        'trap \'kill -TERM $c 2>/dev/null; exit 143\' TERM INT HUP USR1 USR2\n';
+      if (opts.env && opts.env !== process.env) {
+        // an explicit environment replaces the inherited one (the
+        // unsetenv_others: false merge already happened in the corelib)
+        for (const k of Object.keys(process.env)) {
+          if (!(k in opts.env) && /^[A-Za-z_][A-Za-z_0-9]*$/.test(k)) script += "unset " + k + "\n";
+        }
+        for (const k of Object.keys(opts.env)) {
+          if (/^[A-Za-z_][A-Za-z_0-9]*$/.test(k)) script += "export " + k + "=" + sh_quote(opts.env[k]) + "\n";
+        }
+      }
+      if (opts.cwd !== undefined && opts.cwd !== null) script += "cd " + sh_quote(opts.cwd) + " || exit 127\n";
+      script += 'sh -c "$1" &\nc=$!\necho $c > "' + f.pidfile + '"\nwait $c\n';
+      fs.writeFileSync(f.script, script);
+      const sres = child_process.spawn("/bin/sh", [f.script, line], {
+        stdio: stdio2,
+        // an explicit environment is exported by the script (the sentinel
+        // starts empty so the inherited one cannot leak through); with no
+        // explicit environment the sentinel just inherits node's
+        env: opts.env && opts.env !== process.env ? {} : process.env,
+      });
+      if (errfd !== null) {
+        try {
+          fs.closeSync(errfd); // the child holds its own dup
+        } catch {
+          /* already */
+        }
+      }
+      if (sres.error) {
+        spawn_cleanup(f);
+        return { status: 127, pid: null, error: sres.error.code || "EINVAL", exec_subject: line, stdout: "", stderr: "" };
+      }
+      spawn_managed[sres.pid] = f;
+      // probe for exec failures (CRuby answers them before spawn returns).
+      // Peek only: a fast clean exit stays managed so Process.wait can reap
+      // it; only an exec failure is consumed here, because CRuby reaps the
+      // child it raises for (its wait answers ECHILD afterwards). The entry
+      // is re-keyed to the real command's pid first (the sentinel is an
+      // invisible wrapper: pgrep -P and Process.kill target the command).
+      const cmdtok = (String(line).trim().split(/\s+/)[0] || "") ;
+      let status = null,
+        errcode = null,
+        subject = null,
+        real_pid = null;
+      const deadline = Date.now() + SPAWN_PROBE_MS;
+      for (;;) {
+        if (real_pid === null) {
+          let p = null;
+          try {
+            p = parseInt(fs.readFileSync(f.pidfile, "utf8").trim(), 10) || null;
+          } catch {
+            /* not written yet */
+          }
+          if (p) {
+            real_pid = p;
+            delete spawn_managed[sres.pid];
+            spawn_managed[p] = f;
+          }
+        }
+        const st = spawn_read_status(f.status);
+        if (st !== null) {
+          if (st === 127 || st === 126) {
+            const se = sh_exec_error(errfile, cmdtok);
+            if (se) {
+              status = st;
+              errcode = se.code;
+              subject = se.subject;
+              spawn_claim_status(f);
+              delete spawn_managed[real_pid || sres.pid];
+              spawn_cleanup(f);
+            }
+          }
+          break;
+        }
+        if (Date.now() >= deadline) break;
+        spawn_poll_ms(2);
+      }
+      return { status, pid: real_pid || sres.pid, error: errcode, exec_subject: subject, stdout: "", stderr: "" };
     };
-    platform.process_trap = (signal, _command, block) => {
+    platform.waitpid = (pid, flags) => spawn_waitpid(pid, flags);    platform.process_trap = (signal, _command, block) => {
       if (block == Opal.nil) block = null;
       signal = "SIG" + signal;
       let last = traps[signal];
@@ -629,6 +938,7 @@ if (Opal.platform.name == "node") {
         if (mode == "r") {
           // simply spawnSync and read data afterwards
           this.chpr = child_process.spawnSync(cmd, args, options);
+          if (this.chpr.pid) popen_pids[this.chpr.pid] = true;
           if (this.chpr.stdout) {
             let length = this.chpr.stdout.byteLength;
             if (this.err == "out") length += this.chpr.stderr.byteLength;
@@ -658,6 +968,7 @@ if (Opal.platform.name == "node") {
             }
           }
           this.chpr = child_process.spawn(cmd, args, options);
+          if (this.chpr.pid) popen_pids[this.chpr.pid] = true;
           if (this.chpr.stdout) {
             this.chpr.stdout.on("data", process_data);
             this.chpr.stdout.on("end", process_data);

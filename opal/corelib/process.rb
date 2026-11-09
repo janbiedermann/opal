@@ -354,30 +354,35 @@ module ::Process
         # (which must specify at least one ID);
         # returns the count of signals sent.
         if signal.is_a?(::Integer)
-          signal = ::Signal.list.key(signal)
-          raise(::ArgumentError, 'unknown signal') unless signal
+          signame = signal == 0 ? '0' : ::Signal.list.key(signal)
+          raise(::ArgumentError, 'unknown signal') unless signame
         elsif signal.is_a?(::String)
           signal = signal[1..] if signal[0] == '-'
           raise(::ArgumentError, 'unknown signal') if signal != signal.upcase
           signal = signal[3..] if signal.start_with?('SIG')
           raise(::ArgumentError, 'unknown signal') unless ::Signal.list.key?(signal)
+          signame = signal
         else
           raise(::ArgumentError, 'signal must be Integer or String')
         end
         own_pid = pid
+        count = 0
         ids.each do |pd|
           if pd == own_pid
-            raise(::SignalException, 'TERM') if signal == 'TERM'
-            raise(::Interrupt) if signal == 'INT'
-            next if signal == 'EXIT'
+            raise(::SignalException, 'TERM') if signame == 'TERM'
+            raise(::Interrupt) if signame == 'INT'
+            next if signame == 'EXIT'
           end
-          `$platform.kill(pd, signal.toString())` rescue nil
+          # ESRCH must reach the caller: ruby/spec uses kill(0, pid) as the
+          # "process is gone" probe after waiting for it
+          raise(::Errno::ESRCH) if `$platform.kill(pd, #{signame}.toString()) === 'ESRCH'`
+          count += 1
         end
         # emulation for other specs to pass
         ps = Process::Status.new(`{ status: 0, flags: 4 }`, ids[ids.size - 1])
         `ps.signaled = true`
         $? = ps
-        ids.size
+        count
       end
     else
       alias kill __not_implemented__
@@ -510,17 +515,22 @@ module ::Process
           args,
           `{ stdio: [#{$stdin.fileno}, #{$stdout.fileno}, #{$stderr.fileno}], wait: false }`
         )
-        if `out.status`
-          status = `out.status > 128 ? out.status - 128 : out.status`
-          raise(::Error::ENOENT) if `out.status == 127`
+        # the sentinel seam answers a string Errno code when the shell could
+        # not exec the command: CRuby has already reaped that child (its
+        # Process.wait then raises ECHILD) and raises after leaving the
+        # shell's exit status in $?; a fast clean exit stays managed for
+        # Process.wait. SystemCallError prepends strerror to the message it
+        # is given, so pass only the subject, like CRuby's spawn does.
+        if `out.error && typeof out.error == 'string'`
+          # $? keeps exit 127 whatever the shell answered: that is the code
+          # CRuby's failed spawn child exits with, and the specs check it
+          $? = ::Process::Status.new(`{ status: 127, flags: 4 }`, `out.pid`)
+          errcode = `out.error.toString()`
+          klass = (Errno.const_get(errcode) rescue Errno::ENOENT)
+          raise(klass, `out.exec_subject || #{cmdname}.toString()`)
         end
-
-        pid = `out.pid == null ? nil : out.pid`
-        $? = ::Process::Status.new(`{ status: status, flags: 4 }`, pid)
-
-        return nil if `out.error || out.status > 125`
-
-        pid
+        return nil if `out.error`
+        `out.pid == null ? nil : out.pid`
       end
     else
       alias spawn __not_implemented__
@@ -559,21 +569,24 @@ module ::Process
         # and sets $? to a Process::Status object containing information on
         # that process. Which child it waits for depends on the value of the given pid.
         pid = `$coerce_to_or_raise(pid, Opal.Integer, "to_int")`
-        pid, $? = wait2(pid, flags)
-        # if (flags & WNOHANG == WNOHANG) &&
-        #   !($?.exited? || $?.signaled? || $?.stopped? || $?.success?)
-        #   return nil
-        # end
-        pid
+        wp, status = wait2(pid, flags)
+        $? = status unless status.nil?
+        wp
       end
 
       def wait2(pid = -1, flags = 0)
         # Like Process.waitpid, but returns an array containing
-        # the child process pid and Process::Status status.
+        # the integer pid and a Process::Status object for that child process
         result = `$platform.waitpid(pid, flags)`
+        raise Errno::ECHILD if `result.pid == -1 && result.errno == 10`
+        return [nil, nil] if `result.pid === null`
         pid = `result.pid`
-        raise Errno::ECHILD if pid == -1 && 10 == `result.errno`
-        [pid, ::Process::Status.new(result, pid)]
+        status = ::Process::Status.new(
+          `{ status: result.status, flags: result.exited ? 4 : (result.signal == null ? 0 : 8), signal: result.signal }`,
+          pid
+        )
+        $? = status
+        [pid, status]
       end
 
       def waitall
@@ -590,6 +603,8 @@ module ::Process
         end
         res
       end
+
+      alias waitpid2 wait2
     else
       alias wait __not_implemented__
       alias wait2 __not_implemented__
