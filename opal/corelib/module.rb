@@ -1,4 +1,4 @@
-# helpers: truthy, coerce_to, const_set, Object, return_ivar, assign_ivar, ivar, deny_frozen_access, freeze, prop, jsid, each_ivar, has_own
+# helpers: truthy, coerce_to, coerce_to_or_raise, const_set, Object, return_ivar, assign_ivar, ivar, deny_frozen_access, freeze, prop, jsid, each_ivar, has_own
 # backtick_javascript: true
 # use_strict: true
 
@@ -691,34 +691,130 @@ class ::Module
         return self.$$full_name;
       }
 
-      var result = [], base = self;
-      // a self-referencing constant (m::N::Back = m) cycles the base-module
-      // chain; without this guard the walk below never stops
-      var visited = [];
+      // The base-module chain, ended by Object, by the first anonymous
+      // module, or by a cycle (a self-referencing constant like
+      // m::N::Back = m cycles the chain; without the guard the walk
+      // below never stops).
+      var chain = [], base = self, visited = [], cycle = false;
 
       while (base) {
-        // Give up if any of the ancestors is unnamed
-        if (base.$$name === nil || base.$$name == null) return nil;
-
-        if (visited.indexOf(base) !== -1) return nil;
+        if (visited.indexOf(base) !== -1) { cycle = true; break; }
         visited.push(base);
-
-        result.unshift(base.$$name);
-
+        chain.push(base);
+        if (base === $Object) break;
+        if (base.$$name === nil || base.$$name == null) break;
         base = base.$$base_module;
+      }
 
-        if (base === $Object) {
-          break;
+      var last = chain[chain.length - 1];
+
+      // a named cycle (m::N::Back = m) is not permanent, but the walk
+      // still carries temporary names (CRuby spells "m::N" below it)
+      if (!cycle &&
+          (last === $Object || (last.$$name !== nil && last.$$name != null))) {
+        // a permanent path (Object, or a chain that ended at a null
+        // base with every link named): temporary names are discarded
+        var parts = [];
+        for (var i = chain.length - 1; i >= 0; i--)
+          if (chain[i] !== $Object || chain.length === 1) parts.push(chain[i].$$name);
+        var permanent = parts.join('::').toString();
+        if (Object.isExtensible(self)) self.$$full_name = permanent; // frozen: no cache
+        return permanent;
+      }
+
+      // no permanent path: the nearest temporary name on the chain spells
+      // the name (it already carries any '::' nesting); below it the short
+      // constant names join on.
+      for (i = 0; i < chain.length; i++) {
+        var mod = chain[i];
+        if (mod.$$temp_name != null) {
+          var below = [];
+          for (var j = i - 1; j >= 0; j--) below.push(chain[j].$$name);
+          below.unshift(mod.$$temp_name);
+          var spelled = below.join('::').toString();
+          if (Object.isExtensible(self)) self.$$full_name = spelled; // frozen: no cache
+          return spelled;
         }
       }
 
-      if (result.length === 0) {
+      if (chain[0].$$name === nil || chain[0].$$name == null) {
+        // self is anonymous without a temporary name
         return nil;
       }
 
-      return self.$$full_name = result.join('::').toString();
+      // a temporary name once cleared (by set_temporary_name nil) leaves
+      // the module anonymous: nil, until a constant assignment names it again
+      for (i = 0; i < chain.length; i++)
+        if (chain[i].$$temp_cleared) return nil;
+
+      // named under an anonymous module: CRuby spells the anonymous head
+      // like its inspect, "#<Module:0x...>::N". The format is spelled here
+      // (not via #inspect): to_s calls name, and calling inspect from here
+      // would recurse through it.
+      var tail = [];
+      for (i = chain.length - 2; i >= 0; i--) tail.push(chain[i].$$name);
+      var head = last;
+      return ('#<' + (head.$$is_module ? 'Module' : 'Class') + ':0x' +
+        Opal.id(head).toString(16) + '>') + '::' + tail.join('::').toString();
     }
   end
+
+  def set_temporary_name(name)
+    %x{
+      if (name !== nil && name !== undefined) {
+        if (!name.$$is_string)
+          name = $coerce_to_or_raise(name, Opal.String, 'to_str');
+        name = String(name); // Ruby strings can be boxed: work on the primitive
+        if (name === '')
+          #{::Kernel.raise ::ArgumentError, 'empty class/module name'};
+        if (/^(?:::)?([A-Z][A-Za-z0-9_]*::)*[A-Z][A-Za-z0-9_]*$/.test(name))
+          #{::Kernel.raise ::ArgumentError,
+            'the temporary name must not be a constant path to avoid confusion'};
+      }
+
+      if (Opal.has_permanent_name(self)) {
+        #{::Kernel.raise ::RuntimeError, "can't change permanent name"};
+      }
+
+      self.$$temp_name = (name === nil || name === undefined) ? null : String(name);
+      self.$$temp_cleared = (name === nil || name === undefined);
+      Opal.invalidate_name_cache(self);
+      return self;
+    }
+  end
+
+  %x{
+    // shared by name/set_temporary_name/const_set: the base-module chain
+    // reaches Object with every link named -> the module carries a
+    // permanent name.
+    Opal.has_permanent_name = function (mod) {
+      var visited = [];
+      while (mod) {
+        if (visited.indexOf(mod) !== -1) return false;
+        visited.push(mod);
+        if (mod === $Object) return true;
+        if (mod.$$name === nil || mod.$$name == null) return false;
+        mod = mod.$$base_module;
+      }
+      return false;
+    };
+
+    // a name (or a temporary name) just changed: drop the computed
+    // $$full_name cache of the module and everything nested in it; an
+    // absent $$full_name is already nothing cached (and a frozen module
+    // cannot take a new property)
+    Opal.invalidate_name_cache = function (mod, seen) {
+      seen = seen || [];
+      if (seen.indexOf(mod) !== -1) return;
+      seen.push(mod);
+      if (mod.$$full_name != null) mod.$$full_name = null;
+      var consts = mod.$$const;
+      if (consts)
+        for (var name in consts)
+          if (consts[name].$$is_a_module)
+            Opal.invalidate_name_cache(consts[name], seen);
+    };
+  }
 
   def prepend(*mods)
     %x{
