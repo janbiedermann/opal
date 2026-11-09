@@ -1168,6 +1168,37 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   layer and requires neither the runtime nor mini, so a standalone entry
   measures just the patch layer (a byte-identical full bundle hid a 57 kB
   dev growth in the mini-bundled `opal/runtime/regexp_transpiler.mjs`).
+- Ruby 4 suite work: `spec/support/guard_platform.rb` (a repo file, editable)
+  models an LP64 target - `POINTER_SIZE = RbConfig::SIZEOF["void*"] * 8` (64) -
+  because `platform_is pointer_size: 64` gates whole spec blocks (bignum bits,
+  Integer shifts, pack formats). Flipping it surfaces *new failing examples*:
+  those are guard activations, not regressions - triage by name-diffing the
+  failure inventory of two full runs (`sed 's/\x1b\[[0-9;]*m//g' LOG | grep -E
+  "^  [0-9]+\. " | sed 's/^  [0-9]*\. //' | sort`).
+- `Array#pack`/`String#unpack` follow CRuby's cursor model (validated against
+  CRuby probes): pack's `'@*'` sends the output cursor back to 0, bare `'@'`
+  counts 1, `'X'` past the start raises 'X outside of string'; unpack's `'@'`
+  indexes absolutely from the String start even with `offset:` and implicitly
+  counts 0, `'X*'` moves back by the remaining length. Result tagging: pack
+  answers binary unless every directive is in {U,u,M,m}, then US-ASCII (UTF-8
+  only when a U appeared); unpack tags B/b/H/h US-ASCII, m0 is the strict
+  base64 form (ArgumentError 'invalid base64'), handlers receive `(chunk, count)`;
+  pack('U') answers CRuby's extended UTF-8 (5/6-byte heads) for 0x110000..0x7FFFFFFF.
+  The remaining j/J/q/Q/l/L byte-diff failures are the 2**53 class: spec literals
+  past 2**53 round to doubles at parse (the writers are byte-exact - filter them).
+- `Integer#<<`/`#>>` must not splice JS `<<`/`>>`: JS takes the shift width
+  modulo 32, so `1 << 31` answered -2147483648 (and poisoned String#[] length
+  guards). Multiply / `Math.floor(n / 2**k)` instead; ruby/spec's contract for
+  non-CRuby engines (limit 2**32): a non-zero left shift that wide raises
+  RangeError 'shift width too big', a right shift that wide answers 0/-1.
+- `Opal.coerce_to`'s fast path answers whatever `to_str`/`to_int` returns
+  without validating it (the "raises a TypeError if #to_str does not return a
+  String" specs hit this) - corelib readers check `typeof`/`$$is_string`
+  themselves, and `str && str.$$is_string` is a JS falsy trap: '' skips the check.
+- Opal's Time is JS Date-based: epochs past ~8.64e12 s answer a NaN year
+  (`Time.at(2**44)`), so the far-future `File.utime`/`lutime` specs are
+  unfixable; `File.lutime` needs utime's nil -> `Time.now` guard before node's
+  lutimes rejects nil.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
