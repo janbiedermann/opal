@@ -927,6 +927,29 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   over itself): `bundle exec` emulates it with Kernel#system (sync spawn,
   stdio inherited) + exit($?.exitstatus); Process.spawn/system/trap all
   exist in the node platform.
+- Async `Process.spawn` (node platform) runs the command through a *sentinel*
+  `/bin/sh` script (`/tmp/opal-spawn-<ppid>-<seq>.{sh,st,pid,err}`,
+  node_compatible.js): the EXIT trap writes the child's status to the `.st`
+  file, TERM-family traps forward the kill and exit 143, env/chdir are script
+  lines; a 300 ms *peek* probe detects exec failures and re-keys the managed
+  entry from the sentinel pid to the command's own pid (from the pidfile), so
+  `pgrep -P <spawn_pid>` is empty and `Process.kill`/`kill(0,...)` target the
+  command. CRuby contract implemented: spawn raises `Errno::ENOENT/EACCES/
+  ENOTDIR` after the fact with the *bare* subject (`raise Errno::X, subject` —
+  SystemCallError prepends strerror itself, a pre-joined message doubles it),
+  always leaves `$?` at exit 127, and reaps the failed child (its later wait
+  answers ECHILD) while a fast clean exit stays waitable; a PATH-searched
+  non-executable file answers ENOENT with the bare token; `Process.wait2`
+  (aliased `waitpid2`) sets `$?`, signal death is WIFSIGNALED (status>128 →
+  termsig=st-128); `kill(0, pid)` is a liveness probe raising ESRCH. A
+  Worker+SharedArrayBuffer variant was prototyped and rejected: node 22 has
+  no `waitpid` seam at all. Trap that cost a cycle: `misc.rb`'s spawn-args
+  `args.map!` returned `ag.$inspect()` (upstream `161050904`) — harmless
+  under node's naive shell join, corrupting once `shell_join_call` quotes
+  words for sh. `Opal.coerce_to_or_nil(str, Opal.String, "to_path")` answers
+  nil because String has no `to_path` — a chdir-style coercion chain must fall
+  back to `#to_str` on the original object. Dir restore through an unlinked
+  directory (CRuby fchdir's a saved DIR*) is unfixable on node path-chdir.
 - `stdlib/racc/parser.rb` (the Racc runtime that racc-generated gem parsers
   `require 'racc/parser'` for) was removed from stdlib: such gems must
   `gem install racc` (pure Ruby, found by `find_feature`'s `try_activate`), and
