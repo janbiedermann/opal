@@ -10,6 +10,8 @@ module ::Process
 
   # TODO: remove Number() once we got BigInt support
   RLIM_INFINITY = `$platform.RLIM_INFINITY` ? `Number($platform.RLIM_INFINITY)` : nil
+  RLIM_SAVED_MAX = `$platform.RLIM_SAVED_MAX` ? `Number($platform.RLIM_SAVED_MAX)` : nil
+  RLIM_SAVED_CUR = `$platform.RLIM_SAVED_CUR` ? `Number($platform.RLIM_SAVED_CUR)` : nil
   RLIMIT_AS = `$platform.RLIMIT_AS` || nil
   RLIMIT_CORE = `$platform.RLIMIT_CORE` || nil
   RLIMIT_CPU = `$platform.RLIMIT_CPU` || nil

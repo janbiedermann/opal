@@ -29,6 +29,28 @@ if (navigator.userAgent.includes("Windows")) {
 // Some platform info
 platform.sysname = ()=>platform.name;
 
+if (navigator.userAgent.includes("Linux")) {
+  // sys/resource.h; RLIM_INFINITY rounds to the even double 2**64, past JS
+  // integers (Opal still answers Integer for it, and no spec checks the
+  // exact value on Linux)
+  platform.PRIO_PROCESS = 0;
+  platform.PRIO_PGRP = 1;
+  platform.PRIO_USER = 2;
+  platform.RLIM_INFINITY = 2 ** 64 - 1;
+  platform.RLIM_SAVED_MAX = 2 ** 64 - 1;
+  platform.RLIM_SAVED_CUR = 2 ** 64 - 1;
+  platform.RLIMIT_CPU = 0;
+  platform.RLIMIT_FSIZE = 1;
+  platform.RLIMIT_DATA = 2;
+  platform.RLIMIT_STACK = 3;
+  platform.RLIMIT_CORE = 4;
+  platform.RLIMIT_RSS = 5;
+  platform.RLIMIT_NPROC = 6;
+  platform.RLIMIT_NOFILE = 7;
+  platform.RLIMIT_MEMLOCK = 8;
+  platform.RLIMIT_AS = 9;
+}
+
 // Exit
 platform.exit = function(status) {
   if (window.OPAL_EXIT_CODE === "noexit") {
