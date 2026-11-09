@@ -23,9 +23,11 @@ opal_filter "File" do
   fails "File.join respects the given separator if only one part has a boundary separator" # Expected "usr/bin" == "usr//bin" to be truthy but was false
   fails "File.join returns a duplicate string when given a single argument" # Expected "usr" not to be identical to "usr"
   fails "File.lchmod changes the file mode of the link and not of the file" # NotImplementedError: NotImplementedError
+  fails "File.lutime allows Time instances in the far future to set mtime and atime (but some filesystems limit it up to 2446-05-10 or 2038-01-19 or 2486-07-02)" # Expected [559444, 2486, 2446, 2038].include? 1970
   fails "File.new accepts options as a keyword argument" # Expected ArgumentError (wrong number of arguments (given 4, expected 1..3)) but no exception was raised (<File:fd 14> was returned)
   fails "File.open accepts options as a keyword argument" # Expected ArgumentError (wrong number of arguments (given 4, expected 1..3)) but no exception was raised (<File:fd 8> was returned)
   fails "File.open raises an ArgumentError if passed the wrong number of arguments" # Expected ArgumentError but no exception was raised (<File:fd 6> was returned)
+  fails "File.utime allows Time instances in the far future to set mtime and atime (but some filesystems limit it up to 2446-05-10 or 2038-01-19 or 2486-07-02)" # Expected [559444, 2486, 2446, 2038].include? 1970
   fails "File.zero? returns true for NUL" # Expected false == true to be truthy but was false
   fails "File::Stat#blksize returns nil" # Expected 4096 == nil to be truthy but was false
   fails "File::Stat#blocks returns nil" # Expected 0 to be nil
