@@ -5,6 +5,7 @@
 
 require 'fileutils'
 require 'securerandom'
+require 'corelib/string/unpack'
 
 class ::Dir
   # Temporary name generator

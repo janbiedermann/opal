@@ -26,10 +26,12 @@ GROUPS = [
 
 # The receiver and its operands, built per group (one fresh set per case).
 def build_arguments(kind)
-  re = /(w+) (w+)/
+  re = /(\w+) (\w+)/
   subject = 'alpha bravo charlie delta'
   {
-    recv: kind == :md ? (subject =~ re) : re,
+    # match, not =~: that answers the position Integer (in CRuby too),
+    # only match answers the MatchData this group measures
+    recv: kind == :md ? subject.match(re) : re,
     re: re,
     subject: subject,
     other: /alpha/,

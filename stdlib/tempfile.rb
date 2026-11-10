@@ -1,21 +1,16 @@
-# backtick_javascript: true
-# Tempfile: a StringIO-backed string that also owns a unique path -
-# the shape opal's node platform can offer: writes go to the string,
-# an empty file at the path is made at new, its content lands on
-# flush, and unlink removes it. Code
-# written against CRuby's Tempfile for the common uses (rack's upload
-# files, rewindable input, multipart spooling) gets #path, #write,
-# #rewind, #size, #flush, #unlink and #close here.
+# Tempfile: a real File at a unique path, the IO interface delegated
+# to it - the CRuby shape (Tempfile < DelegateClass(File)), ported
+# from the tempfile library (gem 0.3.1, the Ruby implementation the
+# 3.4 series shipped).
 #
-# Not covered: real file semantics (the object is a string; other
-# processes only see the written content after a flush), encoding
-# options, and the unlink-on-GC-finalizer behavior - unlinked files
-# are removed by at_exit instead.
+# Opal adaptations: CRuby's ObjectSpace finalizer is replaced by the
+# Reaper's at_exit sweep (Opal has no finalizers), and the perm is
+# passed positionally to File.open because this corelib reads perm
+# from the positional parameter, not the options hash.
 require 'delegate'
-require 'stringio'
 require 'tmpdir'
 
-class Tempfile < DelegateClass(StringIO)
+class Tempfile < DelegateClass(File)
   # Tracks the files not yet unlinked; one at_exit per process removes
   # whatever their owners forgot (CRuby does this with an object
   # space finalizer, which opal has no equivalent of).
@@ -52,111 +47,191 @@ class Tempfile < DelegateClass(StringIO)
     end
   end
 
-  # Tempfile.new(basename, opts = {}) - opts may carry :tmpdir, like
-  # rack's multipart factory passes it. With a block, yields the file
-  # and returns the file (CRuby's other shape, where the block's
-  # value is returned and the file left behind, is not followed).
+  # Tempfile.new(basename, tmpdir = nil, mode: 0, **options) - with a
+  # block, yields the file and returns it (CRuby only warns there;
+  # opal's rack uses have leaned on the yield).
   def self.new(*args, **opts, &block)
     file = super
     yield file if block
     file
   end
 
-  # Tempfile.create(basename, opts = {}) { |f| ... } - the file is
-  # flushed, closed and unlinked after the block.
-  def self.create(*args, **opts)
-    file = new(*args, **opts)
-    return file unless block_given?
-    begin
-      yield file
-    ensure
-      file.flush
-      file.close
-      file.unlink
+  def initialize(basename = '', tmpdir = nil, mode: 0, **options)
+    @unlinked = false
+    @mode = mode | File::RDWR | File::CREAT | File::EXCL
+    tmpfile = nil
+    ::Dir::Tmpname.create(basename, tmpdir, **options) do |tmpname, n, opts, _origdir|
+      tmpfile = ::File.open(tmpname, @mode, 0o600, **opts)
+      @opts = opts.dup.freeze
     end
-  end
 
-  def initialize(*args, **collected)
-    opts = {}
-    opts.update(collected)
-    opts.update(args.pop) if args.last.is_a?(Hash)
-    basename = args.shift.to_s
-    basename = 'ruby' if basename.empty?
-    # CRuby's older shape passes the tmpdir positionally.
-    positional = args.shift.to_s
-    tmpdir = opts[:tmpdir]
-    tmpdir = positional unless tmpdir && !positional.empty?
-    tmpdir = tmpdir.nil? || tmpdir.empty? ? (ENV['TMPDIR'] || Dir.tmpdir) : tmpdir
-    stamp  = "#{basename}-#{(rand * (2**48)).floor.to_s(16).rjust(12, '0')}-#{Process.pid}"
-    @path = File.join(tmpdir, stamp)
-    # like CRuby: the path exists from new on, even before content;
-    # flushing is what makes it hold the written string.
-    begin
-      File.write(@path, '')
-    rescue StandardError
-      nil
-    end
-    super(StringIO.new)
+    super(tmpfile)
     Tempfile::Reaper.register(self)
   end
 
-  attr_reader :path
+  # Opens or reopens the file with mode "r+".
+  def open
+    _close
 
-  def binmode
-    self
+    mode = @mode & ~(File::CREAT | File::EXCL)
+    __setobj__(::File.open(__getobj__.path, mode, 0o600, **@opts))
+
+    __getobj__
   end
 
-  def open(*)
-    self
+  def _close # :nodoc:
+    __getobj__.close
+  end
+  protected :_close
+
+  # Closes the file; an unlink_now true also unlinks (deletes) it.
+  def close(unlink_now = false)
+    _close
+    unlink if unlink_now
   end
 
-  def chmod(mode)
-    begin
-      File.chmod(mode, @path) if @path && File.exist?(@path)
-    rescue StandardError
-      nil
-    end
-    0
-  end
-
-  # byte size of the written string, like CRuby's (#size, not
-  # StringIO's character count).
-  def size
-    __getobj__.string.bytesize
-  end
-  alias filesize size
-  alias bytesize size
-
-  # materialize the string as the file on disk.
-  def flush
-    File.write(@path, __getobj__.string) if @path
-    self
-  rescue StandardError
-    self
-  end
-
-  def close
-    flush
-  end
-
+  # Closes and unlinks (deletes) the file, as close(true) does.
   def close!
-    unlink
-    close
+    close(true)
   end
 
+  # Unlinks (deletes) the file from the filesystem; the later close or
+  # finalizer sweep then finds nothing to remove.
   def unlink
-    return if @path.nil?
+    return if @unlinked
     begin
-      File.delete(@path) if File.exist?(@path)
-    rescue StandardError
-      nil
+      ::File.unlink(__getobj__.path)
+    rescue Errno::ENOENT
+    rescue Errno::EACCES
+      # may not be able to unlink on Windows; just ignore
+      return
     end
-    @path = nil
+
+    @unlinked = true
   end
   alias delete unlink
 
-  def close_on_unlink(*)
-    # rack 3 does not use it; keep the call shape.
-    false
+  # The path of the temporary file, nil once #unlink has run.
+  def path
+    @unlinked ? nil : __getobj__.path
+  end
+
+  # The size of the temporary file (the writes reach the fd without
+  # buffering here, so its stat answers live; a closed one reads the
+  # disk).
+  def size
+    if !__getobj__.closed?
+      __getobj__.size
+    else
+      ::File.size(__getobj__.path)
+    end
+  end
+  alias length size
+
+  def inspect
+    if __getobj__.closed?
+      "#<#{self.class}:#{path} (closed)>"
+    else
+      "#<#{self.class}:#{path}>"
+    end
+  end
+
+  # Kernel's output methods are public on Object in opal, so they sit
+  # in Delegator.public_api and DelegateClass(File) leaves them out of
+  # the delegation; CRuby's Tempfile gets File's versions through
+  # them, and the library specs use them.
+  %i[print puts printf readline readlines gets putc].each do |mid|
+    define_method(mid) { |*args| __getobj__.public_send(mid, *args) }
+  end
+
+  class << self
+    # new plus a block that closes (but does not unlink) the file.
+    def open(*args, **kw)
+      tempfile = new(*args, **kw)
+
+      if block_given?
+        begin
+          yield(tempfile)
+        ensure
+          tempfile.close
+        end
+      else
+        tempfile
+      end
+    end
+
+    # create returns a plain File; with a block the file is closed
+    # and unlinked at the end, and anonymous: true unlinks it up
+    # front (the fd stays usable, the path reads the bare tmpdir).
+    def create(basename = '', tmpdir = nil, mode: 0, anonymous: false, **options, &block)
+      if anonymous
+        send :create_anonymous, basename, tmpdir, mode: mode, **options, &block
+      else
+        send :create_with_filename, basename, tmpdir, mode: mode, **options, &block
+      end
+    end
+
+    private def create_with_filename(basename = '', tmpdir = nil, mode: 0, **options)
+      tmpfile = nil
+      ::Dir::Tmpname.create(basename, tmpdir, **options) do |tmpname, n, opts, _origdir|
+        mode |= File::RDWR | File::CREAT | File::EXCL
+        tmpfile = ::File.open(tmpname, mode, 0o600, **opts)
+      end
+      if block_given?
+        begin
+          yield tmpfile
+        ensure
+          unlinked = nil
+          unless tmpfile.closed?
+            if ::File.identical?(tmpfile, tmpfile.path)
+              unlinked = ::File.unlink(tmpfile.path) rescue nil
+            end
+            tmpfile.close
+          end
+          unless unlinked
+            begin
+              ::File.unlink(tmpfile.path)
+            rescue Errno::ENOENT
+            end
+          end
+        end
+      else
+        tmpfile
+      end
+    end
+
+    private def create_anonymous(basename = '', tmpdir = nil, mode: 0, **options, &block)
+      tmpfile = nil
+      tmpdir = ::Dir.tmpdir if tmpdir.nil?
+      if defined?(::File::TMPFILE) # O_TMPFILE since Linux 3.11
+        begin
+          tmpfile = ::File.open(tmpdir, ::File::RDWR | ::File::TMPFILE, 0o600)
+        rescue Errno::EISDIR, Errno::ENOENT, Errno::EOPNOTSUPP
+          # kernel or the filesystem does not support O_TMPFILE
+          # fallback to create-and-unlink
+        end
+      end
+      if tmpfile.nil?
+        mode |= ::File::SHARE_DELETE | ::File::BINARY
+        tmpfile = send(:create_with_filename, basename, tmpdir, mode: mode, **options)
+        ::File.unlink(tmpfile.path)
+        tmppath = tmpfile.path
+      end
+      path = ::File.join(tmpdir, '')
+      unless tmppath == path
+        # clear the path: the fd rewrapped under the bare tmpdir name
+        tmpfile.autoclose = false
+        tmpfile = ::File.new(tmpfile.fileno, mode: ::File::RDWR, path: path)
+      end
+      if block
+        begin
+          yield tmpfile
+        ensure
+          tmpfile.close
+        end
+      else
+        tmpfile
+      end
+    end
   end
 end

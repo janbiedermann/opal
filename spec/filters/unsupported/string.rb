@@ -214,48 +214,52 @@ opal_unsupported_filter "String" do
   fails "String#dup does not modify the original string when changing dupped string" # NotImplementedError: String#[]= not supported. Mutable String methods are not supported in Opal.
   fails "String#each_line does not care if the string is modified while substituting" # NotImplementedError: String#[]= not supported. Mutable String methods are not supported in Opal.
   fails "String#each_line raises a TypeError when the separator is a symbol" # Expected TypeError but no exception was raised (["hello", " wo", "rld"] was returned)
-  fails "String#encode! given the xml: :attr option replaces all instances of '&' with '&amp;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :attr option replaces all instances of '<' with '&lt;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :attr option replaces all instances of '>' with '&gt;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :attr option replaces all instances of '\"' with '&quot;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :attr option replaces undefined characters with their upper-case hexadecimal numeric character references" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :attr option surrounds the encoded text with double-quotes" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :text option does not replace '\"'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :text option replaces all instances of '&' with '&amp;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :text option replaces all instances of '<' with '&lt;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :text option replaces all instances of '>' with '&gt;'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! given the xml: :text option replaces undefined characters with their upper-case hexadecimal numeric character references" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! raises ArgumentError if the value of the :xml option is not :text or :attr" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed no options raises an Encoding::ConverterNotFoundError when no conversion is possible" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed no options returns self for a ASCII-only String when Encoding.default_internal is nil" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed no options returns self when Encoding.default_internal is nil" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed no options transcodes a 7-bit String despite no generic converting being available" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed no options transcodes to Encoding.default_internal when set" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed options calls #to_hash to convert the object" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed options does not process transcoding options if not transcoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed options raises an Encoding::ConverterNotFoundError when no conversion is possible despite 'invalid: :replace, undef: :replace'" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed options replaces invalid characters when replacing Emacs-Mule encoded strings" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed options returns self for ASCII-only String when Encoding.default_internal is nil" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed options transcodes to Encoding.default_internal when set" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to encoding accepts a String argument" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to encoding calls #to_str to convert the object to an Encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to encoding raises an Encoding::ConverterNotFoundError for an invalid encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to encoding raises an Encoding::ConverterNotFoundError when no conversion is possible" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to encoding returns self" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to encoding transcodes Japanese multibyte characters" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to encoding transcodes a 7-bit String despite no generic converting being available" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to encoding transcodes to the passed encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, from calls #to_str to convert the from object to an Encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, from returns self" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, from transcodes between the encodings ignoring the String encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, from, options calls #to_hash to convert the options object" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, from, options calls #to_str to convert the from object to an encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, from, options calls #to_str to convert the to object to an encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, from, options replaces invalid characters in the destination encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, from, options replaces undefined characters in the destination encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, options calls #to_hash to convert the options object" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, options replaces invalid characters in the destination encoding" # NoMethodError: undefined method `default_internal' for Encoding
-  fails "String#encode! when passed to, options replaces undefined characters in the destination encoding" # NoMethodError: undefined method `default_internal' for Encoding
+  fails "String#encode! given the xml: :attr option replaces all instances of '&' with '&amp;'" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :attr option replaces all instances of '<' with '&lt;'" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :attr option replaces all instances of '>' with '&gt;'" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :attr option replaces all instances of '\"' with '&quot;'" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :attr option replaces undefined characters with their upper-case hexadecimal numeric character references" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :attr option surrounds the encoded text with double-quotes" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :text option does not replace '\"'" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :text option replaces all instances of '&' with '&amp;'" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :text option replaces all instances of '<' with '&lt;'" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :text option replaces all instances of '>' with '&gt;'" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! given the xml: :text option replaces undefined characters with their upper-case hexadecimal numeric character references" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! raises ArgumentError if the value of the :xml option is not :text or :attr" # Expected ArgumentError but got: NotImplementedError
+  fails "String#encode! raises a FrozenError when called on a frozen String when it's a no-op" # Expected FrozenError but got: NotImplementedError
+  fails "String#encode! raises a FrozenError when called on a frozen String" # Expected FrozenError but got: NotImplementedError
+  fails "String#encode! when passed no options raises an Encoding::ConverterNotFoundError when no conversion is possible" # NameError: uninitialized constant Encoding::Emacs_Mule
+  fails "String#encode! when passed no options returns self for a ASCII-only String when Encoding.default_internal is nil" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed no options returns self when Encoding.default_internal is nil" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed no options transcodes a 7-bit String despite no generic converting being available" # Expected Encoding::ConverterNotFoundError but got: NameError
+  fails "String#encode! when passed no options transcodes to Encoding.default_internal when set" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed options calls #to_hash to convert the object" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed options does not process transcoding options if not transcoding" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed options raises an Encoding::ConverterNotFoundError when no conversion is possible despite 'invalid: :replace, undef: :replace'" # NameError: uninitialized constant Encoding::Emacs_Mule
+  fails "String#encode! when passed options replaces invalid characters when replacing Emacs-Mule encoded strings" # ArgumentError: unknown encoding name - Emacs-Mule
+  fails "String#encode! when passed options returns self for ASCII-only String when Encoding.default_internal is nil" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed options transcodes to Encoding.default_internal when set" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to encoding accepts a String argument" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to encoding calls #to_str to convert the object to an Encoding" # Mock 'string encode encoding' expected to receive to_str("any_args") exactly 1 times but received it 0 times
+  fails "String#encode! when passed to encoding raises an Encoding::ConverterNotFoundError for an invalid encoding" # Expected Encoding::ConverterNotFoundError but got: NotImplementedError
+  fails "String#encode! when passed to encoding raises an Encoding::ConverterNotFoundError when no conversion is possible" # Expected Encoding::ConverterNotFoundError but got: NameError
+  fails "String#encode! when passed to encoding raises an Encoding::UndefinedConversionError when a character cannot be represented in the destination encoding" # Expected Encoding::UndefinedConversionError but got: NotImplementedError
+  fails "String#encode! when passed to encoding returns self" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to encoding transcodes Japanese multibyte characters" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to encoding transcodes a 7-bit String despite no generic converting being available" # Expected Encoding::ConverterNotFoundError but got: NameError
+  fails "String#encode! when passed to encoding transcodes to the passed encoding" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to, from calls #to_str to convert the from object to an Encoding" # Mock 'string encode encoding' expected to receive to_str("any_args") exactly 1 times but received it 0 times
+  fails "String#encode! when passed to, from returns self" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to, from transcodes between the encodings ignoring the String encoding" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to, from, options calls #to_hash to convert the options object" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to, from, options calls #to_str to convert the from object to an encoding" # Mock 'string encode to encoding' expected to receive to_str("any_args") exactly 1 times but received it 0 times
+  fails "String#encode! when passed to, from, options calls #to_str to convert the to object to an encoding" # Mock 'string encode to encoding' expected to receive to_str("any_args") exactly 1 times but received it 0 times
+  fails "String#encode! when passed to, from, options replaces invalid characters in the destination encoding" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to, from, options replaces undefined characters in the destination encoding" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to, options calls #to_hash to convert the options object" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to, options raises UndefinedConversionError for characters not representable in destination encoding with only invalid: :replace" # Expected Encoding::UndefinedConversionError but got: NotImplementedError
+  fails "String#encode! when passed to, options replaces invalid characters in the destination encoding" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#encode! when passed to, options replaces undefined characters in the destination encoding" # NotImplementedError: String#encode! not supported. Mutable String methods are currently not supported in Opal.
   fails "String#gsub with pattern and Hash ignores non-String keys" # Expected "tazoo" == "taboo" to be truthy but was false
   fails "String#gsub! with pattern and Hash coerces the hash values with #to_s" # Mock '!' expected to receive to_s("any_args") exactly 1 times but received it 0 times
   fails "String#gsub! with pattern and Hash doesn't interpolate special sequences like \\1 for the block's return value" # NotImplementedError: String#gsub! not supported. Mutable String methods are not supported in Opal.

@@ -195,7 +195,36 @@ class ::IO
         # Copies from the given src to the given dst, returning the number of bytes copied.
         %x{
           let src_opened = false, dest_opened = false, rpartial;
-          if (!src['$is_a?'](Opal.IO) && src['$respond_to?']('to_path')) src = src.$to_path();
+          // length and offset convert through to_int before anything
+          // else: the mock specs count exactly one call whatever the
+          // src/dst shape is. The coerce_to fast path answers whatever
+          // to_int returned, so the Integer itself is checked here,
+          // as CRuby's rb_check_type after RT2INT does.
+          let class_name = function (v) {
+            try { return v['$class']()['$name'](); } catch { return typeof v; }
+          };
+          if (src_length !== nil) {
+            src_length = $coerce_to(src_length, Opal.Integer, 'to_int');
+            if (!(src_length.$$is_number && Number.isInteger(src_length))) {
+              $raise(Opal.TypeError, "can't convert " + class_name(src_length) + " to Integer");
+            }
+          }
+          if (src_offset !== nil) {
+            src_offset = $coerce_to(src_offset, Opal.Integer, 'to_int');
+            if (!(src_offset.$$is_number && Number.isInteger(src_offset))) {
+              $raise(Opal.TypeError, "can't convert " + class_name(src_offset) + " to Integer");
+            }
+          }
+          // IO-like first, path conversion only for objects that do
+          // not read or write: CRuby's io_copy_stream keeps an IO (a
+          // Tempfile responds to to_path too) and converts the rest
+          // through to_path
+          if (!src['$respond_to?']('read') && !src['$respond_to?']('readpartial')) {
+            if (src['$respond_to?']('to_path')) {
+              // a to_path that answers a non-String is CRuby's TypeError
+              src = $coerce_to(src.$to_path(), Opal.String, 'to_str');
+            }
+          }
           let src_io;
           if (src.$$is_string) {
             let fd = $platform.io_open_path(src.toString(), #{::File::Constants::RDONLY});
@@ -211,10 +240,16 @@ class ::IO
             }
             src_io = src;
           }
-          if (!dst['$is_a?'](Opal.IO) && dst['$respond_to?']('to_path')) dst = dst.$to_path();
+          if (!dst['$respond_to?']('write')) {
+            if (dst['$respond_to?']('to_path')) {
+              dst = $coerce_to(dst.$to_path(), Opal.String, 'to_str');
+            }
+          }
           let dst_io;
           if (dst.$$is_string) {
-            let fd = $platform.io_open_path(dst.toString(), #{::File::Constants::CREAT} | #{::File::Constants::WRONLY});
+            // a named destination is opened like CRuby's "wb": created
+            // and truncated, so a zero-length copy still leaves it empty
+            let fd = $platform.io_open_path(dst.toString(), #{::File::Constants::CREAT} | #{::File::Constants::WRONLY} | #{::File::Constants::TRUNC});
             dest_opened = true;
             dst_io = Opal.IO.$new(fd, 'w');
           } else {
@@ -231,22 +266,32 @@ class ::IO
           if (truthy(src_length)) bsize = Math.min(bsize, src_length);
           let total_bytes = 0, src_orig_pos = nil;
           if (truthy(src_offset)) {
-            if (src_io['$respond_to?']('stat') && src_io.$stat()['$pipe?']()) $raise(#{::Errno::ESPIPE});
+            // an offset over a pipe is ESPIPE; the real stat check for
+            // an OS pipe, and the platform's pipe table for the emulated
+            // IO.pipe ends (whose fds are not OS pipes)
+            let is_pipe =
+              (src_io['$respond_to?']('stat') && src_io.$stat()['$pipe?']()) ||
+              (Opal.platform.pipes != null && Opal.platform.pipes[src_io.fd] != null);
+            if (is_pipe) $raise(#{::Errno::ESPIPE});
             if (!src_opened && src_io['$respond_to?']('pos')) src_orig_pos = src_io.pos;
             src_io['$pos='](src_offset);
           }
 
           let data;
           try {
-            do {
-              if (truthy(src_length) && (total_bytes + bsize) > src_length) bsize = src_length - total_bytes;
-              if (rpartial) {
-                try { data = src_io.$readpartial(bsize, nil); } catch (e) { $pop_exception(e); data = nil; }
-              } else {
-                data = src_io.$read(bsize, nil);
-              }
-              if (truthy(data)) total_bytes += dst_io.$write(data);
-            } while (truthy(data) && (!truthy(src_length) || total_bytes < src_length));
+            // a zero-length copy opens both sides (the named one is
+            // created and truncated) but reads and writes nothing
+            if (src_length !== 0) {
+              do {
+                if (truthy(src_length) && (total_bytes + bsize) > src_length) bsize = src_length - total_bytes;
+                if (rpartial) {
+                  try { data = src_io.$readpartial(bsize, nil); } catch (e) { $pop_exception(e); data = nil; }
+                } else {
+                  data = src_io.$read(bsize, nil);
+                }
+                if (truthy(data)) total_bytes += dst_io.$write(data);
+              } while (truthy(data) && (!truthy(src_length) || total_bytes < src_length));
+            }
           } finally {
             if (truthy(src_offset) && !src_opened && src_io['$respond_to?']('pos=')) src_io['$pos='](src_orig_pos);
             if (src_opened) src_io.$close();
@@ -1424,7 +1469,13 @@ class ::IO
             self.pos += bytes_read;
             if (bytes_read < read_len) break;
           }
-          if (length !== nil && length !== Infinity && bytes_read === 0) return $str('', xenc);
+          // a full read of length > 0 that got nothing is at EOF: CRuby
+          // answers nil (the empty string is only the length-0 answer);
+          // files and emulated pipes took the eof guard above, so this
+          // branch is the real OS pipes and the ttys
+          if (length !== nil && length !== Infinity && bytes_read === 0) {
+            return length === 0 ? $str('', xenc) : nil;
+          }
           let result = self.buffer.$get_raw_string(0, total_bytes_read, xenc, false);
           if (!is_nil(self.int_enc) && !truthy(binm)) result.$force_encoding(self.int_enc);
           return result;

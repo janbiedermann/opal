@@ -167,7 +167,7 @@ opal_filter "IO" do
   fails "IO#write_nonblock writes to the current position after IO#read" # NoMethodError: undefined method `write_nonblock' for <File:fd 28>
   fails "IO.binwrite accepts options as a keyword argument" # Expected ArgumentError (wrong number of arguments (given 4, expected 2..3)) but no exception was raised (2 was returned)
   fails "IO.copy_stream does not use buffering when writing to STDOUT" # Expected nil == "bar" to be truthy but was false
-  fails "IO.copy_stream from a pipe IO raises an error when an offset is specified" # Expected Errno::ESPIPE but no exception was raised (8 was returned)
+  fails "IO.copy_stream given length calls #read/#readpartial with remaining bytes count" # NotImplementedError: String#slice! not supported. Mutable String methods are currently not supported in Opal.
   fails "IO.copy_stream with a destination that does partial reads calls #write repeatedly on the destination Object" # NotImplementedError: Thread creation not available
   fails "IO.for_fd accepts options as keyword arguments" # Expected ArgumentError (wrong number of arguments (given 3, expected 1..2)) but no exception was raised (<IO:fd 35> was returned)
   fails "IO.for_fd ignores the :encoding option when the :external_encoding option is present" # Expected warning to match: /Ignoring encoding parameter/ but got: ""

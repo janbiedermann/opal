@@ -894,13 +894,13 @@ class ::String
         }
 
         if (directive === 'x') {
-          var pos = allBytes.length - buffer.length;
+          var xskip = allBytes.length - buffer.length;
           if (count === Infinity) {
             buffer = [];
           } else {
-            if (pos + count > allBytes.length)
+            if (xskip + count > allBytes.length)
               #{::Kernel.raise ::ArgumentError, 'x outside of string'};
-            buffer = allBytes.slice(pos + count);
+            buffer = allBytes.slice(xskip + count);
           }
           return;
         }

@@ -28,7 +28,15 @@ module ::Opal
         return pattern; // RegExp already has the global flag
       }
       if (pattern.$$g == null) {
-        pattern.$$g = new RegExp(pattern.source, 'g' + pattern.flags);
+        // MatchData wants the group indices: the d flag ships them with
+        // every exec result
+        var fl = pattern.flags.indexOf('d') >= 0 ? pattern.flags : pattern.flags + 'd';
+        pattern.$$g = new RegExp(pattern.source, 'g' + fl);
+        // keep the Ruby-side annotation on the copy: MatchData#regexp
+        // answers this object, and it must inspect and compare like the
+        // pattern the program wrote
+        if (pattern.$$source != null) { pattern.$$g.$$source = pattern.$$source; }
+        if (pattern.$$options != null) { pattern.$$g.$$options = pattern.$$options; }
       } else {
         pattern.$$g.lastIndex = null; // reset lastIndex property
       }
@@ -133,9 +141,12 @@ module ::Opal
         engine = Opal.escape_metacharacters(engineParts.join(''));
       }
 
+      // MatchData reads its group positions from the exec result: the d
+      // flag ships those indices (the annotation below keeps the Ruby
+      // flags, so d never shows in inspect or options)
       var output = Opal.transform_regexp(engine, flags);
-
-      var regexp = new RegExp(output[0], output[1]);
+      var fl = output[1].indexOf('d') >= 0 ? output[1] : output[1] + 'd';
+      var regexp = new RegExp(output[0], fl);
       if (source != output[0]) regexp.$$source = source
       if (flags != output[1]) regexp.$$options = flags;
       return regexp;
@@ -153,7 +164,10 @@ module ::Opal
 
   # Annotated empty regexp
   def self.empty_regexp(flags)
-    `Opal.annotate_regexp(new RegExp(/(?:)/, flags), '')`
+    %x{
+      var fl = flags == null ? 'd' : (flags.indexOf('d') >= 0 ? flags : flags + 'd');
+      return Opal.annotate_regexp(new RegExp(/(?:)/, fl), '', flags == null ? '' : flags);
+    }
   end
 
   # $+: the text matched by the rightmost group that matched. It isn't the
