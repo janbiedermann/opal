@@ -1242,6 +1242,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (`Time.at(2**44)`), so the far-future `File.utime`/`lutime` specs are
   unfixable; `File.lutime` needs utime's nil -> `Time.now` guard before node's
   lutimes rejects nil.
+- Opal makes Kernel's methods public, so `print puts readline readlines gets putc`
+  appear in `Delegator.public_api`, and `DelegateClass(File)` subtracts that list:
+  a delegator class like Tempfile must re-delegate those by hand or `t.puts`
+  becomes `Kernel#puts` ($stdout), `t.readline` becomes `Kernel#readline` (STDIN,
+  answers nil). stdlib/tmpdir.rb requires `corelib/string/unpack` for its
+  `unpack1("L")` naming (opal/full loads unpack otherwise only in full builds).
+  An mspec "NotImplementedError: String#<< not supported" on a `should.raise(...)`
+  example is often mspec's own failure-message formatting dying: the real mismatch
+  (e.g. Symbol≡String making CRuby's conversion TypeError unraisable) hides behind it.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
