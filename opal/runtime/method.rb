@@ -289,16 +289,7 @@ module ::Opal
   # @raise [ArgumentError]
   def self.ac(actual, expected, object, meth)
     %x{
-      var inspect = '';
-      if (object.$$is_a_module) {
-        inspect += object.$$name + '.';
-      }
-      else {
-        inspect += object.$$class.$$name + '#';
-      }
-      inspect += meth;
-
-      $raise(Opal.ArgumentError, '[' + inspect + '] wrong number of arguments (given ' + actual + ', expected ' + expected + ')');
+      $raise(Opal.ArgumentError, 'wrong number of arguments (given ' + actual + ', expected ' + expected + ')')
     }
   end
 
