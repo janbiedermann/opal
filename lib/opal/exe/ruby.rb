@@ -95,6 +95,10 @@ module RubyCommand
           # which mspec's ruby_exe probes pass): accepted and no effect - Opal
           # string literals are already immutable.
           when /\A--(enable|disable)(=|\z)/ then nil
+          # mspec also passes --disable-gems (ruby still parses it): the
+          # bundled RubyGems cannot be switched off, so it is accepted and
+          # ignored.
+          when '--disable-gems', '--enable-gems' then nil
           else raise OptionError, "invalid option #{arg}"
           end
         elsif arg.start_with?('-') && arg.length > 1

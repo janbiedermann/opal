@@ -753,6 +753,12 @@ module ::Enumerable
     }
   end
 
+  # CRuby's Enumerable#join: collect the elements and let Array#join stringify
+  # them (a nil separator is $,, which Array#join resolves itself)
+  def join(sep = nil)
+    to_a.join(sep)
+  end
+
   def lazy
     ::Enumerator::Lazy.new(self, enumerator_size) do |enum, *args|
       enum.yield(*args)

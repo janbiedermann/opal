@@ -1,8 +1,13 @@
-# helpers: freeze, deny_frozen_access, hash_put, send, truthy, yield1, hash_get, hash_delete, thrower, eqeq
+# helpers: freeze, deny_frozen_access, send, truthy, yield1, hash_get, hash_delete, thrower, eqeq
 # backtick_javascript: true
 # use_strict: true
 
 # Portions Copyright (c) 2002-2013 Akinori MUSHA <knu@iDaemons.org>
+
+# Set#divide's arity-2 form runs the strongly connected components of the
+# relation graph (Graph below); tsort is pure Ruby and pulls in nothing else
+require 'tsort'
+
 class ::Set
   include ::Enumerable
 
@@ -14,17 +19,60 @@ class ::Set
     @hash = {}
 
     return if enum.nil?
-    ::Kernel.raise ::ArgumentError, 'value must be enumerable' unless ::Enumerable === enum
 
     if block
-      enum.each { |item| add(yield(item)) }
+      do_with_enum(enum) { |item| add(yield(item)) }
     else
       merge(enum)
     end
   end
 
+  # the duck-typed Enumerable read-in: each_entry when the object has one,
+  # else each (CRuby's Set calls neither Enumerable#none nor is_a?)
+  def do_with_enum(enumerable, &block)
+    if enumerable.respond_to?(:each_entry)
+      enumerable.each_entry(&block) if block
+    elsif enumerable.respond_to?(:each)
+      enumerable.each(&block) if block
+    else
+      ::Kernel.raise ::ArgumentError, 'value must be enumerable'
+    end
+  end
+  private :do_with_enum
+
+  # Set#divide's TSort graph: an element's array of the elements it relates
+  # to; the strongly connected components are the divided subsets
+  class Graph
+    include ::TSort
+
+    def initialize
+      @edges = {}
+    end
+
+    def []=(node, children)
+      @edges[node] = children
+    end
+
+    def tsort_each_node(&block)
+      @edges.each_key(&block)
+    end
+
+    def tsort_each_child(node, &block)
+      @edges.fetch(node).each(&block)
+    end
+  end
+
+  # clone copies the instance variables, and a frozen Set's Hash is frozen:
+  # the copy takes its own (unfrozen) Hash, as CRuby's initialize_copy does;
+  # Set#freeze still freezes both sides afterwards
+  def initialize_copy(other)
+    @hash = other.instance_variable_get(:@hash).dup
+  end
+
   def dup
     result = self.class.new
+    # the flag belongs to the hash, not the elements: copy it before merging
+    result.compare_by_identity if compare_by_identity?
     result.merge(self)
   end
 
@@ -36,8 +84,10 @@ class ::Set
     dup.subtract(enum)
   end
 
-  def inspect
-    "#<Set: {#{to_a.join(',')}}>"
+  # Ruby 4.0 renders a Set as `Set[elem, elem]` (inspect and to_s are one
+  # method); an element already being rendered - a cycle - prints `Set[...]`.
+  def to_s
+    `(() => $set_to_s(self, []))()`
   end
 
   def ==(other)
@@ -80,6 +130,7 @@ class ::Set
   def add(o)
     # left in Ruby: `@hash[o] = true` already compiles to one Hash call, and
     # the JS body with $deny_frozen_access + $hash_put measured slower (97 -> 105 ns)
+    `check_iterating(self)`
     @hash[o] = true
     self
   end
@@ -105,6 +156,8 @@ class ::Set
   end
 
   def compare_by_identity
+    raise ::FrozenError, "can't modify frozen #{self.class.name}: #{to_s}" if frozen?
+
     if @hash.respond_to?(:compare_by_identity)
       @hash.compare_by_identity
       self
@@ -196,22 +249,17 @@ class ::Set
 
   def each(&block)
     return enum_for(:each) unless block_given?
-    @hash.each_key(&block)
+    `self.$$iterating = (self.$$iterating || 0) + 1`
+    begin
+      @hash.each_key(&block)
+    ensure
+      `self.$$iterating--`
+    end
     self
   end
 
   def empty?
     `self.hash.size === 0`
-  end
-
-  def eql?(other)
-    # `other.instance_eval { @hash }` reads the same ivar; instance_eval is the
-    # cost. A missing ivar reads as nil, as `instance_eval` would give.
-    %x{
-      let other_hash = other.hash === undefined ? nil : other.hash;
-
-      return self.hash['$eql?'](other_hash);
-    }
   end
 
   def clear
@@ -226,20 +274,35 @@ class ::Set
 
   # the parameter is named `enumerable`, not `enum`: `enum` is a JavaScript
   # reserved word, so a %x{} body cannot reference it
-  def merge(enumerable)
-    %x{
-      $send(enumerable, 'each', [], function $$merge(item) {
-        $deny_frozen_access(self.hash);
-        $hash_put(self.hash, item, true);
-      });
+  def merge(*args)
+    args.each do |enumerable|
+      if enumerable.instance_of?(self.class)
+        # the fast path bypasses #add: it checks the iteration itself, and
+        # Hash#update keeps this set's compare_by_identity flag
+        `check_iterating(self)`
+        @hash.update(enumerable.instance_variable_get(:@hash))
+      else
+        do_with_enum(enumerable) { |item| add(item) }
+      end
+    end
 
-      return self;
-    }
+    self
   end
 
   def replace(enum)
-    clear
-    merge(enum)
+    `check_iterating(self)`
+
+    if ::Set === enum
+      # a Set argument decides the mode: its compare_by_identity flag is
+      # transferred, in both directions
+      new_hash = {}
+      new_hash.compare_by_identity if enum.compare_by_identity?
+      @hash = new_hash
+      merge(enum)
+    else
+      clear
+      merge(enum)
+    end
 
     self
   end
@@ -247,6 +310,13 @@ class ::Set
   def size
     # Hash#size is an alias of #length, whose body is `self.size`
     `self.hash.size`
+  end
+
+  # content-based like CRuby's: Hash#hash ignores the insertion order and
+  # keeps the cyclic-structure guard; this is what makes equal nested Sets
+  # work as Hash keys and lets Set#== compare the @hashes directly
+  def hash
+    @hash.hash
   end
 
   # `enumerable`, not `enum`: `enum` is a JavaScript reserved word
@@ -268,9 +338,94 @@ class ::Set
     dup.merge(enum)
   end
 
+  def &(enum)
+    unless enum.respond_to? :each
+      ::Kernel.raise ::ArgumentError, 'value must be enumerable'
+    end
+    dup.keep_if { |o| enum.include?(o) }
+  end
+
+  # symmetric difference: an element given twice is removed from self once,
+  # and an element not in self is added once (the hash dedups the additions)
+  def ^(enum)
+    unless enum.respond_to? :each
+      ::Kernel.raise ::ArgumentError, 'value must be enumerable'
+    end
+
+    result = dup
+    enum.each do |item|
+      if include?(item)
+        result.delete(item)
+      else
+        result.add(item)
+      end
+    end
+    result
+  end
+
+  def flatten
+    self.class.new.flatten_merge(self)
+  end
+
+  def flatten!
+    # self is only touched when there is a Set to dissolve: a Set that holds
+    # no Set keeps everything, including the compare_by_identity flag
+    has_nested = false
+    each { |o| has_nested = true if ::Set === o }
+    return nil unless has_nested
+
+    result = self.class.new
+    result.compare_by_identity if compare_by_identity?
+    result.flatten_merge(self)
+    replace(result)
+  end
+
+  def flatten_merge(set, seen = Set.new)
+    set.each do |o|
+      if ::Set === o
+        if seen.include?(o)
+          ::Kernel.raise ::ArgumentError, 'tried to flatten recursive Set'
+        end
+        seen.add(o)
+        flatten_merge(o, seen)
+        seen.delete(o)
+      else
+        add(o)
+      end
+    end
+    self
+  end
+
   %x{
     function is_set(set) {
       #{`set`.is_a?(::Set) || ::Kernel.raise(::ArgumentError, 'value must be a set')}
+    }
+
+    // the flag a `each` holds while it walks; add/merge/replace refuse to
+    // move the hash under the walk, as CRuby's does
+    function check_iterating(set) {
+      if (set.$$iterating > 0) {
+        Opal.Kernel.$raise(Opal.RuntimeError, "can't add a new item into set during iteration");
+      }
+    }
+
+    // Ruby 4.0's Set rendering: `Set[a, b]`, and `Set[...]` for an element
+    // already on the stack - CRuby's cycle marker
+    function $set_to_s(set, stack) {
+      if (stack.indexOf(set) !== -1) return 'Set[...]';
+
+      stack.push(set);
+      try {
+        var keys = set.hash.$keys(),
+            parts = new Array(keys.length);
+        for (var i = 0; i < keys.length; i++) {
+          var key = keys[i];
+          parts[i] = Opal.is_a(key, Opal.Set) ? $set_to_s(key, stack) : Opal.$inspect(key);
+        }
+        return 'Set[' + parts.join(', ') + ']';
+      } finally {
+        stack.pop();
+      }
     }
 
     // the keys `delete_if` and `keep_if` decided to drop
@@ -322,6 +477,17 @@ class ::Set
     `set.$size() <= self.hash.size ? false : all_included(self, set)`
   end
 
+  # 0 for equal sets, -1/+1 for a proper subset/superset, nil otherwise
+  def <=>(set)
+    return nil unless set.is_a?(::Set)
+
+    case size <=> set.size
+    when -1 then -1 if proper_subset?(set)
+    when +1 then +1 if proper_superset?(set)
+    else 0 if self == set
+    end
+  end
+
   def intersect?(set)
     `is_set(set)`
     # left in Ruby: both branches stop at the first hit, so the thrower a JS
@@ -341,14 +507,50 @@ class ::Set
     @hash.keys
   end
 
+  # split by the block's return values: one subset per distinct value
+  # (arity <= -1 or > 2 blocks still get one element per call), or the
+  # connected components of an arity-2 relation, via Graph's TSort walk;
+  # 4.0 does not call the block on an element paired with itself
+  def divide(&func)
+    return enum_for(:divide) { size } unless func
+
+    if func.arity == 2
+      graph = Graph.new
+      each do |u|
+        graph[u] = edges = []
+        each { |v| edges << v if u != v && func.call(u, v) }
+      end
+
+      divided = Set.new
+      graph.each_strongly_connected_component do |component|
+        divided.add(self.class.new(component))
+      end
+      divided
+    else
+      Set.new(classify(&func).values)
+    end
+  end
+
+  def join(separator = nil)
+    to_a.join(separator)
+  end
+
+  def pretty_print_cycle(pp)
+    pp.text('Set[...]')
+  end
+
   alias + |
+  alias === include?
   alias < proper_subset?
   alias << add
   alias <= subset?
   alias > proper_superset?
   alias >= superset?
   alias difference -
+  alias eql? ==
   alias filter! select!
+  alias inspect to_s
+  alias intersection &
   alias length size
   alias map! collect!
   alias member? include?
