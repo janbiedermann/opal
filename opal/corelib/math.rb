@@ -287,6 +287,48 @@ module ::Math
     }
   end
 
+  # CRuby 4.0's Kernel.Float message is "can't convert String into Float",
+  # not the implicit-conversion one, so the guard raises it itself; its
+  # DomainError message names the method unquoted, so log1p cannot share
+  # checked()'s wording either, and the arity check is manual (Opal does
+  # not arity-check by default).
+  def expm1(x)
+    %x{
+      if (arguments.length > 1) {
+        #{::Kernel.raise ::ArgumentError, "wrong number of arguments (given #{`arguments.length`}, expected 1)"};
+      }
+      if (x.$$is_string) {
+        #{::Kernel.raise ::TypeError, "can't convert String into Float"}
+      }
+      return #{::Math}.$checked('expm1', #{::Math}['$float!'](x))
+    }
+  end
+
+  def log1p(x)
+    %x{
+      if (arguments.length > 1) {
+        #{::Kernel.raise ::ArgumentError, "wrong number of arguments (given #{`arguments.length`}, expected 1)"};
+      }
+      if (x.$$is_string) {
+        #{::Kernel.raise ::TypeError, "can't convert String into Float"}
+      }
+
+      var arg = #{::Math}['$float!'](x);
+
+      if (isNaN(arg)) {
+        return NaN;
+      }
+
+      var result = Math.log1p(arg);
+
+      if (isNaN(result)) {
+        #{::Kernel.raise DomainError, 'Numerical argument is out of domain - log1p'};
+      }
+
+      return result;
+    }
+  end
+
   def tan(x)
     %x{
       x = #{::Math}['$float!'](x);

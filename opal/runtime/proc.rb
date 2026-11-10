@@ -62,9 +62,7 @@ module ::Opal
   # @raise [ArgumentError]
   def self.block_ac(actual, expected, context)
     %x{
-      var inspect = "`block in " + context + "'";
-
-      $raise(Opal.ArgumentError, inspect + ': wrong number of arguments (given ' + actual + ', expected ' + expected + ')');
+      $raise(Opal.ArgumentError, 'wrong number of arguments (given ' + actual + ', expected ' + expected + ')')
     }
   end
 
