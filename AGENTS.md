@@ -575,6 +575,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   a global variable and the compile dies; and a single-line `%x{}` body must not
   end with `;` - the compiler strips it and warns "Removed semicolon ending
   x-string expression".
+- A statement `%x{}` in a *class body* (outside any def) splices JS helper
+  functions shared by every x-string of that file (opal/set.rb's
+  `check_iterating`, `$set_to_s`, `all_included`); but a bare `$raise` is not
+  bound there unless the file has unqualified `raise` calls - a file that
+  only writes `::Kernel.raise` answers "NameError: $raise is not defined" at
+  run time, so those helpers call `Opal.Kernel.$raise(Opal.RuntimeError, m)`.
+  And a Ruby `@hash` ivar and the JS property `self.hash` name the *same*
+  slot: x-strings can read it while the class also defines `def hash`
+  (set.rb's content hash is `@hash.hash`).
 - `Random.generator=` (corelib/random.rb) reseeds the existing `Random::DEFAULT` with a
   bare `DEFAULT.reseed`, so `Random#reseed`'s seed argument must stay optional; the
   path never ran before `corelib/random/seedrandom` (which sets the generator at
