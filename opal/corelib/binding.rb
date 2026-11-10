@@ -2,9 +2,10 @@
 
 class ::Binding
   # @private
-  def initialize(jseval, scope_variables = [], receiver = undefined, source_location = nil, irb_vars: nil)
+  def initialize(jseval, scope_variables = [], receiver = undefined, source_location = nil, implicit_parameters = nil, irb_vars: nil)
     @jseval, @scope_variables, @receiver, @source_location = \
       jseval, scope_variables, receiver, source_location
+    @implicit_parameters = implicit_parameters
     @irb_vars = irb_vars
 
     receiver = js_eval('self') if `typeof receiver === "undefined"`
@@ -26,7 +27,22 @@ class ::Binding
     end
   end
 
+  # CRuby checks the name of every local_variable_* and implicit_parameter_*
+  # call before anything else: a Symbol or String passes (Symbol is String
+  # here), an object answering to_str is converted, and the rest raise
+  # TypeError with CRuby's own message.
+  # @private
+  def check_variable_name(name)
+    return name if `typeof name === "string"`
+    if name.respond_to?(:to_str)
+      name = name.to_str
+      return name if `typeof name === "string"`
+    end
+    ::Kernel.raise ::TypeError, "#{name.nil? ? 'nil' : name} is not a symbol nor a string"
+  end
+
   def local_variable_get(symbol)
+    symbol = check_variable_name(symbol)
     if @irb_vars
       name = symbol.to_s
       unless `Object.prototype.hasOwnProperty.call(Opal.irb_vars || {}, name)`
@@ -34,12 +50,15 @@ class ::Binding
       end
       return `Opal.irb_vars[name]`
     end
-    js_eval(symbol)
-  rescue ::Exception
-    ::Kernel.raise ::NameError, "local variable `#{symbol}' is not defined for #{inspect}"
+    begin
+      js_eval(symbol)
+    rescue ::Exception
+      ::Kernel.raise ::NameError, "local variable `#{symbol}' is not defined for #{inspect}"
+    end
   end
 
   def local_variable_set(symbol, value)
+    symbol = check_variable_name(symbol)
     if @irb_vars
       %x{
         if (!Opal.irb_vars) { Opal.irb_vars = {}; }
@@ -59,8 +78,51 @@ class ::Binding
   end
 
   def local_variable_defined?(value)
+    value = check_variable_name(value)
     return `Object.prototype.hasOwnProperty.call(Opal.irb_vars || {}, #{value.to_s})` if @irb_vars
     @scope_variables.include?(value)
+  end
+
+  # The names the implicit parameters of a scope answer: :it when the
+  # scope uses it, and every numbered parameter up to the highest one
+  # it references. The compiler records this scope's own ones beside
+  # the scope_variables chain (which carries the parents' too); code
+  # compiled without that list falls back to the recorded names.
+  def implicit_parameters
+    names = @implicit_parameters || @scope_variables
+    params = []
+    params << :it if names.include?('it')
+    max = 0
+    names.each do |name|
+      if (match = /\A_(\d)\z/.match(name)) && match[1].to_i > max
+        max = match[1].to_i
+      end
+    end
+    (1..max).each { |n| params << :"_#{n}" }
+    params
+  end
+
+  def implicit_parameter_get(name)
+    name = check_implicit_parameter_name(name)
+    unless implicit_parameters.include?(name)
+      ::Kernel.raise ::NameError, "implicit parameter '#{name}' is not defined for #{inspect}"
+    end
+    value = js_eval(name)
+    return nil if `value === undefined`
+    value
+  end
+
+  def implicit_parameter_defined?(name)
+    implicit_parameters.include?(check_implicit_parameter_name(name))
+  end
+
+  # @private
+  def check_implicit_parameter_name(name)
+    name = check_variable_name(name)
+    unless /\A(it|_[1-9])\z/.match(name)
+      ::Kernel.raise ::NameError, "'#{name}' is not an implicit parameter"
+    end
+    name
   end
 
   def eval(str, file = nil, line = nil)
