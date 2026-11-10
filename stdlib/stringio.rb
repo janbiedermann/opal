@@ -7,7 +7,7 @@ class StringIO
   include ::Enumerable
 
   MAX_LENGTH = `Number.MAX_SAFE_INTEGER` # that would be bytes
-  VERSION = "0"
+  VERSION = "3.2.0" # CRuby 4.0 ships stringio 3.2.0
 
   def self.open(string = nil, mode = nil, **opts, &block)
     # Creates a new IO object, via IO.new with the given arguments.
@@ -75,10 +75,106 @@ class StringIO
       }
       return false;
     }
+
+    // The byte length of the character whose first byte is at pos of the
+    // buffer, read through the external encoding the way CRuby's Onigmo
+    // scanner does: continuation bytes and bytes that are not a character
+    // in that encoding count as one-byte units, an incomplete character
+    // runs to the end of the buffer, and a character whose lead byte was
+    // passed (pos before the character start) is never taken.
+    function char_len(enc, dv, pos, size) {
+      if (pos >= size) return 0;
+      let name = (enc && enc.$name) ? enc.$name() : 'UTF-8';
+      switch (name) {
+        case 'UTF-8': {
+          let b0 = dv.getUint8(pos);
+          if (b0 <= 0x7F) return 1;
+          let n = b0 >= 0xC2 && b0 <= 0xDF ? 2 : (b0 >= 0xE0 && b0 <= 0xEF ? 3 : (b0 >= 0xF0 && b0 <= 0xF4 ? 4 : 1));
+          if (n === 1) return 1; // continuation byte or invalid lead: one byte
+          let end = Math.min(pos + n, size);
+          for (let i = pos + 1; i < end; i++) {
+            let b = dv.getUint8(i);
+            if (b < 0x80 || b > 0xBF) return 1;
+          }
+          return end - pos;
+        }
+        case 'UTF-16LE':
+        case 'UTF-16BE': {
+          if (pos + 1 >= size) return 1;
+          let hi = name === 'UTF-16LE' ? dv.getUint16(pos, true) : dv.getUint16(pos, false);
+          if (hi >= 0xD800 && hi <= 0xDBFF && pos + 3 < size) {
+            let lo = name === 'UTF-16LE' ? dv.getUint16(pos + 2, true) : dv.getUint16(pos + 2, false);
+            if (lo >= 0xDC00 && lo <= 0xDFFF) return 4;
+          }
+          return 2;
+        }
+        case 'UTF-32LE':
+        case 'UTF-32BE':
+          return Math.min(4, size - pos);
+        case 'Shift_JIS':
+        case 'Windows-31J':
+        case 'SJIS-Win':
+        case 'SJIS': {
+          let b0 = dv.getUint8(pos);
+          if ((b0 >= 0x81 && b0 <= 0x9F) || (b0 >= 0xE0 && b0 <= 0xFC)) {
+            return Math.min(2, size - pos);
+          }
+          return 1;
+        }
+        case 'EUC-JP': {
+          let b0 = dv.getUint8(pos);
+          if (b0 >= 0xA1 && b0 <= 0xFE) return Math.min(2, size - pos);
+          if (b0 === 0x8E) return Math.min(3, size - pos);
+          if (b0 === 0x8F) return Math.min(4, size - pos);
+          return 1;
+        }
+        case 'GB18030': {
+          let b0 = dv.getUint8(pos);
+          if (b0 >= 0x81 && b0 <= 0xFE) {
+            let b1 = dv.getUint8(pos + 1);
+            if (b1 >= 0x30 && b1 <= 0x39) return Math.min(4, size - pos);
+            return Math.min(2, size - pos);
+          }
+          return 1;
+        }
+      }
+      return 1; // single-byte charsets and binary
+    }
+
+    // Slice bytes out of the buffer and label them with the encoding without
+    // transcoding: CRuby's stringio never decodes on a whole-stream read, it
+    // hands out the raw bytes tagged with the external encoding.
+    function punned(buffer, offset, length, enc) {
+      let slice = buffer.$slice(offset, length);
+      let string = #{::Encoding::BINARY}.$decode(slice);
+      if (enc && enc !== nil && enc !== #{::Encoding::BINARY}) Opal.set_encoding(string, enc.$name());
+      return string;
+    }
+
+    // A length read hands out bytes: decode them when they are characters in
+    // the external encoding (Opal compares strings by character), and label
+    // the result binary the way CRuby's stringio tags its length reads; bytes
+    // that aren't valid in the encoding are kept as they are.
+    function binary_read(buffer, offset, length, ext) {
+      let slice = buffer.$slice(offset, length);
+      let string;
+      if (ext && ext !== nil && ext.$name() !== 'ASCII-8BIT') {
+        try {
+          string = ext['$decode!'](slice);
+        } catch {
+          string = #{::Encoding::BINARY}.$decode(slice);
+        }
+      } else {
+        string = #{::Encoding::BINARY}.$decode(slice);
+      }
+      if (string.encoding != #{::Encoding::BINARY}) Opal.set_encoding(string, 'ASCII-8BIT');
+      return string;
+    }
   }
 
   def initialize(str = nil, mode = nil, **opts)
     # Returns a new StringIO instance formed from string and mode.
+    warn 'warning: StringIO::new() does not take block; use StringIO::open() instead' if block_given?
     raise(ArgumentError, 'opts must be a Hash') unless opts.is_a?(::Hash)
     if mode.is_a?(::Hash)
       opts = mode
@@ -143,14 +239,42 @@ class StringIO
 
     raise(ArgumentError, 'choose either binmode or textmode') if @binmode && textmode
 
+    truncate = false
     if mode.include?('r') && !mode.match?(/[wa+]/)
       @opened = :read
       @closed = :write
     elsif mode.match?(/[wa]/) && !mode.match?(/[r+]/)
       @opened = :write
       @closed = :read
+      truncate = true if mode.include?('w')
+    elsif mode.include?('w')
+      truncate = true
     else
       @opened = :duplex
+    end
+
+    if flags
+      # the access bits model the mode when it is given as an Integer of flags
+      access = flags & 3
+      @opened = access == 0 ? :read : (access == 1 ? :write : :duplex)
+      @closed = access == 0 ? :write : (access == 1 ? :read : false)
+      truncate = true if (flags & ::IO::TRUNC) != 0
+    end
+
+    # A frozen string cannot be the backend of a writable stream.
+    if @string.frozen? && @opened != :write
+      @opened = :read
+      @closed = :write
+    end
+
+    if truncate
+      # the empty buffer keeps the source string's encoding
+      src_enc = @string.encoding
+      @string = `$str('', src_enc)`
+      @buffer = ::IO::Buffer.for(@string)
+      `self.buffer.readonly = false`
+      @string_is_valid = true
+      rewind
     end
 
     @mode = mode
@@ -276,13 +400,19 @@ class StringIO
 
   def each(sep = $/, limit = nil, chomp: false)
     # Calls the block with each remaining line read from the stream; returns self.
-    unless sep.nil?
-      if limit.nil? && sep.is_a?(::Numeric)
-        limit = sep
+    if !sep.nil? && limit.nil? && !sep.is_a?(::String)
+      # a non-String separator in the first position is the limit
+      begin
+        limit = `$coerce_to_or_raise(sep, Opal.Integer, "to_int")`
         sep = $/
+      rescue ::TypeError
+        sep = `$coerce_to_or_raise(sep, Opal.String, "to_str")`
       end
     end
+    limit = `$coerce_to_or_raise(limit, Opal.Integer, "to_int")` if !limit.nil? && !limit.is_a?(::Integer)
     raise(ArgumentError, "if limit is given, it must be greater than 0") if limit && limit < 1
+    # convert the separator once, the loop must not convert it per line
+    sep = `$coerce_to_or_raise(sep, Opal.String, "to_str")` if !sep.nil? && !sep.is_a?(::String)
 
     return enum_for(:each, sep, limit, chomp: chomp) unless block_given?
 
@@ -390,7 +520,7 @@ class StringIO
     `check_readable(self)`
     return $_ = nil if @eof
 
-    paragraph_mode = false
+    paragraph_mode = [false]
 
     if sep
       if limit.nil? && !sep.is_a?(::String)
@@ -402,13 +532,13 @@ class StringIO
         end
       elsif sep == ''
         sep = $/
-        paragraph_mode = true
+        paragraph_mode[0] = true
       else
         sep = `$coerce_to_or_raise(sep, Opal.String, "to_str")`
       end
     end
 
-    limit = limit.nil? ? `Infinity` : limit.to_int
+    limit = limit.nil? ? `Infinity` : `$coerce_to_or_raise(limit, Opal.Integer, "to_int")`
     if limit < 0
       limit = `Infinity`
     elsif limit == 0
@@ -416,7 +546,6 @@ class StringIO
     end
 
     # get separator as bytes in external encoding
-    `if (limit == null || limit === nil) limit = Infinity`
     if sep
       sep_bytes = `$str(sep, self.ext_enc)`.bytes
       sep_len = sep_bytes.size
@@ -425,57 +554,79 @@ class StringIO
     end
     buffer_size = @buffer.size
     start_pos = @pos
-    search_end = `Math.min(start_pos + limit, buffer_size)`
-    sep_pos = 0
     found_sep = false
-    i = start_pos
     dv = `self.buffer.data_view`
+    enc = @ext_enc
 
-    # lets look for the separator bytes
-    # [possible optimization: use Uint8Array with its indexOf()]
-    # TODO: buffer border check
+    if paragraph_mode[0]
+      # a paragraph starts after the separators that lead the stream; a record
+      # then ends only at a run of two or more separators (below)
+      `while (start_pos < buffer_size && is_sep(sep_bytes, sep_len, dv, start_pos, false)) start_pos += sep_len`
+      if start_pos >= buffer_size
+        @eof = true
+        return $_ = nil
+      end
+    end
+
+    # the ceiling: a limited read never returns more bytes than the limit
+    ceiling = `limit === Infinity ? buffer_size : Math.min(start_pos + limit, buffer_size)`
+    scan_end = ceiling
+
+    i = start_pos
+    sep_pos = nil
     if sep
       %x{
         let check_rn = (sep === '\n') ? true : false;
-        for (; i < search_end; i++) {
-          found_sep = is_sep(sep_bytes, sep_len, dv, i, check_rn);
-          if (found_sep) {
-            sep_pos = i; // chomp pos, end of text, beginning of separator
-            i += sep_len; // end of separator, maybe beginning of next separtor or text
-            if (check_rn && 13 === dv.getUint8(sep_pos) && 10 === dv.getUint8(i)) i++;
-            if (paragraph_mode && i < search_end) { // check for second separator
-              if (is_sep(sep_bytes, sep_len, dv, i, check_rn)) {
-                i += sep_len;
-                if (check_rn && 13 === dv.getUint8(sep_pos) && 10 === dv.getUint8(i)) i++;
-              } else {
-                found_sep = false;
-                // special case if a sep has been found at the end that is not a paragraph sep
-                if (i >= search_end) break;
+        let para = paragraph_mode[0];
+        for (; i < scan_end; i++) {
+          if (is_sep(sep_bytes, sep_len, dv, i, check_rn)) {
+            let k = i + sep_len; // end of the first separator
+            if (check_rn && 13 === dv.getUint8(k - 1) && 10 === dv.getUint8(k)) k++;
+            if (para) {
+              // a paragraph ends only after a run of two or more separators;
+              // the whole run belongs to the record, a lone separator is
+              // ordinary content to scan past
+              let m = k;
+              while (m < scan_end && is_sep(sep_bytes, sep_len, dv, m, check_rn)) {
+                m += sep_len;
+                if (check_rn && 13 === dv.getUint8(m - 1) && 10 === dv.getUint8(m)) m++;
               }
+              if (m > k) { found_sep = true; sep_pos = i; i = m; break; }
+              i = k - 1;
+              continue;
             }
-            if (found_sep) break;
+            found_sep = true; sep_pos = i; i = k; break;
           }
         }
       }
     else
-      i = search_end
+      i = scan_end
     end
-    str_end = found_sep && chomp ? sep_pos : i
-    str_len = `Math.min(limit, str_end - start_pos)`
-    line = @buffer.get_raw_string(start_pos, str_len, @ext_enc, true)
-    if paragraph_mode
-      # skip additional empty paragraphs
-      `while(i < search_end && is_sep(sep_bytes, sep_len, dv, i)) { i += sep_len }`
+
+    # the cut point: a read ended by a separator stops at its exact byte end,
+    # truncated at the ceiling when the separator runs past the limit; a read
+    # cut by the limit takes whole characters, stopping at the first character
+    # boundary at or above the ceiling. Bytes that don't start a character
+    # (continuation or invalid) are units of one, so a position in the middle
+    # of a character that started before the current position only ever reads
+    # single bytes.
+    if found_sep
+      cut = `Math.min(i, ceiling)`
+    else
+      cut = start_pos
+      %x{
+        while (cut < ceiling) cut += char_len(enc, dv, cut, buffer_size) || 1;
+      }
     end
-    @pos = `limit === Infinity` ? i : `Math.min(start_pos + limit, i)`
-    # @pos = start_pos + line.bytesize unless found_sep && chomp
+
+    str_end = found_sep && chomp ? sep_pos : cut
+    line = @buffer.get_raw_string(start_pos, `str_end - start_pos`, enc, false)
+    @pos = cut
     @eof = true if @pos >= buffer_size
 
     unless line.nil?
       if @int_enc
-        line.force_encoding(@int_enc)
-      elsif ::Encoding.default_internal && (@ext_enc != ::Encoding::BINARY || ::Encoding.default_external != ::Encoding::BINARY)
-        line.force_encoding(::Encoding.default_internal)
+        line = line.encode(@int_enc, invalid: :replace, undef: :replace)
       end
 
       @lineno += 1
@@ -637,24 +788,22 @@ class StringIO
     end
     `check_readable(self)`
 
-    if length && `length !== Infinity`
-      unless length.is_a?(::Integer)
-        raise(::TypeError, 'length cannot be converted to int') unless length.respond_to?(:to_int)
-        length = length.to_int
-      end
-      raise ArgumentError, 'invalid length' if length < 0
-      enc = ::Encoding::BINARY
-      return nil if @eof
-    else
+    if length.nil?
       enc = @ext_enc
       return `$str('', enc)` if @eof
       length = `Infinity`
+    else
+      length = `$coerce_to_or_raise(length, Opal.Integer, "to_int")`
+      raise(ArgumentError, "negative length #{length} given") if length < 0
+      enc = ::Encoding::BINARY
+      return `$str('', enc)` if length == 0
+      return nil if @eof
     end
 
     s = @buffer.size
     read_len = `Math.min(length, s - self.pos)`
     return `$str('', enc)` if read_len == 0 # @eof
-    res = @buffer.get_raw_string(@pos, read_len, enc)
+    res = `length === Infinity ? punned(self.buffer, self.pos, read_len, self.ext_enc) : binary_read(self.buffer, self.pos, read_len, self.ext_enc)`
     @pos = @pos + read_len
     @eof = true if pos >= s
     res
@@ -694,11 +843,16 @@ class StringIO
   def readlines(sep = $/, limit = nil, chomp: false)
     # Reads and returns all remaining line from the stream; does not modify $_.
     global_last_line = $_
-    if limit.nil? && sep.is_a?(::Numeric)
-      limit = sep
-      sep = $/
+    if !sep.nil? && limit.nil? && !sep.is_a?(::String)
+      begin
+        limit = `$coerce_to_or_raise(sep, Opal.Integer, "to_int")`
+        sep = $/
+      rescue ::TypeError
+        sep = `$coerce_to_or_raise(sep, Opal.String, "to_str")`
+      end
     end
-    limit = nil if limit.is_a?(::Numeric) && limit < 0
+    limit = `$coerce_to_or_raise(limit, Opal.Integer, "to_int")` if !limit.nil? && !limit.is_a?(::Integer)
+    limit = nil if limit && limit < 0
     res = each(sep, limit, chomp: chomp).to_a
     $_ = global_last_line unless sep == $/
     res
@@ -706,7 +860,36 @@ class StringIO
 
   def readpartial(maxlen, out_string = nil)
     # Reads up to maxlen bytes from the stream; returns a string (either a new string or the given out_string).
-    sysread(maxlen, out_string)
+    if out_string
+      # requires mutable Strings
+      raise NotImplementedError, 'out_string buffer is currently not supported'
+    end
+    # CRuby's readpartial reports a closed stream with its own message
+    raise IOError, 'not opened for reading' if closed? || @closed == :read
+    maxlen = `$coerce_to_or_raise(maxlen, Opal.Integer, "to_int")`
+    raise(ArgumentError, "negative length #{maxlen} given") if maxlen < 0
+    return `$str('', #{::Encoding::BINARY})` if maxlen == 0
+    raise IOError, 'not opened for reading' if @closed == :read || closed?
+    sysread(maxlen)
+  end
+
+  def read_nonblock(maxlen, out_string = nil, exception: true)
+    # Reads at most maxlen bytes from the stream in a non-blocking way; with
+    # no data available it raises EOFError (or returns nil when exception: false).
+    if out_string
+      # requires mutable Strings
+      raise NotImplementedError, 'out_string buffer is currently not supported'
+    end
+    `check_readable(self)`
+    if maxlen.nil?
+      raise ::EOFError, 'end of file reached' if @eof || @pos >= @buffer.size
+      return read(nil)
+    end
+    maxlen = `$coerce_to_or_raise(maxlen, Opal.Integer, "to_int")`
+    raise(ArgumentError, "negative length #{maxlen} given") if maxlen < 0
+    return `$str('', #{::Encoding::BINARY})` if maxlen == 0
+    raise ::EOFError, 'end of file reached' if @eof || @pos >= @buffer.size
+    read(maxlen)
   end
 
   def reopen(other = nil, mode = nil, **opts)
@@ -807,8 +990,8 @@ class StringIO
     # consumes the BOM and sets the external encoding accordingly;
     # returns the result encoding if found, or nil otherwise
     return nil if @opened == :write || @closed == :read || closed?
-    raise(ArgumentError, 'ASCII incompatible encoding needs binmode') unless @binmode
-    raise(ArgumentError, 'encoding conversion is set') if @ext_enc && @int_enc
+    # CRuby only raises on a frozen stream, whatever the mode or encodings
+    raise ::FrozenError, "can't modify frozen StringIO: #{inspect}" if frozen?
 
     encoding = nil
 
@@ -906,24 +1089,22 @@ class StringIO
 
     `check_readable(self)`
 
-    if length
-      unless length.is_a?(::Integer)
-        raise(::TypeError, 'length cannot be converted to int') unless length.respond_to?(:to_int)
-        length = length.to_int
-      end
-      raise ArgumentError, 'invalid length' if length < 0
-      raise ::EOFError if @eof
-      enc = ::Encoding::BINARY
-    else
-      return `$str('', enc)` if @eof
+    if length.nil?
+      return `$str('', self.ext_enc)` if @eof
       length = `Infinity`
       enc = @ext_enc
+    else
+      length = `$coerce_to_or_raise(length, Opal.Integer, "to_int")`
+      raise(ArgumentError, "negative length #{length} given") if length < 0
+      enc = ::Encoding::BINARY
+      return `$str('', enc)` if length == 0
+      raise ::EOFError, 'end of file reached' if @eof || @pos >= @buffer.size
     end
 
     s = @buffer.size
     read_len = `Math.min(length, s - self.pos)`
     return `$str('', enc)` if read_len == 0 # @eof
-    res = @buffer.get_raw_string(@pos, read_len, enc)
+    res = `length === Infinity ? punned(self.buffer, self.pos, read_len, self.ext_enc) : binary_read(self.buffer, self.pos, read_len, self.ext_enc)`
     @pos = @pos + read_len
     @eof = true if @pos >= s
     res
@@ -976,7 +1157,35 @@ class StringIO
   def ungetc(c)
     # Pushes back (“unshifts”) a character or integer onto the stream;
     # see Character IO.
-    raise NotImplementedError
+    `check_readable(self)`
+    str = `$coerce_to_or_raise(c, Opal.String, "to_str")`
+    %x{
+      const bytes = str.$bytes(), len = bytes.length;
+      let size = self.buffer.$size();
+      if (self.pos > size) {
+        // the position is past the end: pad the string with \000 up to it
+        self.buffer.$resize(self.pos);
+        self.buffer.$clear(0, size, self.buffer.$size() - size);
+        const dvp = self.buffer.data_view;
+        for (let j = 0; j < len; j++) dvp.setUint8(self.pos - len + j, bytes[j]);
+        self.pos = self.pos - len;
+      } else {
+        const off = Math.max(self.pos - len, 0);
+        if (len > self.pos) {
+          // more bytes than there is room before the position: the string
+          // grows and the excess is prepended
+          self.buffer.$resize(size + len - self.pos);
+          const dv = self.buffer.data_view;
+          for (let j = size - 1; j >= 0; j--) dv.setUint8(j + len - self.pos, dv.getUint8(j));
+        }
+        const dvw = self.buffer.data_view;
+        for (let j = 0; j < len; j++) dvw.setUint8(off + j, bytes[j]);
+        self.pos = off;
+      }
+    }
+    @string_is_valid = false
+    @eof = false
+    nil
   end
 
   def write(*strings)
