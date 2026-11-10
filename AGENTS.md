@@ -1218,6 +1218,16 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   those are guard activations, not regressions - triage by name-diffing the
   failure inventory of two full runs (`sed 's/\x1b\[[0-9;]*m//g' LOG | grep -E
   "^  [0-9]+\. " | sed 's/^  [0-9]*\. //' | sort`).
+- `ruby_version_is ""..."4.0"`-guarded spec examples never register under Four, so
+  the filter lines that guarded them sit silently stale; a *missing* name in a run
+  log is not evidence a family works. Removing filters can also *reveal* a missing
+  method the old lines hid (that is how `CGI.escapeElement` appeared "new" in
+  full19: unguarded spec, filtered at HEAD since it never existed). To refile a
+  filter file, delete it and re-run the family PATTERN: the failures that return
+  are exactly the lines to keep. Also: Node 22's V8 accepts possessive
+  quantifiers (`[^<>]*+`) but rejects atomic groups (`(?>...)`, V8 13+); when
+  porting Onigmo patterns, open the group when the repetition cannot backtrack
+  anyway (mutually exclusive alternatives, optional tail).
 - `Array#pack`/`String#unpack` follow CRuby's cursor model (validated against
   CRuby probes): pack's `'@*'` sends the output cursor back to 0, bare `'@'`
   counts 1, `'X'` past the start raises 'X outside of string'; unpack's `'@'`
