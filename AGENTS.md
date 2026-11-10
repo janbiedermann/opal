@@ -1014,6 +1014,14 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   give each run its own cwd: a `helper.rb` another test left in the shared cwd
   shadows the installed `helper` gem (as `spec/lib/ruby/ruby_exe.test.mjs`
   does with its per-run `cwd`).
+- Opal compiles a Ruby hex-escape literal as UTF-8: `"\xE2\x88\x82".b` ends
+  up the *decoded* "∂" tagged BINARY, and Opal `String#==` compares
+  characters, not bytes — CRuby's byte-equality specs against such literals
+  only pass if the implementation hands out bytes decoded through the
+  encoding then tagged (a raw byte-per-char string compares unequal). A
+  tagged raw-backed string (from `Opal.set_encoding` on byte chars) answers
+  `.bytes` as the char codes; a decoded one re-encodes. StringIO's length
+  reads use the decode-then-BINARY-tag shape for exactly this.
 - Reading a binary format with text in it: an Opal String holds characters, a
   stream holds bytes, and none of `force_encoding`, `encode`, `pack('C*')` or
   `unpack('U*')` decodes UTF-8 bytes into characters - they retag or keep one
