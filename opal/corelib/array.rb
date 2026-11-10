@@ -1473,7 +1473,12 @@ class ::Array < `Array`
     %x{
       // Fast path: an array of plain strings and numbers needs no coercion
       // protocol and no second array, native join does it in one pass.
+      // While checking plainness, also track one encoding tag shared by the
+      // boxed elements: CRuby's join keeps the encoding all the parts have
+      // in common (a BINARY Array#chr#join stays BINARY); a plain JavaScript
+      // answer is UTF-8, so only a foreign common tag needs re-tagging.
       let plain = true;
+      let tag = null;
 
       for (let i = 0, length = self.length; i < length; i++) {
         const item = self[i];
@@ -1482,10 +1487,20 @@ class ::Array < `Array`
           plain = false;
           break;
         }
+
+        if (item.$$is_string) {
+          const encoding = item.encoding;
+          if (encoding && encoding.name && encoding.names) {
+            if (tag === null) tag = encoding;
+            else if (tag !== encoding) tag = false;
+          }
+        }
       }
 
       if (plain) {
-        return self.join(sep === nil ? '' : $coerce_to_or_raise(sep, Opal.String, 'to_str').toString());
+        const joined = self.join(sep === nil ? '' : $coerce_to_or_raise(sep, Opal.String, 'to_str').toString());
+        if (tag && tag.name !== 'UTF-8') return Opal.str(joined, tag);
+        return joined;
       }
 
       const result = [];
