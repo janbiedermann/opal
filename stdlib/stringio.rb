@@ -508,9 +508,28 @@ class StringIO
     `check_readable(self)`
     s = @buffer.size
     return nil if @eof || @pos >= s
-    c = @buffer.get_raw_string(@pos, `Math.min(16, s - self.pos)`, @ext_enc) # account for multi byte chars
-    c = c[0]
-    @pos += c.bytesize
+    c = %x{
+      (function () {
+        const dv = self.buffer.data_view;
+        const enc = self.ext_enc;
+        const codec = enc && enc !== nil && enc.$name() !== 'ASCII-8BIT';
+        const len = Math.max(char_len(enc, dv, self.pos, s), 1);
+        try {
+          const slice = self.buffer.$slice(self.pos, len);
+          const str = codec ? enc['$decode!'](slice)
+                             : #{::Encoding::BINARY}.$decode(slice);
+          self.pos += len;
+          return str;
+        } catch {
+          // not a character in the external encoding: CRuby reads such bytes
+          // one at a time, tagged but untouched
+          const str = #{::Encoding::BINARY}.$decode(self.buffer.$slice(self.pos, 1));
+          if (codec) Opal.set_encoding(str, enc.$name());
+          self.pos += 1;
+          return str;
+        }
+      })()
+    }
     @eof = true if @pos >= s
     c
   end
