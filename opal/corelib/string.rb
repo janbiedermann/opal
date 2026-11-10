@@ -127,9 +127,14 @@ class ::String < `String`
       let regexp = cache.get(key);
       if (regexp === undefined) {
         if (cache.size > 128) cache.clear();
-        regexp = global
-          ? new RegExp(key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'gmu')
-          : new RegExp(key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'));
+        // d carries the group positions MatchData wants; the annotation
+        // below makes the regexp reader inspect and compare like CRuby's
+        // (the pattern string compiled to a Regexp, without the engine
+        // flags showing through)
+        const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+        regexp = Opal.annotate_regexp(global
+          ? new RegExp(escaped, 'gmud')
+          : new RegExp(escaped, 'd'), null, '');
         cache.set(key, regexp);
       }
       regexp.lastIndex = 0;

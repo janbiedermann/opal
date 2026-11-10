@@ -559,7 +559,12 @@ describe("the opal-language-server command", () => {
     // String and its ancestors, no type inference - the P3 exit criterion
     assert.equal(answer.result.length, 1);
     assert.ok(answer.result[0].uri.endsWith("/opal/corelib/string.rb"));
-    assert.equal(answer.result[0].range.start.line, 1830); // def gsub (after the encode rewrite)
+    // The line of def gsub, read from the live source: pinning the number
+    // would drift on every edit above it in corelib/string.rb
+    const stringLines = readFileSync(join(OPAL_ROOT, "opal/corelib/string.rb"), "utf8").split("\n");
+    const gsubLine = stringLines.findIndex((l) => l.trim() === "def gsub(pattern, replacement = undefined, &block)");
+    assert.ok(gsubLine >= 0, "the def gsub line is findable");
+    assert.equal(answer.result[0].range.start.line, gsubLine); // LSP lines are 0-based
     client.send({ jsonrpc: "2.0", method: "exit" });
   });
 

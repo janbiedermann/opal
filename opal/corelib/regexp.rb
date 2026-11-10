@@ -1,4 +1,4 @@
-# helpers: coerce_to, prop, freeze, annotate_regexp, escape_metacharacters, str
+# helpers: coerce_to, coerce_to_or_raise, prop, freeze, annotate_regexp, escape_metacharacters, str
 # backtick_javascript: true
 # use_strict: true
 
@@ -155,7 +155,10 @@ class ::Regexp < `RegExp`
     def new(regexp, options = undefined)
       %x{
         if (regexp.$$is_regexp) {
-          return $annotate_regexp(new RegExp(regexp), regexp.$$source, regexp.$$options);
+          // copy the engine pattern with d added, the way the factories
+          // build them, so its exec results carry group indices
+          var cf = regexp.flags.indexOf('d') >= 0 ? regexp.flags : regexp.flags + 'd';
+          return $annotate_regexp(new RegExp(regexp.source, cf), regexp.$$source, regexp.$$options);
         }
 
         regexp = Opal.coerce_to_or_raise(regexp, Opal.String, "to_str");
@@ -179,10 +182,13 @@ class ::Regexp < `RegExp`
         }
 
         var result = Opal.transform_regexp(regexp, options);
+        // MatchData wants group indices: the engine pattern carries d,
+        // the shown options below stay Ruby's
+        var eflags = result[1].indexOf('d') >= 0 ? result[1] : result[1] + 'd';
         // keep the pattern's encoding on the shown source, as CRuby's
         // Regexp carries the encoding of its pattern string
         var shown = $str($escape_metacharacters(regexp), regexp['$encoding']());
-        return Opal.annotate_regexp(new RegExp(result[0], result[1]), shown, options);
+        return Opal.annotate_regexp(new RegExp(result[0], eflags), shown, options);
       }
     end
 
@@ -225,7 +231,7 @@ class ::Regexp < `RegExp`
     %x{
       var regexp_pattern = self.$source();
       var regexp_flags = self.$$options != null ? self.$$options : self.flags;
-      regexp_flags = regexp_flags.replace('u', '');
+      regexp_flags = regexp_flags.replace('u', '').replace('d', '');
       var chars = regexp_pattern.split('');
       var chars_length = chars.length;
       var char_escaped = false;
@@ -344,7 +350,16 @@ class ::Regexp < `RegExp`
   # Name characters are tested against this frozen string, not with =~:
   # this method runs through MatchData#[] on a name, and a =~ that misses
   # would answer $~ nil over there and break Regexp.last_match.
+  # group names run past the JavaScript identifier stops: Onigmo names
+  # hold hyphens and multi-byte characters ("æ" in ruby/spec), and JS
+  # group names under u take the non-ASCII identifiers as they are
   NAME_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'
+
+  def name_char?(ch)
+    return false if ch.nil?
+    return true if `ch.codePointAt(0) > 0x7f`
+    NAME_CHARS.include?(ch)
+  end
 
   def named_captures
     result = {}
@@ -380,7 +395,7 @@ class ::Regexp < `RegExp`
       if c == '('
         if src[i + 1] == '?' && src[i + 2] == '<' && src[i + 3] != '=' && src[i + 3] != '!'
           j = i + 3
-          j += 1 while j < len && NAME_CHARS.include?(src[j])
+          j += 1 while j < len && name_char?(src[j])
           name = src[(i + 3)...j]
           unless name.empty?
             index += 1
@@ -464,6 +479,30 @@ class MatchData
           #{@matches}.push(group);
         }
       }
+
+      // Group positions in UTF-16 units ([-1, -1] for groups that did not
+      // participate): the d flag ships them with the exec result, and the
+      // regexp factories put d on every engine pattern. A compiled literal
+      // carries no d, so re-run the match sticky at the same start: a
+      // sticky attempt there is exactly what the global scan's leftmost
+      // match chose, and it answers the indices.
+      var indices = match_groups.indices;
+      if (indices == null && match_groups.input != null &&
+          typeof match_groups.index === 'number' &&
+          regexp != null && regexp.source != null) {
+        try {
+          var rx = new RegExp(regexp.source,
+            regexp.flags.replace('g', '').replace('y', '') + 'dy');
+          rx.lastIndex = match_groups.index;
+          var again = rx.exec(match_groups.input);
+          if (again != null && again[0] === match_groups[0]) {
+            indices = again.indices;
+          }
+        } catch {
+          // positions stay unknown: begin/end answer from the whole match
+        }
+      }
+      if (indices != null) { self.indices = indices; }
     }
   end
 
@@ -493,13 +532,145 @@ class MatchData
     }
   end
 
-  def offset(n)
+  # group references: an Integer (through #to_int) or a group name. A
+  # negative integer is out of matches (MatchData never counts from the
+  # end), as is one past the group count; an unknown name is the name
+  # reference error, matching MatchData#[].
+  def group_number(idx)
+    if `typeof #{idx} === 'string'`
+      # Symbol is String here, so a name arrives either way
+      name    = `String(#{idx})`
+      indices = regexp.named_captures[name]
+      raise(::IndexError, "undefined group name reference: #{name}") if indices.nil?
+      # a repeated name answers the group of that name that captured,
+      # the last one when several did; none answering keeps the first,
+      # whose positions read [-1, -1] (the value reads nil)
+      chosen = indices[0]
+      indices.each do |i|
+        chosen = i unless @matches[i].nil?
+      end
+      chosen
+    else
+      n = `$coerce_to_or_raise(#{idx}, Opal.Integer, "to_int")`
+      raise(::IndexError, "index #{n} out of matches") if `n < 0 || n >= #{@matches}.length`
+      n
+    end
+  end
+
+  # UTF-16 units where the resolved group starts (nil when it did not
+  # participate, or when positions are unknown past the whole match)
+  def group_start(idx)
+    n = group_number(idx)
     %x{
-      if (n !== 0) {
-        #{::Kernel.raise ::ArgumentError, 'MatchData#offset only supports 0th element'}
+      if (self.indices != null) {
+        var span = self.indices[n];
+        return (span == null || span[0] === -1) ? Opal.nil : span[0];
       }
-      return [self.begin, self.begin + self.matches[n].length];
+      return n === 0 ? self.begin : Opal.nil;
     }
+  end
+
+  def group_end(idx)
+    n = group_number(idx)
+    %x{
+      if (self.indices != null) {
+        var span = self.indices[n];
+        return (span == null || span[1] === -1) ? Opal.nil : span[1];
+      }
+      return n === 0 ? self.begin + self.matches[0].length : Opal.nil;
+    }
+  end
+
+  # Ruby position of a UTF-16 unit offset: characters count code points,
+  # while the engine counts units
+  def char_pos(units)
+    %x{
+      var s = self.string, n = 0, i = 0;
+      while (i < units) { n++; i += s.codePointAt(i) > 0xffff ? 2 : 1; }
+      return n;
+    }
+  end
+
+  # the same in the encoding's bytes: the string is UTF-8 tagged here
+  def byte_pos(units)
+    %x{
+      var s = self.string, b = 0, i = 0, cp;
+      while (i < units) {
+        cp = s.codePointAt(i);
+        b += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp > 0xffff ? 4 : 3;
+        i += cp > 0xffff ? 2 : 1;
+      }
+      return b;
+    }
+  end
+
+  def begin(n)
+    u = group_start(n)
+    u.nil? ? nil : char_pos(u)
+  end
+
+  def end(n)
+    u = group_end(n)
+    u.nil? ? nil : char_pos(u)
+  end
+
+  def offset(n)
+    u1 = group_start(n)
+    u2 = group_end(n)
+    u1.nil? ? [nil, nil] : [char_pos(u1), char_pos(u2)]
+  end
+
+  def bytebegin(n)
+    u = group_start(n)
+    u.nil? ? nil : byte_pos(u)
+  end
+
+  def byteend(n)
+    u = group_end(n)
+    u.nil? ? nil : byte_pos(u)
+  end
+
+  def byteoffset(n)
+    u1 = group_start(n)
+    u2 = group_end(n)
+    u1.nil? ? [nil, nil] : [byte_pos(u1), byte_pos(u2)]
+  end
+
+  # pattern-matching keys: a nil argument answers every named capture
+  # (non-participating ones as nil); an Array stops at the first name the
+  # pattern does not have, and answers {} when asked for more keys than
+  # the pattern has names at all. A non-Symbol key cannot be told from a
+  # Symbol here (Symbol is String), so those pass as names.
+  def deconstruct_keys(keys = nil)
+    # Opal lets a missing argument read undefined here; CRuby's arity
+    # error comes first
+    raise(::ArgumentError, 'wrong number of arguments (given 0, expected 1)') if `arguments.length === 0`
+    named = regexp.named_captures
+    return named_captures if keys.nil?
+    unless keys.is_a?(::Array)
+      # the message names the type like CRuby's C check (a Symbol reads
+      # String here, Symbol being String at run time)
+      name = if `keys.$$is_number`
+               `Number.isInteger(keys) ? 'Integer' : 'Float'`
+             else
+               keys.class.name
+             end
+      raise(::TypeError, "wrong argument type #{name} (expected Array)")
+    end
+    return {} if keys.length > named.length
+
+    out = {}
+    keys.each do |key|
+      indices = named[key]
+      break if indices.nil?
+      value = nil
+      indices.each do |i|
+        captured = @matches[i]
+        value = captured unless captured.nil?
+      end
+      out[key] = value
+    end
+    out
   end
 
   def ==(other)
@@ -512,29 +683,13 @@ class MatchData
       `self.begin == other.begin`
   end
 
-  def begin(n)
-    %x{
-      if (n !== 0) {
-        #{::Kernel.raise ::ArgumentError, 'MatchData#begin only supports 0th element'}
-      }
-      return self.begin;
-    }
-  end
-
-  def end(n)
-    %x{
-      if (n !== 0) {
-        #{::Kernel.raise ::ArgumentError, 'MatchData#end only supports 0th element'}
-      }
-      return self.begin + self.matches[n].length;
-    }
-  end
-
   def captures
     `#{@matches}.slice(1)`
   end
 
-  def named_captures
+  # symbolize_names only matters where a Symbol can be told from a
+  # String; Symbol is String here, so the keys answer both spellings
+  def named_captures(symbolize_names: true)
     matches = captures
     regexp.named_captures.transform_values do |indices|
       # Onigmo answers a repeated name by the group of that name that
@@ -585,35 +740,65 @@ class MatchData
     `#{@matches}[0]`
   end
 
+  # indices (through #to_int), group names and Ranges; an out-of-range
+  # integer reads nil, a Range pads with nils past the last group, and a
+  # Range element still negative after wrapping is CRuby's RangeError
   def values_at(*args)
-    %x{
-      var i, a, index, values = [];
+    out = []
 
-      for (i = 0; i < args.length; i++) {
+    args.each do |arg|
+      if arg.is_a?(::Range)
+        len = @matches.length
+        b = arg.begin
+        if b.nil?
+          b = 0
+        else
+          b = `$coerce_to_or_raise(#{b}, Opal.Integer, "to_int")`
+          b += len if b < 0
+          raise(::RangeError, "#{arg} out of range") if b < 0
+        end
+        e = arg.end
+        unless e.nil?
+          e = `$coerce_to_or_raise(#{e}, Opal.Integer, "to_int")`
+          e += len if e < 0
+          raise(::RangeError, "#{arg} out of range") if e < 0
+          while arg.exclude_end? ? b < e : b <= e
+            out.push(b < len ? @matches[b] : nil)
+            b += 1
+          end
+        else
+          while b < len
+            out.push(@matches[b])
+            b += 1
+          end
+        end
+      elsif `typeof #{arg} === 'string'`
+        out.push(value_of_name(`String(#{arg})`))
+      else
+        index = `$coerce_to_or_raise(#{arg}, Opal.Integer, "to_int")`
+        index += @matches.length if `index < 0`
+        out.push(index < 0 ? nil : @matches[index])
+      end
+    end
 
-        if (args[i].$$is_range) {
-          a = #{`args[i]`.to_a};
-          a.unshift(i, 1);
-          Array.prototype.splice.apply(args, a);
-        }
+    out
+  end
 
-        index = Opal.coerce_to_or_raise(args[i], Opal.Integer, "to_int");
-
-        if (index < 0) {
-          index += #{@matches}.length;
-          if (index < 0) {
-            values.push(nil);
-            continue;
-          }
-        }
-
-        values.push(#{@matches}[index]);
-      }
-
-      return values;
-    }
+  # the capture of a group name: for a repeated name the group that
+  # captured, the last one when several did; none captured reads the
+  # first group's nil
+  def value_of_name(name)
+    indices = regexp.named_captures[name]
+    raise(::IndexError, "undefined group name reference: #{name}") if indices.nil?
+    value = nil
+    indices.each do |i|
+      captured = @matches[i]
+      value = captured unless captured.nil?
+    end
+    value.nil? ? @matches[indices[0]] : value
   end
 
   alias eql? ==
   alias size length
+  alias deconstruct captures
 end
