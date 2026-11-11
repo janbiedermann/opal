@@ -584,6 +584,31 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   And a Ruby `@hash` ivar and the JS property `self.hash` name the *same*
   slot: x-strings can read it while the class also defines `def hash`
   (set.rb's content hash is `@hash.hash`).
+- Two lint traps on `%x{}` bodies: two bodies in one method share a scope for
+  eslint, so a same-named `var` in both is a `no-redeclare` FAIL (rename per
+  body); and a `function`/`let` in a bare `case` arm needs `{ }` around the
+  arm (`no-case-declarations`).
+- `private def x`/`private :x` compile to `Module#private` calls, and that
+  method only exists once corelib/unsupported loads - files required before
+  it (corelib/time.rb) must keep such methods plain defs. Opal's Time is a
+  JS Date subclass whose tag props carry `$$` prefixes (`$$timezone` in
+  offset SECONDS, `$$utc_flag`, `$$zone`, `$$subsec`, `$$exact`) so
+  `each_ivar` never sees them. JS Date traps there: a Ruby Rational is a
+  boxed object and poisons the Date constructors with NaN (split whole
+  seconds first), and `set(UTC)FullYear(y, mo, d)` re-clobbers the
+  day/hour roll-overs the constructor normalized - re-read the constructed
+  date's own `get(UTC)Month/Date`, under the 0..99 two-digit-year guard
+  only (a year outside it lands in the century of `abs(year)`).
+- mspec's `raise_error` matcher formats its failure message with `<<`,
+  which is `Module#include` on Opal - the harness's own NotImplementedError
+  (String#<<) masks the example's real reason; and `SpecEvaluate.desc` is
+  global, so an `evaluate <<-ruby` example registers as "X evaluates ..."
+  or "X for definition ..." depending on shuffle order. Filter both
+  spellings when the family fails (the proc_spec `**nil` pair).
+- An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
+  `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
+  print an RC-file error. Run suites with
+  `env -u IRBRC -u GEM_HOME -u GEM_PATH node tasks/test.mjs`.
 - `Random.generator=` (corelib/random.rb) reseeds the existing `Random::DEFAULT` with a
   bare `DEFAULT.reseed`, so `Random#reseed`'s seed argument must stay optional; the
   path never ran before `corelib/random/seedrandom` (which sets the generator at
