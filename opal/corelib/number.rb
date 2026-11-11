@@ -10,6 +10,17 @@ class ::Number < ::Numeric
   `self.$$is_number_class = true`
   `var number_id_map = new Map()`
 
+  %x{
+    // Ruby's bitwise operators run on arbitrary-precision two's complement
+    // numbers while JavaScript coerces both sides to signed int32. The plain
+    // JavaScript operators stay exact while both sides fit in that window;
+    // anything wider answers through BigInt.
+    function bitwise_safe(a, b) {
+      return a >= -0x80000000 && a <= 0x7fffffff &&
+             b >= -0x80000000 && b <= 0x7fffffff;
+    }
+  }
+
   class << self
     def allocate
       ::Kernel.raise ::TypeError, "allocator undefined for #{name}"
@@ -136,6 +147,12 @@ class ::Number < ::Numeric
   def &(other)
     %x{
       if (other.$$is_number) {
+        if (bitwise_safe(self, other)) {
+          return self & other;
+        }
+        if (Number.isInteger(self) && Number.isInteger(other)) {
+          return Number(BigInt(self) & BigInt(other));
+        }
         return self & other;
       }
       else {
@@ -147,6 +164,12 @@ class ::Number < ::Numeric
   def |(other)
     %x{
       if (other.$$is_number) {
+        if (bitwise_safe(self, other)) {
+          return self | other;
+        }
+        if (Number.isInteger(self) && Number.isInteger(other)) {
+          return Number(BigInt(self) | BigInt(other));
+        }
         return self | other;
       }
       else {
@@ -158,6 +181,12 @@ class ::Number < ::Numeric
   def ^(other)
     %x{
       if (other.$$is_number) {
+        if (bitwise_safe(self, other)) {
+          return self ^ other;
+        }
+        if (Number.isInteger(self) && Number.isInteger(other)) {
+          return Number(BigInt(self) ^ BigInt(other));
+        }
         return self ^ other;
       }
       else {
@@ -295,7 +324,13 @@ class ::Number < ::Numeric
   end
 
   def ~
-    `~self`
+    %x{
+      if (Number.isInteger(self) &&
+          (self < -0x80000000 || self > 0x7fffffff)) {
+        return Number(~BigInt(self));
+      }
+      return ~self;
+    }
   end
 
   def **(other)
@@ -340,12 +375,14 @@ class ::Number < ::Numeric
 
   def allbits?(mask)
     mask = `$coerce_to_or_raise(mask, Opal.Integer, "to_int")`
-    `(self & mask) == mask`
+    # (the comparison goes through Integer#&: the JavaScript operator would
+    # coerce a mask past 2**31 to int32)
+    (self & mask) == mask
   end
 
   def anybits?(mask)
     mask = `$coerce_to_or_raise(mask, Opal.Integer, "to_int")`
-    `(self & mask) !== 0`
+    (self & mask) != 0
   end
 
   def angle
@@ -544,7 +581,7 @@ class ::Number < ::Numeric
 
   def nobits?(mask)
     mask = `$coerce_to_or_raise(mask, Opal.Integer, "to_int")`
-    `(self & mask) == 0`
+    (self & mask) == 0
   end
 
   def nonzero?
