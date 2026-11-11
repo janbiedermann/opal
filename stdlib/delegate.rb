@@ -44,7 +44,6 @@
 #
 # Be advised, RDoc will not detect delegated methods.
 #
-require 'ruby2_keywords'
 
 class Delegator < BasicObject
   VERSION = '0.2.0'
