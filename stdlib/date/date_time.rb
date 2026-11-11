@@ -68,6 +68,36 @@ class DateTime < Date
     @date.gmt_offset / (24 * 3600r)
   end
 
+  # (CRuby's DateTime#zone is the offset spelled +HH:MM, never a name)
+  def zone
+    off  = offset.to_r
+    sign = off.negative? ? '-' : '+'
+    secs = off.abs.to_i
+    format('%s%02d:%02d', sign, secs / 3600, (secs / 60) % 60)
+  end
+
+  # (CRuby's key set: the Date keys plus the clock ones and zone;
+  # sec_fraction answers a Rational; unknown names are ignored)
+  def deconstruct_keys(keys)
+    unless keys.nil? || keys.is_a?(::Array)
+      # (the numeric class names match CRuby's; Opal's Number/Float naming
+      # would answer "Number" for an Integer - same seam as Time)
+      name = if keys.is_a?(::Integer) then 'Integer'
+             elsif keys.is_a?(::Float) then 'Float'
+             else keys.class
+             end
+      ::Kernel.raise ::TypeError, "wrong argument type #{name} (expected Array or nil)"
+    end
+
+    all = {
+      year: year, month: month, day: day, yday: yday, wday: wday,
+      hour: hour, min: min, sec: sec, sec_fraction: sec_fraction, zone: zone,
+    }
+    return all if keys.nil?
+
+    all.select { |k, _v| keys.include?(k) }
+  end
+
   def +(other)
     ::DateTime.wrap @date + other
   end

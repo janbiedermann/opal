@@ -347,6 +347,25 @@ class Date
   alias mday day
   alias mon month
 
+  # (CRuby answers exactly these five keys; unknown names are ignored and
+  # anything but an Array or nil is a TypeError)
+  def deconstruct_keys(keys)
+    unless keys.nil? || keys.is_a?(::Array)
+      # (the numeric class names match CRuby's; Opal's Number/Float naming
+      # would answer "Number" for an Integer - same seam as Time)
+      name = if keys.is_a?(::Integer) then 'Integer'
+             elsif keys.is_a?(::Float) then 'Float'
+             else keys.class
+             end
+      ::Kernel.raise ::TypeError, "wrong argument type #{name} (expected Array or nil)"
+    end
+
+    all = { year: year, month: month, day: day, yday: yday, wday: wday }
+    return all if keys.nil?
+
+    all.select { |k, _v| keys.include?(k) }
+  end
+
   def jd
     %x{
     //Adapted from http://www.physics.sfasu.edu/astro/javascript/julianday.html

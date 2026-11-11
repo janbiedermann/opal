@@ -11,6 +11,8 @@ opal_filter "Date" do
   fails "Date#commercial creates only Date objects for valid weeks" # Expected ArgumentError but got: NoMethodError (undefined method `commercial' for Date)
   fails "Date#cwyear determines the commercial year" # NoMethodError: undefined method `cwyear' for #<Date:0x9f61a @date=2007-01-17 00:00:00 +0100 @start=2299161>
   fails "Date#day_fraction determines the day fraction" # NoMethodError: undefined method `day_fraction' for #<Date:0x9f5c4 @date=2007-01-17 00:00:00 +0100 @start=2299161>
+  fails "Date#deconstruct_keys ignores non-Symbol keys" # Symbol == String: a String key is indistinguishable from a Symbol and matches
+  fails "Date#deconstruct_keys it raises error when argument is neither nil nor array" # the TypeError names a Symbol argument as String (Symbol == String)
   fails "Date#england converts a date object into another with the English calendar reform" # NoMethodError: undefined method `england' for #<Date:0x74ac6 @date=1582-10-15 00:00:00 +0124 @start=2299161>
   fails "Date#gregorian converts a date object into another with the Gregorian calendar" # NoMethodError: undefined method `gregorian' for #<Date:0x74ada @date=1582-10-04 00:00:00 +0124 @start=2299161>
   fails "Date#gregorian? marks a day after the calendar reform as Julian" # NoMethodError: undefined method `gregorian?' for #<Date:0x54cc @date=2007-02-27 00:00:00 +0100 @start=2299161>
