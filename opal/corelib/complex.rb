@@ -306,6 +306,16 @@ class ::Complex < ::Numeric
   alias quo /
   alias rectangular rect
 
+  # the marshaling seam CRuby 4.0 has: Complex dumps as U: with a
+  # [real, imag] payload
+  def marshal_dump
+    [real, imag]
+  end
+
+  def marshal_load(payload)
+    initialize(payload[0], payload[1])
+  end
+
   undef negative?
   undef positive?
   undef step

@@ -73,7 +73,9 @@ describe 'Marshal.dump' do
     top.instance_variable_set(:@a, c)
     top.instance_variable_set(:@ref, ref)
 
-    expected = "\u0004\b[\ao:\vObject\b:\a@ao:\vObject\u0000:\a@bo:\vObject\u0000:\t@refo:\vObject\u0000@\t"
+    # CRuby interns the class symbol once and links it ("o;\x00") on every
+    # later object of the same class
+    expected = "\u0004\b[\ao:\vObject\b:\a@ao;\x00\x00:\a@bo;\x00\x00:\t@refo;\x00\x00@\t"
     Marshal.dump([top, ref]).should == expected
     loaded = Marshal.load(expected)
     loaded[0].instance_variable_get(:@ref).object_id.should == loaded[1].object_id

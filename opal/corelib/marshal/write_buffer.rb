@@ -69,6 +69,13 @@ class ::Hash
     buffer.write_ivars_prefix(self)
     buffer.write_extends(self)
     buffer.write_user_class(Hash, self)
+    # CRuby marks a compare_by_identity Hash with C:\tHash: the marker both
+    # tells the loader to re-apply compare_by_identity and interns "Hash"
+    # into the symbol link table
+    if compare_by_identity?
+      buffer.append('C')
+      buffer.append_symbol('Hash')
+    end
     if default
       buffer.append('}')
       buffer.write_hash(self)
@@ -113,8 +120,8 @@ end
 
 class ::Module
   def __marshal__(buffer)
-    unless name
-      ::Kernel.raise ::TypeError, "can't dump anonymous module"
+    unless `Opal.has_permanent_name && Opal.has_permanent_name(self)`
+      ::Kernel.raise ::TypeError, "can't dump anonymous module #{inspect}"
     end
 
     buffer.save_link(self)
@@ -125,8 +132,8 @@ end
 
 class ::Class
   def __marshal__(buffer)
-    unless name
-      ::Kernel.raise ::TypeError, "can't dump anonymous class"
+    unless `Opal.has_permanent_name && Opal.has_permanent_name(self)`
+      ::Kernel.raise ::TypeError, "can't dump anonymous class #{inspect}"
     end
 
     if singleton_class?
@@ -153,7 +160,7 @@ class ::Range
     buffer.save_link(self)
     buffer.write_extends(self)
     buffer.append('o')
-    buffer.append_symbol(self.class.name)
+    buffer.append_symbol(buffer.class_symbol(self.class))
     buffer.write_fixnum(3)
     buffer.append_symbol('excl')
     buffer.write(exclude_end?)
@@ -170,7 +177,7 @@ class ::Struct
     buffer.write_ivars_prefix(self)
     buffer.write_extends(self)
     buffer.append('S')
-    buffer.append_symbol(self.class.name)
+    buffer.append_symbol(buffer.class_symbol(self.class))
     buffer.write_fixnum(length)
     each_pair do |attr_name, value|
       buffer.append_symbol(attr_name)
@@ -188,6 +195,7 @@ module ::Marshal
       @object = object
       @buffer = ''
       @cache = []
+      @symbol_cache = []
       @extends = ::Hash.new { |h, k| h[k] = [] }
       append(version)
     end
@@ -202,7 +210,7 @@ module ::Marshal
       else
         case object
         when nil, true, false, ::Proc, ::Method, ::MatchData, ::Range, ::Struct,
-             ::Array, ::Class, ::Module, ::Hash, ::Regexp
+             ::Data, ::Array, ::Class, ::Module, ::Hash, ::Regexp
           object.__marshal__(self)
         when ::Integer
           ::Integer.instance_method(:__marshal__).bind(object).call(self)
@@ -278,6 +286,17 @@ module ::Marshal
     end
 
     def append_symbol(sym)
+      # structural names (class names, ivar names, member names) intern into
+      # the symbol link table, a repeat is written as ';' + its index; data
+      # Symbols go through write (a String in Opal, Symbol and String are one
+      # class) and never reach here
+      idx = @symbol_cache.index(sym)
+      unless idx.nil?
+        append(';')
+        write_fixnum(idx)
+        return
+      end
+      @symbol_cache.push(sym)
       append(':')
       write_fixnum(sym.length)
       append(sym)
@@ -299,16 +318,30 @@ module ::Marshal
     end
 
     def write_object(obj)
-      append_symbol(obj.class.name)
+      singleton = obj.singleton_class
+      unless singleton.instance_methods(false).empty? && singleton.instance_variables.empty?
+        ::Kernel.raise ::TypeError, 'singleton can\'t be dumped'
+      end
+      append_symbol(class_symbol(obj.class))
       write_ivars_suffix(obj, true)
     end
 
+    # the class name a stream carries: CRuby refuses to dump anything
+    # anchored at an anonymous class ("can't dump anonymous class
+    # #<Class:0x...>" / "...#<Module:0x...>" for an anonymous extension)
+    def class_symbol(klass)
+      unless `Opal.has_permanent_name && Opal.has_permanent_name(klass)`
+        ::Kernel.raise ::TypeError, "can't dump anonymous class #{klass.inspect}"
+      end
+      canonical_name(klass)
+    end
+
     def write_class(klass)
-      write_string(klass.name)
+      write_string(canonical_name(klass))
     end
 
     def write_module(mod)
-      write_string(mod.name)
+      write_string(canonical_name(mod))
     end
 
     def write_regexp(regexp)
@@ -347,7 +380,7 @@ module ::Marshal
       unless own_mods.empty?
         own_mods.each do |mod|
           append('e')
-          append_symbol(mod.name)
+          append_symbol(class_symbol(mod))
         end
       end
     end
@@ -355,8 +388,14 @@ module ::Marshal
     def write_user_class(klass, object)
       unless object.class.equal?(klass)
         append('C')
-        append_symbol(object.class.name)
+        append_symbol(class_symbol(object.class))
       end
+    end
+
+    # the constant path the marshal format names the class by: the real
+    # constant name, ignoring a `def self.name` override
+    def canonical_name(klass)
+      ::Module.instance_method(:name).bind_call(klass)
     end
 
     def write_object_link(idx)
@@ -369,15 +408,16 @@ module ::Marshal
     end
 
     def write_usr_marshal(object)
-      value = object.marshal_dump
       klass = object.class
-      append('U')
-      namespace = `#{klass}.$$base_module`
-      if namespace.equal?(::Object)
-        append_symbol(`#{klass}.$$name`)
-      else
-        append_symbol(namespace.name + '::' + `#{klass}.$$name`)
+      unless `Opal.has_permanent_name && Opal.has_permanent_name(klass)`
+        ::Kernel.raise ::TypeError, "can't dump anonymous class #{klass.inspect}"
       end
+      # the object itself joins the link table before its payload, so
+      # payload values can link back to it
+      save_link(object)
+      value = object.marshal_dump
+      append('U')
+      append_symbol(canonical_name(klass))
       write(value)
     end
 
@@ -388,10 +428,18 @@ module ::Marshal
         ::Kernel.raise ::TypeError, '_dump() must return string'
       end
 
+      klass = object.class
+      unless `Opal.has_permanent_name && Opal.has_permanent_name(klass)`
+        ::Kernel.raise ::TypeError, "can't dump anonymous class #{klass.inspect}"
+      end
+
       write_ivars_prefix(value)
       append('u')
-      append_symbol(object.class.name)
+      append_symbol(canonical_name(klass))
       write_string(value)
+      write_ivars_suffix(value)
+      # the ivar objects of the dumped string precede the object itself
+      save_link(object)
     end
 
     def write_ivars_prefix(object)

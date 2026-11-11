@@ -369,4 +369,14 @@ class ::Rational < ::Numeric
 
   alias divide /
   alias quo /
+
+  # the marshaling seam CRuby 4.0 has: Rational dumps as U: with a
+  # [numerator, denominator] payload
+  def marshal_dump
+    [numerator, denominator]
+  end
+
+  def marshal_load(payload)
+    initialize(payload[0], payload[1])
+  end
 end
