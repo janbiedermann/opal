@@ -1,10 +1,27 @@
 # frozen_string_literal: true
 # backtick_javascript: true
+# await: __await__
 
 # Copied from https://raw.githubusercontent.com/ruby/ruby/373babeaac8c3e663e1ded74a9f06ac94a671ed9/lib/open-uri.rb
+#
+# Opal (async pass): the transport half of upstream (the Net::HTTP fetch,
+# the redirect loop and the Tempfile/StringIO buffering of the response) is
+# replaced by Net::HTTP::Client with redirects: :follow, so the whole
+# URI-facing surface is async. The Promise reads as a value in await-capable
+# files (docs/async.md) and travels as a PromiseV2 elsewhere:
+#
+#   open("http://example.com/x") {|io| io.read }.await  # => the block's value
+#   open("http://example.com/x").await                 # => the Meta IO
+#   URI.parse(url).read.await                          # => the Meta string
+#
+# Kernel#open keeps its synchronous shape for file names: only a URI
+# answers a Promise (the one from OpenURI.open_uri). The XMLHttpRequest
+# emulation this port carried for node - one node subprocess per request -
+# is gone with the client's platform seam (Opal.platform.http_request).
 
 require 'stringio'
-require 'corelib/array/pack'
+require 'uri'
+require 'net/http'
 
 module Kernel
   private
@@ -31,6 +48,9 @@ module Kernel
   # ftp://. In these cases, the opened file object is extended by OpenURI::Meta.
   def open(name, *rest, &block) # :doc:
     if name.respond_to?(:to_str) && %r{\A[A-Za-z][A-Za-z0-9+\-\.]*://} =~ name
+      # Opal (async pass): open_uri joins the async client and answers a
+      # PromiseV2 of the IO (and joins an awaiting block); this wrapper
+      # stays a sync frame, so the file branch below is untouched.
       OpenURI.open_uri(name, *rest, &block)
     else
       open_uri_original_open(name, *rest, &block)
@@ -96,12 +116,18 @@ end
 
 module OpenURI
 
-  def self.open_uri(name, *rest) # :nodoc:
-    io = open_loop(name, {})
+  def self.open_uri(name, *rest, &block) # :nodoc:
+    # Opal (async pass): open_loop joins the async Net::HTTP::Client, so this
+    # body is an async frame: it answers a PromiseV2, and a block handed to
+    # it may await too (the yield joins the block's Promise). Kernel#open
+    # hands that Promise to the caller for a URI; the file branch of
+    # Kernel#open stays synchronous.
+    options = rest.last.is_a?(Hash) ? rest.pop : {}
+    io = open_loop(name, options).__await__
     io.rewind
-    if block_given?
+    if block
       begin
-        yield io
+        yield(io).__await__
       ensure
         close_io(io)
       end
@@ -118,57 +144,47 @@ module OpenURI
     end
   end
 
+  # A Hash option is either a request header or one of upstream's own
+  # switches; Symbol == String in Opal, so the switches are named here
+  # (the client follows redirects itself, proxies come from the
+  # environment, and there is no progress reporter to feed).
+  NON_HEADER_OPTIONS = %w[mode perm progress redirect proxy].freeze
+
   def self.open_loop(uri, options) # :nodoc:
-    req = request(uri)
-    data = `req.responseText`
-    status = `req.status`
-    status_text = `req.statusText && req.statusText.errno ? req.statusText.errno : req.statusText`
-    if status == 200 || (status == 0 && data)
-      build_response(req, status, status_text)
-    else
-      raise OpenURI::HTTPError.new("#{status} #{status_text}", '')
+    headers = {}
+    options.each do |name, value|
+      next if NON_HEADER_OPTIONS.include?(name.to_s)
+      headers[name.to_s] = value.to_s unless value.nil?
     end
+    # redirects: :follow because fetch's :manual is opaque in browsers -
+    # upstream's redirect loop lives in the transport here.
+    begin
+      response = Net::HTTP::Client.get(uri.to_s,
+        headers: headers.empty? ? nil : headers, redirects: :follow).__await__
+    rescue Net::HTTP::Error => e
+      # upstream turns the transport's Net/Socket failures into HTTPError too.
+      raise OpenURI::HTTPError.new(e.message, nil)
+    end
+    unless Net::HTTPSuccess === response
+      raise OpenURI::HTTPError.new("#{response.code} #{response.message}", response)
+    end
+    build_response(response, uri)
   end
 
-  def self.build_response(req, status, status_text)
+  def self.build_response(response, uri)
     buf = Buffer.new
-    buf << data(req).pack('c*')
+    body = response.body
+    buf << body if body
     io = buf.io
-    #io.base_uri = uri # TODO: Generate a URI object from the uri String
-    io.status = "#{status} #{status_text}"
-    io.meta_add_field('content-type', `req.getResponseHeader("Content-Type") || ''`)
-    last_modified = `req.getResponseHeader("Last-Modified")`
-    io.meta_add_field('last-modified', last_modified) if last_modified
+    io.status = "#{response.code} #{response.message}"
+    # base_uri is the requested URI: fetch resolves redirects: :follow inside
+    # the transport and does not report the final URL through the seam, so
+    # the base that upstream moves with each hop cannot be rebuilt here.
+    io.base_uri = uri.is_a?(URI::Generic) ? uri : URI.parse(uri.to_s)
+    response.headers.each do |name, value|
+      io.meta_add_field(name, value)
+    end
     io
-  end
-
-  def self.data(req)
-    %x{
-      var binStr = req.responseText;
-      var byteArray = [];
-      for (var i = 0, len = binStr.length; i < len; ++i) {
-        var c = binStr.charCodeAt(i);
-        var byteCode = c & 0xff; // byte at offset i
-        byteArray.push(byteCode);
-      }
-      return byteArray;
-    }
-  end
-
-  def self.request(uri)
-    %x{
-      try {
-        var xhr = new XMLHttpRequest();
-        xhr.open('GET', uri, false);
-        // We cannot use xhr.responseType = "arraybuffer" because XMLHttpRequest is used in synchronous mode.
-        // https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/responseType#Synchronous_XHR_restrictions
-        xhr.overrideMimeType('text/plain; charset=x-user-defined');
-        xhr.send();
-        return xhr;
-      } catch (error) {
-        #{raise OpenURI::HTTPError.new(`error.message`, '')}
-      }
-    }
   end
 
   class HTTPError < StandardError
@@ -182,6 +198,7 @@ module OpenURI
   class Buffer # :nodoc: all
     def initialize
       @io = StringIO.new
+      @io.binmode
       @size = 0
     end
     attr_reader :size
@@ -342,11 +359,19 @@ module OpenURI
     # The string is extended with OpenURI::Meta.
     # The argument +options+ is same as OpenURI::OpenRead#open.
     def read(options={})
+      # Opal (async pass): #open answers the open_uri Promise; __await__
+      # joins it, so read answers a Promise of the Meta string too.
       self.open(options) {|f|
         str = f.read
         Meta.init str, f
         str
-      }
+      }.__await__
     end
   end
+
+  # Upstream open-uri wires OpenRead into URI::HTTP and URI::HTTPS (and
+  # URI::FTP, which this stdlib does not ship); requiring "open-uri" wires
+  # them here the same way. #open answers the open_uri Promise and #read a
+  # Promise of the string.
+  URI::HTTP.include OpenURI::OpenRead
 end
