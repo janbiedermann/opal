@@ -84,8 +84,11 @@ class DateTime < Date
 
   def new_offset(offset = 0)
     new_date = clone
-    offset = Time._parse_offset(::DateTime._offset_seconds(offset))
-    `new_date.date.timezone = offset`
+    # (corelib Time keeps the tag as seconds in its $$timezone property; a
+    # String spelling is read through the same grammar Time.new/getlocal take)
+    off = ::DateTime._offset_seconds(offset)
+    secs = off.is_a?(::String) ? ::Time.at(0).utc.getlocal(off).utc_offset : off
+    `new_date.date.$$timezone = #{secs.nil? ? 0 : secs.to_i}; new_date.date.$$utc_flag = false`
     new_date
   end
 

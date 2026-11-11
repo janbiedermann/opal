@@ -537,7 +537,7 @@ module ::Marshal
       klass_name = read(cache: false)
       klass = safe_const_get(klass_name)
       data = read_string(cache: false)
-      result = klass._load(data)
+      result = klass.send(:_load, data)
 
       @object_cache << result
 

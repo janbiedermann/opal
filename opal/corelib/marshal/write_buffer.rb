@@ -205,7 +205,7 @@ module ::Marshal
         write_object_link(idx)
       elsif object.respond_to?(:marshal_dump)
         write_usr_marshal(object)
-      elsif object.respond_to?(:_dump)
+      elsif object.respond_to?(:_dump, true)
         write_userdef(object)
       else
         case object
@@ -422,7 +422,7 @@ module ::Marshal
     end
 
     def write_userdef(object)
-      value = object._dump(0)
+      value = object.send(:_dump, 0)
 
       unless value.is_a?(::String)
         ::Kernel.raise ::TypeError, '_dump() must return string'

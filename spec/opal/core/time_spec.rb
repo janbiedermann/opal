@@ -65,4 +65,27 @@ describe Time do
       Time.new.utc.utc_offset.should == 0
     end
   end
+
+  describe 'constructor with exact Numeric parts' do
+    # (a Ruby Rational is a boxed JavaScript object: feeding one straight to
+    # the Date constructors poisons them with NaN, so Time.new splits the
+    # whole seconds out first - CRuby answers the same for all these)
+    it 'keeps the seconds and the fraction of a Rational second' do
+      t = Time.new(2000, 1, 1, 0, 0, Rational(11, 2))
+      t.to_s.should == '2000-01-01 00:00:05 +0000'
+      t.sec.should == 5
+      t.subsec.should == Rational(1, 2)
+    end
+
+    it 'accepts a Rational second through an explicit offset' do
+      t = Time.new(-4712, 1, 1, 0, 0, Rational(119, 2), 0)
+      t.year.should == -4712
+      t.sec.should == 59
+      t.subsec.should == Rational(1, 2)
+    end
+
+    it 'keeps a Rational minute' do
+      Time.new(2000, 1, 1, 0, Rational(30, 2), 0).min.should == 15
+    end
+  end
 end

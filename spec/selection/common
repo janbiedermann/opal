@@ -147,8 +147,6 @@ ruby/core/symbol/name_spec
 ruby/core/symbol/to_proc_spec
 ruby/core/systemexit
 ruby/core/time
-!ruby/core/time/_dump_spec
-!ruby/core/time/_load_spec
 
 ruby/core/tracepoint/inspect_spec
 ruby/core/tracepoint/self_spec
