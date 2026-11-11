@@ -178,14 +178,24 @@
     if (cref == null || cref === '::') cref = _Object;
 
     if (value.$$is_a_module) {
-      // Name unnamed modules. Rename a still-anonymous module only when
-      // the assignment sits in its current base module (m::N = x then
-      // m::M = x names it M); CRuby keeps the shallower first-found path
-      // for other reassignments (m::N::F = m::M leaves M named).
+      // Name unnamed modules. Rename a not-yet-permanent module when the
+      // constant path it is assigned to is permanent (A::Y = m2::M names
+      // it "A::Y", CRuby drops the anonymous head by re-rooting there)
+      // or when its discoverable name is currently nil (m::N cleared with
+      // set_temporary_name(nil) then m::M = re-names it M); an already
+      // named module keeps its first path under an anonymous cref
+      // (m::N = x then m::M = x leaves the name N).
       if (value.$$name == null || value.$$name === nil ||
-          (value.$$base_module === cref && Opal.has_permanent_name &&
-           !Opal.has_permanent_name(value))) {
+          (Opal.has_permanent_name && !Opal.has_permanent_name(value) &&
+           (Opal.has_permanent_name(cref) || value.$$temp_cleared === true))) {
         value.$$name = name;
+        // a permanent path wins: re-root the module so the chain walks
+        // to Object (the anonymous base is dropped, as in CRuby)
+        if (Opal.has_permanent_name && Opal.has_permanent_name(cref) &&
+            value.$$base_module !== cref &&
+            value.$$base_module !== nil && value.$$base_module != null) {
+          value.$$base_module = cref;
+        }
         // a constant assignment revives the inspect-based name that a
         // cleared temporary name had silenced; a frozen module is
         // non-extensible, and an absent flag means the same as false
