@@ -35,6 +35,7 @@ ruby/core/class
 ruby/core/comparable
 
 ruby/core/complex
+ruby/core/data
 !ruby/core/complex/marshal_dump_spec
 ruby/core/encoding
 ruby/core/enumerable
