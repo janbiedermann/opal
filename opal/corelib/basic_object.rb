@@ -146,9 +146,8 @@ class ::BasicObject
   end
 
   def method_missing(symbol, *args, &block)
-    inspect_result = ::Opal.inspect(self)
     ::Kernel.raise ::NoMethodError.new(
-      "undefined method `#{symbol}' for #{inspect_result}", symbol, args
+      nil, symbol, args, receiver: self
     ), nil, ::Kernel.caller(1)
   end
 

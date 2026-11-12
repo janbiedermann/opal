@@ -668,6 +668,28 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `raise exc, msg, bt` passes msg+bt through it); `def raise(*args)` must
   not take `**kwargs` - the bridge's `$ensure_kwargs` rejects exception
   objects that respond to `to_hash`.
+- `NoMethodError` follows CRuby's lazy-message model (`opal/corelib/error.rb`):
+  `method_missing` and `Opal.find_super` raise it with a NIL message plus
+  `receiver:`/`super_method:` kwargs, and `NoMethodError#message` formats
+  "undefined method" (or CRuby's "super: no superclass method" when
+  `super_method` is exactly `true` - the ivar default is Opal nil, truthy
+  in JS) from `@name`/`@receiver` WITHOUT ever sending `#inspect` to the
+  receiver (the ruby/spec pin); `#receiver` answers ArgumentError 'no
+  receiver is available' when the slot was never filled. Traps found
+  building it: `Opal.raise` (opal/runtime/exception.rb) is compiled as
+  `function (klass, message)`, so a one-arg `$raise(exc)` calls
+  `$Kernel.$raise(exc, undefined)` and CRuby's `#exception` protocol then
+  clones the exception with a NIL message (`exc.exception(nil)` returns a
+  `#{clone}` whose `message = nil` - only `raise exc, nil` may do that);
+  3+ args reach `klass.$new(...slice(1))` whole, kwargs included, through
+  `Opal.hash({...})` - a plain JS object is not a Ruby Hash and
+  `$extract_kwargs` drops it. Inside a class-body `%x{}` the Opal.inspect
+  helper binds as `Opal.$inspect` (`Opal.inspect` is not a function), and
+  a JS regexp literal `/0x[0-9a-f]+/` in an x-string body is fine but
+  colon-cuts like `.replace(/^#<Class:/...)` end the body at `{` - read
+  ivars in x-strings as their plain JS properties (`self.message`), not
+  `self["@message"]`. A stale `~/.cache/opal-js` entry served an old
+  corelib through a drill rebuild once: wipe it before chasing ghosts.
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with

@@ -416,7 +416,12 @@ module ::Opal
 
       if (!defcheck && super_method && super_method.$$stub && obj.$method_missing.$$pristine) {
         // method_missing hasn't been explicitly defined
-        $raise(Opal.NoMethodError, 'super: no superclass method `'+mid+"' for "+obj, mid);
+        // the message stays lazy (nil): NoMethodError#message formats
+        // "no superclass method" from the name and receiver. NB: pass the
+        // constructor args through $raise (it builds klass.$new with all
+        // but the first), never a prebuilt exception with $raise(exc, x) -
+        // the two-arg form builds klass.$new(x) and throws the message away
+        $raise(Opal.NoMethodError, nil, mid, [], Opal.hash({receiver: obj, super_method: true}));
       }
 
       return (super_method.$$stub && !allow_stubs) ? null : super_method;
