@@ -32,30 +32,24 @@ opal_filter "String" do
   fails "String#== considers encoding difference of incompatible string" # Expected true to be false
   fails "String#=== considers encoding compatibility" # Expected true to be false
   fails "String#=== considers encoding difference of incompatible string" # Expected true to be false
+  fails "String#append_bytes accepts variadic String or Integer arguments" # the example mutates str and reads str back; Opal Strings are immutable, append_as_bytes answers the appended copy (values pinned in spec/opal/core/string/bytesplice_spec.rb)
+  fails "String#append_bytes allows creating broken strings in UTF8" # the mutation class, and Opal tagged strings cannot hold invalid UTF-8: raw bytes joined into a String decode at tagging, so valid_encoding? never answers false
+  fails "String#append_bytes allows creating broken strings in UTF_32" # the mutation class, same decode-at-tagging model as the UTF-8 broken-string case
+  fails "String#append_bytes doesn't allow to mutate frozen strings" # the example receiver is a frozen literal, an immutable primitive in Opal; a frozen boxed String does answer FrozenError (pinned in spec/opal)
+  fails "String#append_bytes truncates integers to the least significant byte" # the example mutates str and reads str back; the copy's bytes are pinned in spec/opal
+  fails "String#append_bytes wraps negative integers" # the example mutates str and reads str back; the copy's bytes are pinned in spec/opal
   fails "String#byteindex raises on type errors raises a TypeError if passed a Symbol" # Expected TypeError (no implicit conversion of MockObject into String) but got: NoMethodError (undefined method `byteindex' for "hello")
   fails "String#byteindex with Regexp supports \\G which matches at the given start offset" # NoMethodError: undefined method `byteindex' for "helloYOU."
   fails "String#byteindex with String raises an Encoding::CompatibilityError if the encodings are incompatible" # NameError: uninitialized constant Encoding::EUC_JP
   fails "String#byteindex with multibyte codepoints raises an Encoding::CompatibilityError if the encodings are incompatible" # NameError: uninitialized constant Encoding::EUC_JP
   fails "String#byterindex with object raises on type errors raises a TypeError if passed a Symbol" # Expected TypeError (no implicit conversion of MockObject into String) but got: NoMethodError (undefined method `byterindex' for "hello")
   fails "String#byterindex with object with multibyte codepoints raises an Encoding::CompatibilityError if the encodings are incompatible" # NameError: uninitialized constant Encoding::EUC_JP
-  fails "String#bytesplice mutates self" # NoMethodError: undefined method `bytesplice' for "hello"
-  fails "String#bytesplice raises IndexError for negative length" # Expected IndexError (negative length -2) but got: NoMethodError (undefined method `bytesplice' for "abc")
-  fails "String#bytesplice raises IndexError when index is greater than bytesize" # Expected IndexError (index 6 out of string) but got: NoMethodError (undefined method `bytesplice' for "hello")
-  fails "String#bytesplice raises IndexError when index is less than -bytesize" # Expected IndexError (index -6 out of string) but got: NoMethodError (undefined method `bytesplice' for "hello")
-  fails "String#bytesplice raises RangeError when range left boundary is less than -bytesize" # Expected RangeError (-6...-6 out of range) but got: NoMethodError (undefined method `bytesplice' for "hello")
-  fails "String#bytesplice raises TypeError when integer index is provided without length argument" # Expected TypeError (wrong argument type Integer (expected Range)) but got: NoMethodError (undefined method `bytesplice' for "hello")
-  fails "String#bytesplice raises when string is frozen" # Expected FrozenError (can't modify frozen String: "hello") but got: NoMethodError (undefined method `bytesplice' for "hello")
-  fails "String#bytesplice replaces on an empty string" # NoMethodError: undefined method `bytesplice' for ""
-  fails "String#bytesplice replaces with integer indices" # NoMethodError: undefined method `bytesplice' for "hello"
-  fails "String#bytesplice replaces with ranges" # NoMethodError: undefined method `bytesplice' for "hello"
-  fails "String#bytesplice with multibyte characters deals with a different encoded argument" # NoMethodError: undefined method `bytesplice' for "こんにちは"
-  fails "String#bytesplice with multibyte characters raises IndexError when index is not on a codepoint boundary" # Expected IndexError (offset 1 does not land on character boundary) but got: NoMethodError (undefined method `bytesplice' for "こんにちは")
-  fails "String#bytesplice with multibyte characters raises IndexError when index is out of byte size boundary" # Expected IndexError (index -16 out of string) but got: NoMethodError (undefined method `bytesplice' for "こんにちは")
-  fails "String#bytesplice with multibyte characters raises IndexError when length is not matching the codepoint boundary" # Expected IndexError (offset 1 does not land on character boundary) but got: NoMethodError (undefined method `bytesplice' for "こんにちは")
-  fails "String#bytesplice with multibyte characters raises when ranges not match codepoint boundaries" # Expected IndexError (offset 1 does not land on character boundary) but got: NoMethodError (undefined method `bytesplice' for "こんにちは")
-  fails "String#bytesplice with multibyte characters replaces with integer indices" # NoMethodError: undefined method `bytesplice' for "こんにちは"
-  fails "String#bytesplice with multibyte characters replaces with range" # NoMethodError: undefined method `bytesplice' for "こんにちは"
-  fails "String#bytesplice with multibyte characters treats negative length for range as 0" # NoMethodError: undefined method `bytesplice' for "こんにちは"
+  fails "String#bytesplice mutates self with substring and str index/length" # the copy-and-return class, see "mutates self"
+  fails "String#bytesplice mutates self with substring and str range" # the copy-and-return class, see "mutates self"
+  fails "String#bytesplice mutates self" # bytesplice answers the spliced copy, never the receiver: Opal Strings are immutable JavaScript values
+  fails "String#bytesplice raises when string is frozen and str index/length" # the frozen-literal class, see "raises when string is frozen"
+  fails "String#bytesplice raises when string is frozen and str range" # the frozen-literal class, see "raises when string is frozen"
+  fails "String#bytesplice raises when string is frozen" # the example receiver is a frozen literal, an immutable primitive in Opal; a frozen boxed String does answer FrozenError (pinned in spec/opal)
   fails "String#capitalize! raises a FrozenError when self is frozen" # Expected FrozenError but got: NotImplementedError (String#capitalize! not supported. Mutable String methods are not supported in Opal.)
   fails "String#casecmp independent of case returns nil if incompatible encodings" # NameError: uninitialized constant Encoding::EUC_JP
   fails "String#casecmp? independent of case returns nil if incompatible encodings" # NameError: uninitialized constant Encoding::EUC_JP

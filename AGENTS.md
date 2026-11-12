@@ -1090,6 +1090,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   tagged raw-backed string (from `Opal.set_encoding` on byte chars) answers
   `.bytes` as the char codes; a decoded one re-encodes. StringIO's length
   reads use the decode-then-BINARY-tag shape for exactly this.
+- String#bytesplice/#append_as_bytes follow the copy-and-return model: the
+  result must be built from *decoded* slices (`String.slice` at walked JS
+  indices), never re-rendered from raw bytes — Opal `==` compares
+  characters, so `String.fromCharCode(byte)` pieces never equal a decoded
+  literal — and `force_encoding` decodes raw-backed content at tagging, so
+  a *broken* UTF-8 string cannot be built by joining raw bytes
+  (valid_encoding? stays true; the "broken strings" append specs are
+  filtered for it). A primitive String is the frozen literal
+  (`"hello".freeze` IS `"hello"`), so FrozenError specs on literal
+  receivers are unreachable — only a boxed `+"x".freeze` raises, and
+  bytesplice/append_as_bytes guard on `self.$$frozen` with CRuby's exact
+  message. The class-body `%x{}` near the top of corelib/string.rb holds
+  the file-shared JS helpers; `$raise` is NOT auto-bound for raw-JS call
+  sites — name it in the file's `# helpers:` line or it dies at run time.
 - Reading a binary format with text in it: an Opal String holds characters, a
   stream holds bytes, and none of `force_encoding`, `encode`, `pack('C*')` or
   `unpack('U*')` decodes UTF-8 bytes into characters - they retag or keep one

@@ -5,7 +5,7 @@ class ::String
   `var ERROR = "String#%s not supported. Mutable String methods are currently not supported in Opal."`
 
   %i[
-    << []= append_as_bytes bytesplice capitalize! chomp! chop! clear concat delete! delete_prefix!
+    << []= capitalize! chomp! chop! clear concat delete! delete_prefix!
     delete_suffix! downcase! encode! gsub! insert lstrip! next! prepend replace reverse! rstrip!
     scrub! setbyte slice! squeeze! strip! sub! succ! swapcase! tr! tr_s! unicode_normalize! upcase!
   ].each do |method_name|

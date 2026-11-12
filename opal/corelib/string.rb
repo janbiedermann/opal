@@ -1,4 +1,4 @@
-# helpers: is_a, send, truthy, coerce_to, coerce_to_or_nil, coerce_to_or_raise, respond_to, global_regexp, prop, opal32_init, opal32_add, transform_regexp, str
+# helpers: is_a, send, truthy, coerce_to, coerce_to_or_nil, coerce_to_or_raise, respond_to, global_regexp, prop, opal32_init, opal32_add, transform_regexp, str, raise
 # backtick_javascript: true
 
 # depends on:
@@ -732,6 +732,131 @@ class ::String < `String`
       if (found === 2 && !allow_fold) #{raise ArgumentError, 'option :fold only allowed for downcasing'};
       return found;
     }
+
+    // The byte-offset model of String#bytesplice and String#append_as_bytes.
+    // Encodings outside the UTF families count one byte per JavaScript unit
+    // (Opal keeps single-byte tagged strings one character per byte), UTF-8
+    // walks the code points, UTF-16 counts its units and UTF-32 four bytes
+    // per character.
+    function opal_enc_kind(encoding) {
+      const name = encoding && encoding.$name ? encoding.$name() : null;
+      if (name === 'UTF-8') return 'utf8';
+      if (name === 'UTF-16LE' || name === 'UTF-16BE') return 'utf16';
+      if (name === 'UTF-32LE' || name === 'UTF-32BE') return 'utf32';
+      return 'bytes';
+    }
+
+    function opal_enc_size(kind, code_point) {
+      if (kind === 'bytes') return 1;
+      if (kind === 'utf16') return code_point > 0xFFFF ? 4 : 2;
+      if (kind === 'utf32') return 4;
+      if (code_point < 0x80) return 1;
+      if (code_point < 0x800) return 2;
+      if (code_point < 0x10000) return 3;
+      return 4;
+    }
+
+    // The byte size of the string under its encoding's model.
+    function opal_enc_bytesize(string, kind) {
+      if (kind === 'bytes') return string.length;
+      let size = 0;
+      for (let i = 0; i < string.length; i++) {
+        const cp = string.codePointAt(i);
+        size += opal_enc_size(kind, cp);
+        if (cp > 0xFFFF) i++;
+      }
+      return size;
+    }
+
+    // Walks the string to the byte offset, and answers the JavaScript index
+    // the offset lands at, or null when it does not end a character.
+    function opal_walk_byte_index(string, kind, offset) {
+      if (kind === 'bytes') return offset <= string.length ? offset : null;
+      let pos = 0, i = 0;
+      while (i < string.length) {
+        if (pos === offset) return i;
+        const cp = string.codePointAt(i);
+        pos += opal_enc_size(kind, cp);
+        if (cp > 0xFFFF) i += 2;
+        else i++;
+      }
+      return pos === offset ? i : null;
+    }
+
+    // The head and tail pieces of the string around a validated byte region,
+    // {head, tail} of JavaScript pieces whose byte sizes sum with the removed
+    // length to the byte size.
+    function opal_byte_region(string, kind, begin, length) {
+      const b = opal_walk_byte_index(string, kind, begin);
+      const e = opal_walk_byte_index(string, kind, begin + length);
+      return { head: string.slice(0, b), tail: string.slice(e) };
+    }
+
+    // Whether every byte of the region is ASCII, which is telling whether an
+    // ASCII compatible encoding keeps its tag through a splice.
+    function opal_region_ascii(string, kind) {
+      if (kind === 'utf16' || kind === 'utf32') return false;
+      for (let i = 0; i < string.length; i++) if (string.charCodeAt(i) >= 0x80) return false;
+      return true;
+    }
+
+    // The bytes of a region of the string under its encoding's model, as the
+    // array of numbers the receiver of String#append_as_bytes gets.
+    function opal_region_bytes(string, kind, encoding, out) {
+      for (let i = 0; i < string.length; i++) {
+        const cp = string.codePointAt(i);
+        if (kind === 'bytes') {
+          out.push(cp);
+        } else if (kind === 'utf16') {
+          const little = encoding.$name() === 'UTF-16LE';
+          for (let n = 0; n < (cp > 0xFFFF ? 4 : 2); n++) {
+            const shift = (little ? n : ((cp > 0xFFFF ? 4 : 2) - 1 - n)) * 8;
+            out.push(cp >> shift & 0xff);
+          }
+          if (cp > 0xFFFF) i++;
+        } else if (kind === 'utf32') {
+          const little32 = encoding.$name() === 'UTF-32LE';
+          for (let n = 0; n < 4; n++) {
+            const shift = (little32 ? n : 3 - n) * 8;
+            out.push(cp >> shift & 0xff);
+          }
+        } else if (cp < 0x80) {
+          out.push(cp);
+        } else if (cp < 0x800) {
+          out.push(cp >> 6 | 0xC0, cp & 0x3F | 0x80);
+        } else if (cp < 0xD800) {
+          out.push(cp >> 12 | 0xE0, cp >> 6 & 0x3F | 0x80, cp & 0x3F | 0x80);
+        } else if (cp < 0xE000) {
+          // a lone surrogate encodes as the replacement character's bytes,
+          // as Encoding#bytes writes them
+          out.push(0xEF, 0xBF, 0xBD);
+          if (cp >= 0xDC00 && i > 0 &&
+              string.charCodeAt(i - 1) >= 0xD800 && string.charCodeAt(i - 1) <= 0xDBFF) i--;
+        } else if (cp < 0x10000) {
+          out.push(cp >> 12 | 0xE0, cp >> 6 & 0x3F | 0x80, cp & 0x3F | 0x80);
+        } else {
+          out.push(cp >> 18 | 0xF0, cp >> 12 & 0x3F | 0x80, cp >> 6 & 0x3F | 0x80, cp & 0x3F | 0x80);
+          i++;
+        }
+      }
+      return out;
+    }
+
+    // Turns a Range into the byte region it selects, CRuby's
+    // rb_range_beg_len: the begin must land in the string, the end clamps and
+    // a begin past it makes a zero length insertion.
+    function opal_range_region(range, total) {
+      let b = range.begin === nil ? 0 : $coerce_to(range.begin, Opal.Integer, 'to_int');
+      let e = range.end === nil ? total : $coerce_to(range.end, Opal.Integer, 'to_int');
+      if (b < 0) b += total;
+      if (b < 0 || b > total) return null;
+      if (e < 0) e += total;
+      if (!range.excl) e += 1;
+      let length = e - b;
+      if (length < 0) length = 0;
+      if (b + length > total) length = total - b;
+      return [b, length];
+    }
   }
 
   # Force strict mode to suppress autoboxing of `this`
@@ -927,7 +1052,38 @@ class ::String < `String`
   end
 
   # []= - not supported, mutates string
-  # append_as_bytes - not supported, mutates string
+  def append_as_bytes(*args)
+    # CRuby appends the argument bytes to the receiver in place: no encoding
+    # conversion, no validity check, and the receiver's encoding never
+    # changes. Opal Strings are immutable, so this builds and answers the
+    # appended string; the specs compare values, and the receiver tag stays.
+    %x{
+      if (self.$$frozen) {
+        $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + self.valueOf() + '"');
+      }
+
+      var bytes = [], i, n = args.length, arg;
+      for (i = 0; i < n; i++) {
+        arg = args[i];
+        if (arg.$$is_string) {
+          var arg_enc = arg.binary_encoding || arg.encoding;
+          opal_region_bytes(arg.valueOf(), opal_enc_kind(arg_enc), arg_enc, bytes);
+        } else if (typeof arg === 'number' && Number.isInteger(arg)) {
+          // the least significant byte, wrapping around negatives
+          bytes.push(((arg % 256) + 256) % 256);
+        } else {
+          $raise(Opal.TypeError, 'wrong argument type ' +
+            (arg === nil ? 'nil' : arg.$class().$name()) + ' (expected String or Integer)');
+        }
+      }
+
+      var chars = self.valueOf();
+      for (i = 0; i < bytes.length; i++) chars += String.fromCodePoint(bytes[i]);
+
+      // the receiver keeps its encoding tag whatever comes in
+      return $str(chars, self.encoding);
+    }
+  end
 
   def ascii_only?
     # a non-ASCII-compatible or dummy encoding never reports ASCII-only
@@ -1122,7 +1278,174 @@ class ::String < `String`
     end
   end
 
-  # bytesplice - not supported, mutates string
+  def bytesplice(*args)
+    # CRuby splices bytes over the receiver in place; Opal Strings are
+    # immutable JavaScript values, so this builds and answers the spliced
+    # string instead. Value comparisons see the same string; the identity
+    # specs sit in spec/filters/bugs/string.rb.
+    %x{
+      var argc = args.length;
+      if (argc < 2 || argc > 5) {
+        $raise(Opal.ArgumentError,
+          'wrong number of arguments (given ' + argc + ', expected 2..5)');
+      }
+      if (argc === 4) {
+        $raise(Opal.ArgumentError,
+          'wrong number of arguments (given 4, expected 2, 3, or 5)');
+      }
+
+      function splice_arg_name(obj) {
+        if (obj === nil) return 'nil';
+        if (typeof obj === 'number') return Number.isInteger(obj) ? 'Integer' : 'Float';
+        return obj.$class().$name();
+      }
+
+      // The range forms put a Range first: (range, other) and
+      // (range, other, str_range); the index forms are (index, length,
+      // other) and (index, length, other, str_index, str_length). CRuby
+      // wants an exact Integer for a non Range first argument, and its
+      // error names Range as expected either way.
+      var range_form = args[0].$$is_range, b, len, ob = 0, olen, orange = nil;
+      if (range_form) {
+        if (argc === 3) {
+          if (!args[2].$$is_range) {
+            $raise(Opal.TypeError, 'wrong argument type ' +
+              splice_arg_name(args[2]) + ' (expected Range)');
+          }
+          orange = args[2];
+        } else if (argc === 5) {
+          ob = $coerce_to(args[3], Opal.Integer, 'to_int');
+          olen = $coerce_to(args[4], Opal.Integer, 'to_int');
+        }
+      } else if (argc === 3 || argc === 5) {
+        if (!(typeof args[0] === 'number' && Number.isInteger(args[0]))) {
+          $raise(Opal.TypeError, 'wrong argument type ' +
+            splice_arg_name(args[0]) + ' (expected Range)');
+        }
+        b = args[0];
+        len = $coerce_to(args[1], Opal.Integer, 'to_int');
+        if (argc === 5) {
+          ob = $coerce_to(args[3], Opal.Integer, 'to_int');
+          olen = $coerce_to(args[4], Opal.Integer, 'to_int');
+        }
+      } else {
+        $raise(Opal.TypeError, 'wrong argument type ' +
+          splice_arg_name(args[0]) + ' (expected Range)');
+      }
+
+      var string = self.valueOf();
+      var enc = self.encoding;
+      var kind = opal_enc_kind(self.binary_encoding || enc);
+      var total = opal_enc_bytesize(string, kind);
+
+      if (range_form) {
+        var region = opal_range_region(args[0], total);
+        if (region === null) {
+          $raise(Opal.RangeError, args[0].$inspect() + ' out of range');
+        }
+        b = region[0];
+        len = region[1];
+      } else {
+        var raw_b = b;
+        if (b < 0) b += total;
+        if (b < 0 || b > total) {
+          $raise(Opal.IndexError, 'index ' + raw_b + ' out of string');
+        }
+        if (len < 0) $raise(Opal.IndexError, 'negative length ' + len);
+        if (b + len > total) len = total - b;
+      }
+
+      // the multibyte encodings cut at character boundaries only, the begin
+      // offset first and the (clamped) end offset after it
+      if (kind !== 'bytes') {
+        if (opal_walk_byte_index(string, kind, b) === null) {
+          $raise(Opal.IndexError, 'offset ' + b + ' does not land on character boundary');
+        }
+        if (opal_walk_byte_index(string, kind, b + len) === null) {
+          $raise(Opal.IndexError, 'offset ' + (b + len) + ' does not land on character boundary');
+        }
+      }
+
+      // the other string converts implicitly, never through #to_str
+      var other = args[range_form ? 1 : 2];
+      if (!other.$$is_string) {
+        $raise(Opal.TypeError, 'no implicit conversion of ' +
+          splice_arg_name(other) + ' into String');
+      }
+
+      var ostring = other.valueOf();
+      var oenc = other.binary_encoding || other.encoding;
+      var okind = opal_enc_kind(oenc);
+      var ototal = opal_enc_bytesize(ostring, okind);
+
+      if (orange !== nil) {
+        var oregion = opal_range_region(orange, ototal);
+        if (oregion === null) {
+          $raise(Opal.RangeError, orange.$inspect() + ' out of range');
+        }
+        ob = oregion[0];
+        olen = oregion[1];
+      } else if (argc === 2 || argc === 3) {
+        ob = 0;
+        olen = ototal;
+      } else {
+        var raw_ob = ob;
+        if (ob < 0) ob += ototal;
+        if (ob < 0 || ob > ototal) {
+          $raise(Opal.IndexError, 'index ' + raw_ob + ' out of string');
+        }
+        if (olen < 0) $raise(Opal.IndexError, 'negative length ' + olen);
+        if (ob + olen > ototal) olen = ototal - ob;
+      }
+
+      if (okind !== 'bytes') {
+        if (opal_walk_byte_index(ostring, okind, ob) === null) {
+          $raise(Opal.IndexError, 'offset ' + ob + ' does not land on character boundary');
+        }
+        if (opal_walk_byte_index(ostring, okind, ob + olen) === null) {
+          $raise(Opal.IndexError, 'offset ' + (ob + olen) + ' does not land on character boundary');
+        }
+      }
+
+      // everything validated: only now does the frozen receiver fail
+      if (self.$$frozen) {
+        $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + string + '"');
+      }
+
+      var region2 = opal_byte_region(string, kind, b, len);
+      var head = region2.head, tail = region2.tail;
+      var mid = ostring.slice(opal_walk_byte_index(ostring, okind, ob),
+                              opal_walk_byte_index(ostring, okind, ob + olen));
+      var recv_ascii = opal_region_ascii(head, kind) && opal_region_ascii(tail, kind);
+      var mid_ascii = opal_region_ascii(mid, okind);
+
+      // the result keeps the receiver's encoding, unless its own regions are
+      // all ASCII and the inserted piece brings the non-ASCII bytes along;
+      // two non-ASCII sides under incompatible encodings fail, and an ASCII
+      // incompatible pairing fails even when ASCII-only
+      var enc_name = enc && enc.$name ? enc.$name() : 'UTF-8';
+      var other_name = other.encoding && other.encoding.$name ? other.encoding.$name() : 'UTF-8';
+      var tag;
+      if (kind === 'utf16' || kind === 'utf32' || okind === 'utf16' || okind === 'utf32') {
+        if (enc !== other.encoding && enc_name !== other_name) {
+          var emsg1 = 'incompatible character encodings: ' + enc_name + ' and ' + other_name;
+          #{::Kernel.raise ::Encoding::CompatibilityError, `emsg1`};
+        }
+        tag = enc;
+      } else if (!recv_ascii && !mid_ascii && enc !== other.encoding && enc_name !== other_name) {
+        var emsg2 = 'incompatible character encodings: ' +
+          (enc_name === 'ASCII-8BIT' ? 'BINARY (ASCII-8BIT)' : enc_name) + ' and ' +
+          (other_name === 'ASCII-8BIT' ? 'BINARY (ASCII-8BIT)' : other_name);
+        #{::Kernel.raise ::Encoding::CompatibilityError, `emsg2`};
+      } else if (recv_ascii && !mid_ascii) {
+        tag = other.encoding;
+      } else {
+        tag = enc;
+      }
+
+      return $str(head + mid + tail, tag);
+    }
+  end
 
   def capitalize(*options)
     %x{
@@ -3384,6 +3707,8 @@ class ::String < `String`
   def self._load(*args)
     new(*args)
   end
+
+  alias object_id __id__
 
   alias object_id __id__
 
