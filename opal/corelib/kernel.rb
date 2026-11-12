@@ -610,10 +610,14 @@ module ::Kernel
         Opal.raise(Opal.ArgumentError, 'wrong number of arguments (given ' + args.length + ', expected 0..3)');
       }
       if (args.length === 0) {
-        // bare raise: re-throw $!, or an empty RuntimeError outside a rescue
-        // (CRuby re-raises $! through #exception, which answers self)
+        // bare raise: re-throw $!, or an empty RuntimeError outside a rescue.
+        // The re-raise throws as-is (CRuby's raise_raise): no cause attach,
+        // no $! push either. Opal's compiled rescue pops one stack entry per
+        // catch, paired with Kernel#raise's push below; a re-raise that also
+        // pushed would leave that entry to keep a stale $! alive forever
         exception = $gvars['!'];
-        if (exception === nil) exception = Opal.RuntimeError.$new('');
+        if (exception !== nil) throw exception;
+        exception = Opal.RuntimeError.$new('');
       } else {
         var first = args[0];
         if (args.length === 1 && first !== nil) {
@@ -650,8 +654,10 @@ module ::Kernel
       // never attaches and never overwrites (CRuby's exc_setup_cause skips
       // a nil cause entirely, so `raise e2, cause: nil` keeps e2's own
       // cause); a cause equal to the exception sets nil. The circular walk
-      // runs before the attach (CRuby's order never forms a cyclic chain),
-      // and once a raise marked the cause it is never set implicitly again
+      // runs before the attach (CRuby's order never forms a cyclic chain).
+      // The implicit $! attach: only with a non-nil $!, and never onto the
+      // exception itself (re-raising $! keeps its own cause); a nil $!
+      // leaves an existing cause in place, so nothing is ever stamped nil
       if (cause !== Opal.$$cause_absent) {
         if (cause !== nil && !cause.$$is_exception) {
           Opal.raise(Opal.TypeError, 'exception object expected');
@@ -665,12 +671,16 @@ module ::Kernel
           }
           exception.cause = cause;
         }
-      } else if (!exception.hasOwnProperty('cause')) {
+      } else {
+        // the implicit $! attach: only when the exception carries no cause
+        // yet (never overwrites), never nil, never the exception itself,
+        // and an attach that would form a cycle is silently skipped - only
+        // an explicit cause: kwarg answers 'circular causes'
         var implicit_cause = $gvars['!'];
-        if (implicit_cause !== nil && _opal_raise_circular_(implicit_cause, exception)) {
-          Opal.raise(Opal.ArgumentError, 'circular causes');
+        if (!exception.hasOwnProperty('cause') && implicit_cause !== nil &&
+            implicit_cause !== exception && !_opal_raise_circular_(implicit_cause, exception)) {
+          exception.cause = implicit_cause;
         }
-        exception.cause = implicit_cause;
       }
 
       var bt = args.length > 2 ? args[2] : undefined;

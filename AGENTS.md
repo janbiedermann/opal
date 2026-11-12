@@ -605,6 +605,40 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   global, so an `evaluate <<-ruby` example registers as "X evaluates ..."
   or "X for definition ..." depending on shuffle order. Filter both
   spellings when the family fails (the proc_spec `**nil` pair).
+- The mspec legs compile EVERYTHING with `-A` (arity checks, see
+  tasks/testing/mspec.mjs's runOpal args) while drill compiles without
+  any: corelib methods on raise/rescue/constructor paths must carry the
+  splat/optional shapes CRuby's C versions have, and drill probes cannot
+  see arity bugs - reproduce them with `node exe/drill -A file.rb`.
+- Kernel#raise follows CRuby's raise.c: the `#exception` protocol is
+  called with all remaining args through `$send(first, 'exception', rest)`
+  - the BARE name, because '$exception' gets jsid'd to '$$exception',
+  send2 misses it and method_missing raises the very NoMethodError being
+  raised (endless recursion). Only Exception classes/objects respond to
+  `$exception`, so plain objects fall to "exception class/object expected"
+  by themselves. `cause` attaches at RAISE, never in `Exception.new`; the
+  implicit `$!` attach only when the exception carries no cause yet, never
+  nil, never onto $! itself, and a would-be cycle is SKIPPED SILENTLY -
+  only an explicit `cause:` kwarg overwrites and answers ArgumentError
+  'circular causes' (ruby-spec's "previously rescued exception" block
+  pins all of it). A bare `raise` must early-throw $! without pushing it
+  onto `Opal.exceptions`: a compiled rescue's finally `$pop_exception`
+  pairs with one push per raise, and the re-raise's extra push keeps a
+  leaked $! alive forever (mspec saw 9293 leaked-$! protects vs 2108).
+  clone/copy copy the cause slot only when the source has one. A cleared
+  backtrace is refilled at raise gated on the backtrace SLOT only
+  (set_backtrace(nil) stores Opal nil, truthy in JS): reading the `.stack`
+  accessor formats the whole V8 trace, and under the node runner's
+  source-map-support shim that dies with a SyntaxError when program text
+  embeds opal-parser - stdlib/opal/source_map/map.rb's map footer
+  `//# sourceMappingURL=data:...` is scannable source there. `raise Klass`
+  calls Klass.new with NO args, so exception `initialize`s need CRuby's
+  optional message (NameError/NoMethodError/KeyError/FrozenError/
+  LocalJumpError; UncaughtThrowError stays required, CRuby requires it
+  too); `Exception#exception` is `*args` splat (CRuby's C one is variadic,
+  `raise exc, msg, bt` passes msg+bt through it); `def raise(*args)` must
+  not take `**kwargs` - the bridge's `$ensure_kwargs` rejects exception
+  objects that respond to `to_hash`.
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with
