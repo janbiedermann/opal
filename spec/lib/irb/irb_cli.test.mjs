@@ -70,7 +70,7 @@ describe("the irb command", () => {
 
   test("requires answer from the bundle, and a missing library stays a LoadError the session survives", () => {
     const r = irb("require 'json'\nJSON.parse('{\"a\":1}')\nrequire 'no_such_lib_xyz'\nputs 'after'\n");
-    assert.match(r.out, /"a"=>1/);
+    assert.match(r.out, /"a" => 1/);
     assert.match(r.all, /cannot load such file -- no_such_lib_xyz/);
     assert.match(r.out, /^after$/m);
   });

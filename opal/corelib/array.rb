@@ -1088,6 +1088,20 @@ class ::Array < `Array`
     }
   end
 
+  # Every index goes through fetch, so the to_int coercion, the IndexError
+  # message and the block-as-default come from there; fetch_values itself
+  # takes no default value argument (CRuby 4.0 leaves `default:` a plain
+  # positional ifnone for fetch, and rejects it here).
+  def fetch_values(*index, &block)
+    %x{
+      var result = [];
+      for (var i = 0, length = index.length; i < length; i++) {
+        result.push(Opal.send(self, 'fetch', [index[i]], block === nil ? null : block));
+      }
+      return result;
+    }
+  end
+
   def fill(*args, &block)
     %x{
       $deny_frozen_access(self);

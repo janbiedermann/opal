@@ -656,7 +656,10 @@ class ::Hash < `Map`
           let value = #{Opal.inspect(`entry[1]`)},
               key = #{Opal.inspect(`entry[0]`)};
 
-          result.push(key + '=>' + value);
+          // CRuby 3.4+ puts spaces around the arrow (symbol keys gain the
+          // `key:` form, which Opal cannot answer: Symbol is String, so a
+          // symbol key IS its string spelling)
+          result.push(key + ' => ' + value);
         }
 
         return '{' + result.join(', ') + '}';

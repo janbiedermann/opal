@@ -423,9 +423,111 @@ end
 class ::NoMethodError
   attr_reader :args
 
-  def initialize(message = nil, name = nil, args = [])
+  %x{
+    // CRuby's receiver description for NoMethodError messages: named
+    // classes/modules by #name, anonymous ones by their default
+    // representation; instances by "an instance of" plus their class,
+    // and an object that has singleton methods keeps the default-object
+    // shape, named by its real class. #inspect is never sent to the
+    // receiver itself while formatting, so a custom receiver #inspect
+    // stays uncalled (the ruby/spec pin).
+    function nme_default_of(obj) {
+      // the default representation of an object, for the singleton and
+      // anonymous shapes; Opal primitives (nil/true/false/numbers) have
+      // no #inspect method, so guard the send
+      if (obj == null || obj.$$is_boolean || obj.$$is_number)
+        return String(obj);
+      return String(Opal.$inspect(obj));
+    }
+
+    function nme_receiver_desc(recv) {
+      if (recv === nil)
+        return 'nil';
+      if (recv === true)
+        return 'true';
+      if (recv === false)
+        return 'false';
+      if (recv.$$is_a_module) {
+        if (recv.$$is_singleton) {
+          var attached = recv.$$singleton_of;
+          if (attached != null && attached !== nil)
+            return 'class #<Class:' + nme_default_of(attached) + '>';
+          return 'class #<Class:0x...>';
+        }
+        // Module#name answers nil for an anonymous class/module (and
+        // whatever a `def self.name` override answers - CRuby's message
+        // reads #name too)
+        var nm = recv.$name();
+        if (nm === nil || typeof nm !== 'string')
+          return (recv.$$is_class ? 'class ' : 'module ') + nme_default_of(recv);
+        return (recv.$$is_class ? 'class ' : 'module ') + nm;
+      }
+      var klass = recv.$$class;
+      // an object with singleton methods keeps CRuby's default-object
+      // shape: #<RealClass:0x...>, named by the real class, not the meta
+      if (recv.$$meta) {
+        var rnm = klass != null && klass.$$is_class ? klass.$name() : nil;
+        var repr = nme_default_of(recv);
+        // Opal renders such an object #<#<Class:0x10>:0x14>; keep the id
+        // and name it with the real class (a custom #inspect answer is
+        // kept as it stands)
+        if (typeof rnm === 'string' && repr.indexOf('#<#<') === 0) {
+          var tail = repr.match(/:0x[0-9a-f]+>$/);
+          return '#<' + rnm + (tail ? tail[0].slice(1) : '') + '>';
+        }
+        return repr;
+      }
+      if (klass != null && klass.$$is_class) {
+        var knm = klass.$name();
+        if (typeof knm === 'string')
+          return 'an instance of ' + knm;
+        return 'an instance of ' + nme_default_of(klass);
+      }
+      return 'an instance of ' + nme_default_of(recv);
+    }
+  }
+
+  def initialize(message = nil, name = nil, args = [], receiver: nil, super_method: nil)
     super message, name
     @args = args
+    @receiver = receiver
+    # set by Opal.find_super for a super with no superclass method: the
+    # message reads "no superclass method" instead of "undefined method"
+    @super_method = super_method
+  end
+
+  # CRuby raises when the receiver slot was never filled; a receiver
+  # that really is nil (or the receiver: nil default) answers nil.
+  # (Opal stores ivars as plain JS properties and nil-ivars are not
+  # distinguishable from absent ones, so the nil receiver kwarg doubles
+  # as "no receiver given" - CRuby's ArgumentError answer survives.)
+  def receiver
+    return @receiver if @receiver != nil
+    ::Kernel.raise ::ArgumentError, 'no receiver is available'
+  end
+
+  # The message is built lazily here (not at raise time), and it calls
+  # neither #inspect on the receiver nor on its class: CRuby formats
+  # named classes with #name and anonymous shapes with the class's
+  # default representation. (Opal ivars are plain JS properties, and a
+  # message-less exception leaves the JS Error's own message undefined.)
+  def message
+    %x{
+      var msg = self.message;
+      if (msg != null && msg !== undefined && msg !== nil)
+        return msg;
+      var mid = self.name;
+      if (mid == null || mid === undefined)
+        return '';
+      mid = String(mid);
+      var recv = self.receiver;
+      if (recv === undefined)
+        recv = nil;
+      // CRuby's super-without-superclass-method message (the only case
+      // that spells it this way, and it keeps the call form as prefix)
+      var lead = self.super_method === true ? 'super: no superclass method' : 'undefined method';
+      return lead + " `" + mid + "' for " + nme_receiver_desc(recv);
+    }
   end
 end
 

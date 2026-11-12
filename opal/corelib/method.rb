@@ -31,6 +31,18 @@ class ::Method
     `#{@method}.$$source_location` || ['(eval)', 0]
   end
 
+  # The name of the method definition this body came from. Aliases and
+  # define_method(name, Method/UnboundMethod) share a body through the
+  # $$alias_of wrapper chain, and the wrapper carries the definition-site
+  # name (Opal.alias stamps it); a plain slot falls back to its own name,
+  # which for a def or attr *is* the definition name.
+  def original_name
+    %x{
+      var on = #{@method}.$$original_name;
+      return on === undefined ? #{@name} : on;
+    }
+  end
+
   def comments
     `#{@method}.$$comments` || []
   end
@@ -80,8 +92,14 @@ class ::Method
   end
 
   def inspect
-    "#<#{self.class}: #{@receiver.class}##{@name} (defined in #{@owner} in #{source_location.join(':')})>"
+    # CRuby 4 marks the definition-site name in parentheses right after
+    # the looked-up name, but only when the two differ
+    annotation = @name == original_name ? '' : "(#{original_name})"
+    "#<#{self.class}: #{@receiver.class}##{@name}#{annotation} (defined in #{@owner} in #{source_location.join(':')})>"
   end
+
+  # CRuby aliases to_s to this format.
+  alias to_s inspect
 
   alias [] call
   alias === call
@@ -108,6 +126,15 @@ class ::UnboundMethod
 
   def source_location
     `#{@method}.$$source_location` || ['(eval)', 0]
+  end
+
+  # As Method#original_name: the definition-site name of the body this
+  # unbound method was taken from.
+  def original_name
+    %x{
+      var on = #{@method}.$$original_name;
+      return on === undefined ? #{@name} : on;
+    }
   end
 
   def comments
@@ -138,6 +165,12 @@ class ::UnboundMethod
   end
 
   def inspect
-    "#<#{self.class}: #{@source}##{@name} (defined in #{@owner} in #{source_location.join(':')})>"
+    # As Method#inspect: the definition-site name in parentheses when it
+    # differs from the looked-up one.
+    annotation = @name == original_name ? '' : "(#{original_name})"
+    "#<#{self.class}: #{@source}##{@name}#{annotation} (defined in #{@owner} in #{source_location.join(':')})>"
   end
+
+  # CRuby aliases to_s to this format.
+  alias to_s inspect
 end

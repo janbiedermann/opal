@@ -15,6 +15,12 @@ module ::Opal
         if (arguments.length > 2) {
           $Kernel.$raise(klass.$new(...$slice(arguments, 1)));
         }
+        else if (message === undefined) {
+          // a prepared exception raised by itself: passing the (undefined)
+          // message slot through would make Kernel#raise run the
+          // #exception protocol and clone it with a nil message
+          $Kernel.$raise(klass);
+        }
         else {
           $Kernel.$raise(klass, message);
         }

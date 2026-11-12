@@ -73,13 +73,14 @@ module ::Comparable
     true
   end
 
-  def clamp(min, max = nil)
+  def clamp(min, max = undefined)
     %x{
       var c, excl;
 
-      if (max === nil) {
-        // We are dealing with a new Ruby 2.7 behaviour that we are able to
-        // provide a single Range argument instead of 2 Comparables.
+      if (max === undefined) {
+        // One argument: Ruby 2.7's Range form. Two arguments are the min
+        // and the max, and either may be nil for an open bound - so the
+        // branch reads the arity, not whether max is nil.
 
         if (!Opal.is_a(min, Opal.Range)) {
           #{::Kernel.raise ::TypeError, "wrong argument type #{min.class} (expected Range)"}

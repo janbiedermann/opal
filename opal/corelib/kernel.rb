@@ -142,51 +142,78 @@ module ::Kernel
     %x{
       var i, str, base_digits;
 
-      exception = $truthy(#{exception});
+      if (#{exception} !== true && #{exception} !== false) {
+        #{::Kernel.raise ::ArgumentError, "expected true or false as exception: #{exception.inspect}"}
+      }
 
       if (!value.$$is_string) {
         if (base !== undefined) {
-          if (exception) {
-            #{::Kernel.raise ::ArgumentError, 'base specified for non string value'}
-          } else {
-            return nil;
-          }
-        }
-        if (value === nil) {
-          if (exception) {
-            #{::Kernel.raise ::TypeError, "can't convert nil into Integer"}
-          } else {
-            return nil;
-          }
-        }
-        if (value.$$is_number) {
-          if (value === Infinity || value === -Infinity || isNaN(value)) {
+          // an explicit base needs a String or a to_str: CRuby skips the
+          // to_int/to_i path entirely there
+          if (!#{value.respond_to?(:to_str)}) {
             if (exception) {
-              #{::Kernel.raise ::FloatDomainError, value}
+              #{::Kernel.raise ::ArgumentError, 'base specified for non string value'}
             } else {
               return nil;
             }
           }
-          return Math.floor(value);
-        }
-        if (#{value.respond_to?(:to_int)}) {
-          i = #{value.to_int};
-          if (Opal.is_a(i, #{::Integer})) {
-            return i;
-          }
-        }
-        if (#{value.respond_to?(:to_i)}) {
-          i = #{value.to_i};
-          if (Opal.is_a(i, #{::Integer})) {
-            return i;
-          }
-        }
-
-        if (exception) {
-          #{::Kernel.raise ::TypeError, "can't convert #{value.class} into Integer"}
         } else {
-          return nil;
+          if (value === nil) {
+            if (exception) {
+              #{::Kernel.raise ::TypeError, "can't convert nil into Integer"}
+            } else {
+              return nil;
+            }
+          }
+          if (value.$$is_number) {
+            if (value === Infinity || value === -Infinity || isNaN(value)) {
+              if (exception) {
+                #{::Kernel.raise ::FloatDomainError, value}
+              } else {
+                return nil;
+              }
+            }
+            return Math.floor(value);
+          }
+          // CRuby's order is to_int, then to_str, then to_i, and the
+          // "(Klass#to_i gives X)" parenthetical only appears when that
+          // conversion was actually attempted
+          if (#{value.respond_to?(:to_int)}) {
+            i = #{value.to_int};
+            if (Opal.is_a(i, #{::Integer})) {
+              return i;
+            }
+          }
+          if (!#{value.respond_to?(:to_str)}) {
+            if (#{value.respond_to?(:to_i)}) {
+              i = #{value.to_i};
+              if (Opal.is_a(i, #{::Integer})) {
+                return i;
+              }
+              if (exception) {
+                var bad = (i === nil || i === undefined) ? 'nil' : String(i.$$class);
+                #{::Kernel.raise ::TypeError, "can't convert #{value.class} into Integer (#{value.class}#to_i gives #{`bad`})"}
+              } else {
+                return nil;
+              }
+            }
+            if (exception) {
+              #{::Kernel.raise ::TypeError, "can't convert #{value.class} into Integer"}
+            } else {
+              return nil;
+            }
+          }
         }
+        // a to_str object goes through the string path below
+        str = #{value.to_str};
+        if (!str.$$is_string) {
+          if (exception) {
+            #{::Kernel.raise ::TypeError, "can't convert #{value.class} to String (#{value.class}#to_str gives #{`str`.class})"}
+          } else {
+            return nil;
+          }
+        }
+        value = str;
       }
 
       if (value === "0") {
@@ -312,24 +339,60 @@ module ::Kernel
   def caller(start = 1, length = nil)
     # Returns the current execution stack—an array containing strings in the form file:line or file:line: in `method'.
     %x{
-      var stack, result;
+      var stack, frames, i, ii, s, len, en, rg;
 
       stack = new Error().$backtrace();
-      result = [];
+      frames = [];
+      for (i = 0, ii = stack.length; i < ii; i++) {
+        if (!stack[i].match(/runtime\//)) frames.push(stack[i]);
+      }
+      // stack[0] is this method's own frame (it survives the runtime/
+      // filter as a corelib frame): CRuby's caller(0) answers everything
+      // after it, and that list is what start/length count over
+      if (frames.length > 0 && !stack[0].match(/runtime\//))
+        frames.shift();
 
-      for (var i = #{start} + 1, ii = stack.length; i < ii; i++) {
-        if (!stack[i].match(/runtime\//)) {
-          result.push(stack[i]);
+      if (start.$$is_range) {
+        // CRuby's Range form resolves the endpoints against the available
+        // list, like Array#[begin..end]; begin nil is 0, end nil runs to
+        // the end; a start past the end answers nil (checked below)
+        rg = start;
+        s = rg.begin === nil ? 0 : $coerce_to_or_raise(rg.begin, Opal.Integer, 'to_int', []);
+        if (s < 0) { s += frames.length; if (s < 0) s = 0; }
+        if (rg.end === nil) {
+          len = -1;
+        } else {
+          en = $coerce_to_or_raise(rg.end, Opal.Integer, 'to_int', []);
+          if (en < 0) en += frames.length;
+          len = en - s + (rg['$exclude_end?']() ? 0 : 1);
+          if (len < 0) len = 0;
+        }
+      } else {
+        s = $coerce_to_or_raise(start, Opal.Integer, 'to_int', []);
+        if (s < 0) {
+          #{::Kernel.raise ::ArgumentError, "negative level (#{`s`})"}
+        }
+        if (length === nil || length === undefined) {
+          len = -1;
+        } else {
+          len = $coerce_to_or_raise(length, Opal.Integer, 'to_int', []);
+          if (len < 0) {
+            #{::Kernel.raise ::ArgumentError, "negative size (#{`len`})"}
+          }
         }
       }
-      if (length != nil) result = result.slice(0, length);
-      return result;
+
+      // omitting exactly what is available answers [], more than that nil
+      // (CRuby's rb_get_backtrace_args through rb_range_beg_len)
+      if (s > frames.length) return nil;
+      return frames.slice(s, len < 0 ? undefined : s + len);
     }
   end
 
   def caller_locations(*args)
     # Returns the current execution stack—an array containing backtrace location objects.
-    caller(*args).map do |loc|
+    # nil for a start past the end, as CRuby does; nil.map would die
+    caller(*args)&.map do |loc|
       ::Thread::Backtrace::Location.new(loc)
     end
   end
@@ -777,6 +840,43 @@ module ::Kernel
     `Opal.get_singleton_class(self)`
   end
 
+  # CRuby's Kernel#singleton_method: the named method as a Method bound
+  # to obj, but only from the singleton class chain - the singleton class
+  # itself and the modules it includes (extend) or prepends. Methods of
+  # the object's class chain are out of reach (CRuby raises NameError for
+  # them even though the lookup walks through them), so the found body's
+  # $$owner must sit before the boundary in the singleton's ancestors:
+  # the object's class, or its first own prepended module (that module
+  # belongs to the class chain - the walk `singleton_methods` above uses).
+  # No singleton class materialization on a miss: an object without one
+  # has no singleton methods to find, and primitives answer NameError too
+  # (CRuby's singleton_method(:abs) on 1 raises).
+  def singleton_method(name)
+    %x{
+      var klass = self.$$meta, meth, owner, anc, oi, bi, origin;
+
+      if (klass) {
+        meth = klass.$$prototype[$jsid(name)];
+
+        if (meth && !meth.$$stub) {
+          owner = meth.$$owner || klass;
+          anc = $Opal.ancestors(klass);
+          oi = anc.indexOf(owner);
+          origin = self.$class();
+          if (origin.$$own_prepended_modules && origin.$$own_prepended_modules.length)
+            origin = origin.$$own_prepended_modules[0];
+          bi = anc.indexOf(origin);
+
+          if (oi !== -1 && (bi === -1 || oi < bi)) {
+            return #{::Method.new(self, `owner`, `meth`, name)};
+          }
+        }
+      }
+
+      #{::Kernel.raise ::NameError.new("undefined singleton method `#{name}' for #{self.inspect}", name)};
+    }
+  end
+
   def sleep(seconds = nil)
     # Suspends execution of the current thread for the number of seconds specified by numeric argument secs,
     # or forever if secs is nil; returns the integer number of seconds suspended (rounded)
@@ -886,7 +986,9 @@ module ::Kernel
     if uplevel
       uplevel = `$coerce_to_or_raise(uplevel, Opal.Integer, "to_int")`
       ::Kernel.raise ::ArgumentError, "negative level (#{uplevel})" if uplevel < 0
-      location = caller(uplevel + 1, 1).first&.split(':in `')&.first
+      # caller answers nil for a level past the stack, and warn then simply
+      # prepends nothing (CRuby's rb_warn with an out-of-range uplevel)
+      location = caller(uplevel + 1, 1)&.first&.split(':in `')&.first
       location = "#{location}: " if location
       strs = strs.map { |s| "#{location}warning: #{s}" }
     end
@@ -1080,7 +1182,12 @@ module ::Kernel
     self
   end
 
-  alias kind_of? is_a?
+  # CRuby models this pair as two method definitions that share one C
+  # implementation: the UnboundMethods compare equal, yet each keeps its
+  # own definition-site name (Method#original_name). The alias carries the
+  # shared body (and Module#instance_method equality through $$alias_of),
+  # and the name argument is the stamp for the name half.
+  `Opal.alias(self, 'kind_of?', 'is_a?', 'kind_of?')`
 
   def method(name)
     # Looks up the named method as a receiver in obj, returning a Method object (or raising NameError).

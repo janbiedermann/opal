@@ -269,7 +269,7 @@ class PP < PrettyPrint
         seplist(obj, nil, :each_pair) {|k, v|
           group {
             pp k
-            text '=>'
+            text ' => '
             group(1) {
               breakable ''
               pp v
