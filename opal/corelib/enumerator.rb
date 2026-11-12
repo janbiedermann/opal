@@ -23,6 +23,62 @@ class ::Enumerator
     }
   end
 
+  # CRuby's Enumerator.produce: the enumeration of block(prev) applied
+  # repeatedly. With an initial value it is the first element; without
+  # one the sequence starts with the block's first call (its argument
+  # is the if_none value, which is never yielded itself). The block
+  # raising StopIteration ends the enumeration. The size: keyword sets
+  # the enumerator's size (callable like Enumerator.new's), and an
+  # omitted one is infinite; the signature is written with *args/**kwargs
+  # so the unknown-keyword ArgumentError reads CRuby's way whatever the
+  # arity-check flag does.
+  def self.produce(*args, **kwargs, &block)
+    if block.nil?
+      ::Kernel.raise ::ArgumentError, 'no block given'
+    end
+    if args.length > 1
+      ::Kernel.raise ::ArgumentError,
+        "wrong number of arguments (given #{args.length}, expected 0..1)"
+    end
+    unknown = kwargs.keys.reject { |k| k == :size }
+    unless unknown.empty?
+      names = unknown.map { |k| ":#{k}" }.join(', ')
+      ::Kernel.raise ::ArgumentError, "unknown keywords: #{names}"
+    end
+
+    # Enumerator.new's generator form takes the size as its argument;
+    # the default is a callable (Infinity is not an Integer, to_int
+    # would reject it, and a size coerced at construction is exactly
+    # CRuby's TypeError for a non-integer size:)
+    size = kwargs.key?(:size) ? kwargs[:size] : proc { Float::INFINITY }
+
+    if args.length > 0
+      Enumerator.new(size) do |y|
+        value = args[0]
+        loop do
+          y << value
+          begin
+            value = block.call(value)
+          rescue StopIteration
+            break
+          end
+        end
+      end
+    else
+      Enumerator.new(size) do |y|
+        value = block.call(nil)
+        loop do
+          y << value
+          begin
+            value = block.call(value)
+          rescue StopIteration
+            break
+          end
+        end
+      end
+    end
+  end
+
   def initialize(*, &block)
     `$deny_frozen_access(self)`
 

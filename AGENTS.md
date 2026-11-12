@@ -733,6 +733,14 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   is String and `:a.equal?("a")` is true, so no probe can tell a symbol
   key from a string key - the four eval-round-trip/quote names are
   filtered as the Symbol≡String residue.
+- `Enumerator.produce` (corelib/enumerator.rb) is built on `Enumerator.new`'s
+  generator form, so a non-callable `size:` is coerced with `to_int` at
+  *construction* - that is CRuby's construct-time TypeError for `size: :nope`.
+  The default size must be a *callable* `proc { Float::INFINITY }`: Infinity
+  is not an Integer and `to_int` would reject it. The signature is
+  `(*args, **kwargs, &block)` with the unknown-keyword ArgumentError raised
+  by hand, so the message reads "unknown keywords: :a, :b" whatever the
+  `-A` flag does; `kwargs.key?(:size)` is how presence is told from `size: nil`.
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with
