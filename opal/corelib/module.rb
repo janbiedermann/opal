@@ -644,12 +644,33 @@ class ::Module
     }
   end
 
-  def method_defined?(method)
+  # CRuby's optional inherit flag (third flag includes private methods, a 4.1
+  # feature Opal has no method-visibility model for: private defs compile to
+  # plain methods, so all three spellings answer the same lookup).
+  def method_defined?(method, inherit = undefined)
     %x{
-      var body = self.$$prototype[$jsid(method)];
-      return (!!body) && !body.$$stub;
+      var name = ensure_symbol_or_string(method);
+      if (name === '')
+        #{::Kernel.raise ::NameError, 'no method name given'};
+      var id = $jsid(name);
+      var o = self.$$prototype;
+      var full = inherit === undefined || inherit === nil || inherit;
+      while (o && o !== Object.prototype) {
+        var body = Object.hasOwn(o, id) ? o[id] : undefined;
+        if (body !== undefined && !body.$$stub)
+          return true;
+        if (!full)
+          return false;
+        o = Object.getPrototypeOf(o);
+      }
+      var objbody = Object.hasOwn(Object.prototype, id) ? Object.prototype[id] : undefined;
+      return !!objbody && !objbody.$$stub;
     }
   end
+
+  alias public_method_defined? method_defined?
+  alias private_method_defined? method_defined?
+  alias protected_method_defined? method_defined?
 
   # Marks methods as passing keywords on through a final *args hash (Ruby
   # 2.7 compatibility). Opal passes keyword arguments as a final hash

@@ -56,6 +56,11 @@ opal_filter "Kernel" do
   fails "Kernel#eval doesn't accept a Proc object as a binding" # Expected TypeError but got: NoMethodError (undefined method `js_eval' for #<Proc:0x4c92e>)
   fails "Kernel#eval evaluates string with given filename and negative linenumber" # Expected "unexpected token $end" =~ /speccing.rb:-100:.+/ to be truthy but was nil
   fails "Kernel#eval includes file and line information in syntax error" # Expected "unexpected token $end" =~ /speccing.rb:1:.+/ to be truthy but was nil
+  fails "Kernel#eval parameter forwarding allows ... forwarding" # eval compiles its string standalone: CRuby's eval inherits the parent method's hidden forwarding state (...), Opal's parser rejects the token with no enclosing forwarding def
+  fails "Kernel#eval parameter forwarding allows anonymous block parameter forwarding" # eval compiles its string standalone: CRuby's eval inherits the parent method's hidden forwarding state (&), Opal's parser rejects the token with no enclosing forwarding def
+  fails "Kernel#eval parameter forwarding allows anonymous keyword parameters forwarding" # eval compiles its string standalone: CRuby's eval inherits the parent method's hidden forwarding state (**), Opal's parser rejects the token with no enclosing forwarding def
+  fails "Kernel#eval parameter forwarding allows anonymous rest parameter forwarding" # eval compiles its string standalone: CRuby's eval inherits the parent method's hidden forwarding state (*), Opal's parser rejects the token with no enclosing forwarding def
+  fails "Kernel#eval parameter forwarding allows parameter forwarding to super" # eval compiles its string standalone: CRuby's eval inherits the parent method's hidden super/forwarding state, so bare super works there but is a parse error in Opal's standalone string
   fails "Kernel#eval raises a LocalJumpError if there is no lambda-style closure in the chain" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x4be5a>
   fails "Kernel#eval unwinds through a Proc-style closure and returns from a lambda-style closure in the closure chain" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x4be5a>
   fails "Kernel#eval updates a local in a scope above when modified in a nested block scope" # NoMethodError: undefined method `es' for #<MSpecEnv:0x4be5a>

@@ -30,10 +30,6 @@ class ::Module
     `return (methods.length === 1) ? methods[0] : methods`
   end
 
-  def private_method_defined?(obj)
-    false
-  end
-
   def private_constant(*)
   end
 
@@ -44,11 +40,9 @@ class ::Module
   alias nesting public
   alias private public
   alias protected public
-  alias protected_method_defined? private_method_defined?
   alias public_class_method private_class_method
   alias public_instance_method instance_method
   alias public_instance_methods instance_methods
-  alias public_method_defined? method_defined?
 end
 
 module ::Kernel

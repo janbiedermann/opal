@@ -175,9 +175,9 @@ module Gem
 
     alias_method :eql?, :==
 
-    # Opal: corelib's method_defined? answers for inherited methods too and
-    # takes no second argument; the ported Dependency defines encode_with
-    # itself, so the guard reads false here either way.
+    # Opal: corelib's method_defined? answers for inherited methods too;
+    # nothing in this chain defines encode_with, so the guard reads false
+    # either way and the ported Dependency defines encode_with itself.
     unless method_defined?(:encode_with)
       def encode_with(coder)
         [:@name, :@requirement, :@type, :@prerelease, :@version_requirements].each do |ivar|

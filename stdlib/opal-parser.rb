@@ -186,7 +186,13 @@ module Kernel
         return new Function("self", "return " + String(code) + "\n//# sourceURL=" + fname)(recv)
       }
     end
-    default_eval_options = { file: file || '(eval)', eval: true }
+    # CRuby names a file-less eval after the call site: with a binding, the
+    # location the binding was made at, "(eval at FILE:LINE)".
+    file ||= `(function () {
+      var sl = binding == null ? null : binding.source_location;
+      return sl && sl.length ? '(eval at ' + sl[0] + ':' + sl[1] + ')' : '(eval)';
+    })()`
+    default_eval_options = { file: file, eval: true }
     # eval: coverage measures the string too (Coverage.eval_coverage)
     if `Opal.coverage_eval_on()`
       str = ::Coverage.eval_coverage(str, file, line, default_eval_options)

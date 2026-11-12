@@ -279,6 +279,35 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   matrix until it is listed there. stdlib/coverage.rb, corelib
   module.rb/basic_object.rb and opal-parser.rb changed - drill rebuild +
   baked-index re-run needed.
+- Ruby `eval` dispatch splits at compile time (`lib/opal/compiler/nodes/`):
+  a receiver-less single-arg `eval(str)` is a **special form** that inlines
+  `$compile(str, {scope_variables: <caller locals>, arity_check: -A flag,
+  file:, eval: true})` + JS `eval` and never reaches the stdlib bridge, so
+  debug edits to `stdlib/opal-parser.rb`'s `Kernel#eval` answer nothing for
+  that shape (cost a long cycle); 2+ args or an explicit receiver do reach
+  the bridge. `usingEval()` (nodes/call.mjs) must gate on
+  `isVariableLike()` like `usingIrb()` does: naming a caller local is only a
+  variable read when the call is bare, so `pid = eval("Process.pid")` keeps
+  its receiver (without the guard it compiled to `return pid` and answered
+  nil). CRuby names a file-less eval `(eval at FILE:LINE)` and nests the
+  name; the eval and the string `instance_eval`/`module_eval`/`class_eval`
+  special forms build it from the compiler's file + line, the opal-parser
+  bridge derives it from `binding.source_location` (Binding ivars compile to
+  *plain* JS property names - `binding.source_location`, not
+  `$$source_location`), and the corelib send-shape bridges keep the
+  `'(eval)'` fallback (no call site to read). An empty/comment-only eval
+  answers plain nil: nodes/top.mjs must not use the `Opal.return_val`
+  marker shape for `eval:` programs - the JS `eval` never unwraps it, and
+  `eval("")` showed as `#<Proc:0x6>`. Binding-based evals define on the
+  binding's definee because the eval IIFE pins `self` and `def` compiles to
+  `Opal.def(self, ...)`. Opal has **no method-visibility model** (`private
+  def` is a plain prototype method, `Module#private` a stub in
+  unsupported.rb), so `method_defined?`/`private_`/`protected_`/`public_`
+  share one lookup - the inherit flag walks the JS prototype chain with
+  `Object.getPrototypeOf` and checks `Object.prototype` last (a Module's
+  chain never reaches it, which gives CRuby's "does not search Object or
+  Kernel"); never try to close the private/protected spec examples without
+  modeling visibility first.
 - The instrumentation must never disturb expression-shaped positions: a
   pattern guard (`in X if cond`) holds its pattern in the guard IfNode's
   `statements.body[0]` (normalize turns it into OpalInGuard *after* the
