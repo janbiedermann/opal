@@ -339,24 +339,60 @@ module ::Kernel
   def caller(start = 1, length = nil)
     # Returns the current execution stack—an array containing strings in the form file:line or file:line: in `method'.
     %x{
-      var stack, result;
+      var stack, frames, i, ii, s, len, en, rg;
 
       stack = new Error().$backtrace();
-      result = [];
+      frames = [];
+      for (i = 0, ii = stack.length; i < ii; i++) {
+        if (!stack[i].match(/runtime\//)) frames.push(stack[i]);
+      }
+      // stack[0] is this method's own frame (it survives the runtime/
+      // filter as a corelib frame): CRuby's caller(0) answers everything
+      // after it, and that list is what start/length count over
+      if (frames.length > 0 && !stack[0].match(/runtime\//))
+        frames.shift();
 
-      for (var i = #{start} + 1, ii = stack.length; i < ii; i++) {
-        if (!stack[i].match(/runtime\//)) {
-          result.push(stack[i]);
+      if (start.$$is_range) {
+        // CRuby's Range form resolves the endpoints against the available
+        // list, like Array#[begin..end]; begin nil is 0, end nil runs to
+        // the end; a start past the end answers nil (checked below)
+        rg = start;
+        s = rg.begin === nil ? 0 : $coerce_to_or_raise(rg.begin, Opal.Integer, 'to_int', []);
+        if (s < 0) { s += frames.length; if (s < 0) s = 0; }
+        if (rg.end === nil) {
+          len = -1;
+        } else {
+          en = $coerce_to_or_raise(rg.end, Opal.Integer, 'to_int', []);
+          if (en < 0) en += frames.length;
+          len = en - s + (rg['$exclude_end?']() ? 0 : 1);
+          if (len < 0) len = 0;
+        }
+      } else {
+        s = $coerce_to_or_raise(start, Opal.Integer, 'to_int', []);
+        if (s < 0) {
+          #{::Kernel.raise ::ArgumentError, "negative level (#{`s`})"}
+        }
+        if (length === nil || length === undefined) {
+          len = -1;
+        } else {
+          len = $coerce_to_or_raise(length, Opal.Integer, 'to_int', []);
+          if (len < 0) {
+            #{::Kernel.raise ::ArgumentError, "negative size (#{`len`})"}
+          }
         }
       }
-      if (length != nil) result = result.slice(0, length);
-      return result;
+
+      // omitting exactly what is available answers [], more than that nil
+      // (CRuby's rb_get_backtrace_args through rb_range_beg_len)
+      if (s > frames.length) return nil;
+      return frames.slice(s, len < 0 ? undefined : s + len);
     }
   end
 
   def caller_locations(*args)
     # Returns the current execution stack—an array containing backtrace location objects.
-    caller(*args).map do |loc|
+    # nil for a start past the end, as CRuby does; nil.map would die
+    caller(*args)&.map do |loc|
       ::Thread::Backtrace::Location.new(loc)
     end
   end
@@ -913,7 +949,9 @@ module ::Kernel
     if uplevel
       uplevel = `$coerce_to_or_raise(uplevel, Opal.Integer, "to_int")`
       ::Kernel.raise ::ArgumentError, "negative level (#{uplevel})" if uplevel < 0
-      location = caller(uplevel + 1, 1).first&.split(':in `')&.first
+      # caller answers nil for a level past the stack, and warn then simply
+      # prepends nothing (CRuby's rb_warn with an out-of-range uplevel)
+      location = caller(uplevel + 1, 1)&.first&.split(':in `')&.first
       location = "#{location}: " if location
       strs = strs.map { |s| "#{location}warning: #{s}" }
     end

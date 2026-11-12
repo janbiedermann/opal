@@ -690,6 +690,22 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   ivars in x-strings as their plain JS properties (`self.message`), not
   `self["@message"]`. A stale `~/.cache/opal-js` entry served an old
   corelib through a drill rebuild once: wipe it before chasing ghosts.
+- Opal's backtrace frame strings differ from CRuby's in three ways, and the
+  whole frame-format family hangs on them (`Kernel#caller`'s offset/at_exit
+  examples, `Exception#backtrace` shapes, `Kernel#warn uplevel:`,
+  TracePoint#path): (a) they carry a column - V8 answers
+  `file:line:col:in \`name'`, so two call sites on one line never compare
+  equal and any spec pinning `file:line:in` fails; (b) the name is the bare
+  jsid (`\`tap'`) where CRuby 4 writes `in 'Kernel#tap'`, and the compiled
+  dispatch frames (`send2`, `instance_exec`, `yieldX`) sit in the list where
+  CRuby elides its own, so any positional index into a backtrace lands
+  somewhere else; (c) `Kernel#caller` drops `<internal:runtime/*>` frames
+  only. CRuby's `caller` counts start/length over the *visible* list, so it
+  builds the filtered list first - and then a start past the end answers NIL
+  (exactly at it []), which consumers must guard: `Kernel#warn(uplevel:)`
+  prepends nothing, `caller_locations` forwards nil (it also adds its own
+  frame to the list, so its exactly-at-end shape is off by one), and
+  `stdlib/coverage`'s eval frame reads `&.first`.
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with

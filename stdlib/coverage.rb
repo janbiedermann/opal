@@ -95,7 +95,7 @@ module ::Coverage
       key = "(eval)"
       key_line = 0
       if file.nil?
-        frame = caller(backtrace, 1).first
+        frame = caller(backtrace, 1)&.first
         m = frame&.match(/\A(.*?):(\d+)(?::\d+)?:/)
         key = m[1] if m
         key_line = m[2].to_i if m
