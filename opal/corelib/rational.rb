@@ -191,7 +191,21 @@ class ::Rational < ::Numeric
     case other
     when ::Integer
       if self == 0 && other < 0
+        # CRuby raises ZeroDivisionError for an Integer exponent here, but
+        # it tells -1 from -1.0 and Opal cannot (-1.0 IS -1, an
+        # integer-valued Double dispatches as Integer): the same shape has
+        # to answer Infinity for the Rational(0) ** -1.0 pin, so CRuby's
+        # ZeroDivisionError answers stay in the float filter family.
         ::Float::INFINITY
+      elsif (other >= 9223372036854775808 || other <= -9223372036854775808) && self != 0 && self != 1 && self != -1
+        # an exponent outside the Fixnum range (a CRuby "Bignum"): CRuby
+        # raises unless the base is 0 or ±1. Without this gate the
+        # arithmetic below descends into @num**other's Float conversion
+        # and recursed to a stack overflow. The -1 base's parity answer
+        # stays wrong for bignum_value(1) - 2**63+1 rounds to the even
+        # double 2**63 in the JS-number model (that name sits in the
+        # Bignum filter family).
+        ::Kernel.raise ::ArgumentError, 'exponent is too large'
       elsif other > 0
         ::Kernel.Rational(@num**other, @den**other)
       elsif other < 0

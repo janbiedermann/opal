@@ -1489,6 +1489,17 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   guards). Multiply / `Math.floor(n / 2**k)` instead; ruby/spec's contract for
   non-CRuby engines (limit 2**32): a non-zero left shift that wide raises
   RangeError 'shift width too big', a right shift that wide answers 0/-1.
+- `Rational#**` (corelib/rational.rb): an exponent at or beyond 2**63 (CRuby's
+  "Bignum") must raise ArgumentError 'exponent is too large' unless the base is
+  0 or ±1 - let through, `@num**other` reaches the Integer-to-Rational
+  conversion and recurses to a stack overflow. Opal's numbers are JS doubles, so
+  `-1.0 IS -1` and `Integer === -1.0` is true: CRuby raises ZeroDivisionError
+  for `Rational(0) ** -1` but answers Infinity for `** -1.0`, and no Opal
+  implementation can tell them - the negative-zero-base shape must answer
+  INFINITY (the pin that reaches it is the Float one), and CRuby's
+  ZeroDivisionError names stay filtered in both filter files. `bignum_value(1)`
+  (2**63+1) rounds to the even double 2**63 too, so the Rational(-1) odd-parity
+  name stays filtered.
 - `Opal.coerce_to`'s fast path answers whatever `to_str`/`to_int` returns
   without validating it (the "raises a TypeError if #to_str does not return a
   String" specs hit this) - corelib readers check `typeof`/`$$is_string`
