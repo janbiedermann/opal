@@ -881,17 +881,33 @@ module ::Kernel
     # Suspends execution of the current thread for the number of seconds specified by numeric argument secs,
     # or forever if secs is nil; returns the integer number of seconds suspended (rounded)
     %x{
+      // CRuby's rb_time_interval: Floats/Integers/Rationals convert directly and
+      // any other object goes through divmod(1) (sum of quotient and remainder).
+      // Negative intervals are an ArgumentError.
+      var num;
       if (seconds === nil) {
-        #{::Kernel.raise ::TypeError, "can't convert NilClass into time interval"}
+        // CRuby sleeps forever, but Opal has no Thread#wakeup to end a
+        // forever-sleep and the fork blocks that reach it run in-process -
+        // an endless Atomics.wait would hang the harness, so error instead
+        // (every spec pinning the forever behavior gates on Thread).
+        #{::Kernel.raise ::TypeError, "can't convert NilClass into time interval"};
       }
-      if (!seconds.$$is_number) {
-        #{::Kernel.raise ::TypeError, "can't convert #{seconds.class} into time interval"}
+      if (seconds.$$is_number) {
+        num = seconds;
+      } else if (Opal.is_a(seconds, #{::Rational})) {
+        num = seconds.$to_f();
+      } else if (seconds['$respond_to?']('divmod')) {
+        var dm = seconds.$divmod(1);
+        if (dm instanceof Array) num = dm[0] + dm[1];
       }
-      if (seconds < 0) {
-        #{::Kernel.raise ::ArgumentError, 'time interval must be positive'}
+      if (typeof num !== 'number' || num !== num) {
+        #{::Kernel.raise ::TypeError, "can't convert #{seconds.class} into time interval"};
       }
-      $platform.sleep(seconds);
-      return Math.round(seconds);
+      if (num < 0) {
+        #{::Kernel.raise ::ArgumentError, 'time interval must not be negative'};
+      }
+      $platform.sleep(num);
+      return Math.round(num);
     }
   end
 

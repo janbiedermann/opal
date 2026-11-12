@@ -12,7 +12,10 @@ opal_unsupported_filter "Kernel" do
   fails "Kernel#format is a private method" # Expected Kernel to have private instance method 'format' but it does not
   fails "Kernel#initialize_dup returns the receiver" # Expected nil == #<Object:0x6a424> to be truthy but was false
   fails "Kernel#raise is a private method" # Expected Kernel to have private instance method 'raise' but it does not
-  fails "Kernel#sleep accepts a Rational" # TypeError: can't convert Rational into time interval
+  fails "Kernel#sleep Kernel#sleep with Fiber scheduler calls the scheduler with the given duration" # no Fiber class, let alone Fiber.set_scheduler/kernel_sleep hooks
+  fails "Kernel#sleep Kernel#sleep with Fiber scheduler calls the scheduler without arguments when no duration is given" # no Fiber class, let alone Fiber.set_scheduler/kernel_sleep hooks
+  fails "Kernel#sleep Kernel#sleep with Fiber scheduler does not call the scheduler if the fiber is blocking" # no Fiber class, let alone Fiber.new(blocking:)
+  fails "Kernel#sleep accepts a nil duration" # NotImplementedError: Thread creation not available (sleep(nil) sleeps forever and no Thread#wakeup exists to end it)
   fails "Kernel#sleep is a private method" # Expected Kernel to have private instance method 'sleep' but it does not
   fails "Kernel#sleep pauses execution indefinitely if not given a duration" # NotImplementedError: Thread creation not available
   fails "Kernel#warn calls Warning.warn with category: nil if Warning.warn accepts keyword arguments" # NameError: uninitialized constant Warning

@@ -114,7 +114,9 @@
   //
   // For modern platforms:
   $platform.sleep_atomics = (seconds)=>{
-    return Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.round(seconds * 1000));
+    // fractional ms are fine (V8 resolves to microseconds), so no rounding:
+    // a 0.0001 s sleep must actually sleep, not round down to 0
+    return Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
   }
   // For older platforms, or when SharedArrayBuffer has been disabled:
   $platform.sleep_while = (seconds)=>{

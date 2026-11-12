@@ -1399,6 +1399,17 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   read with `typeof usec === 'number'`: the C-style call
   `Time.utc(1,15,20,1,1,2000,:ignored,:ignored,:ignored,:ignored)` puts junk
   there, and `Number(:ignored)` turns the whole Date into NaN.
+- `Kernel#sleep` (corelib/kernel.rb) follows CRuby's rb_time_interval: Numbers
+  and Rationals convert directly, any other object goes through `divmod(1)` and
+  sleeps quotient+remainder (a bad divmod answer is the TypeError "can't convert
+  X into time interval"), and the negative message is 'time interval must not be
+  negative'. NEVER make `sleep(nil)`/bare `sleep` block forever: Opal's
+  `Process.fork` runs the block *in-process*, and fork blocks in
+  spec/ruby/core/process/{wait,status/wait}_spec contain a bare `sleep` - an
+  endless `Atomics.wait` hangs the whole mspec_ruby leg. `sleep_atomics`
+  (opal/runtime/platform_support.js) must not `Math.round` its ms argument:
+  fractional ms resolve to microseconds, so `sleep(0.0001)` actually sleeps
+  (the nanosecond-precision spec pins that; rounding made it a 0-ms wait).
 - A compact-index fixture's *versions* line is `name v1,v2 <md5-of-info-file>`
   - one checksum per gem name covering the whole info file. The source's
   listing walks the versions line, not the info lines: a versions line naming
