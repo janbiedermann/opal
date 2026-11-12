@@ -142,51 +142,78 @@ module ::Kernel
     %x{
       var i, str, base_digits;
 
-      exception = $truthy(#{exception});
+      if (#{exception} !== true && #{exception} !== false) {
+        #{::Kernel.raise ::ArgumentError, "expected true or false as exception: #{exception.inspect}"}
+      }
 
       if (!value.$$is_string) {
         if (base !== undefined) {
-          if (exception) {
-            #{::Kernel.raise ::ArgumentError, 'base specified for non string value'}
-          } else {
-            return nil;
-          }
-        }
-        if (value === nil) {
-          if (exception) {
-            #{::Kernel.raise ::TypeError, "can't convert nil into Integer"}
-          } else {
-            return nil;
-          }
-        }
-        if (value.$$is_number) {
-          if (value === Infinity || value === -Infinity || isNaN(value)) {
+          // an explicit base needs a String or a to_str: CRuby skips the
+          // to_int/to_i path entirely there
+          if (!#{value.respond_to?(:to_str)}) {
             if (exception) {
-              #{::Kernel.raise ::FloatDomainError, value}
+              #{::Kernel.raise ::ArgumentError, 'base specified for non string value'}
             } else {
               return nil;
             }
           }
-          return Math.floor(value);
-        }
-        if (#{value.respond_to?(:to_int)}) {
-          i = #{value.to_int};
-          if (Opal.is_a(i, #{::Integer})) {
-            return i;
-          }
-        }
-        if (#{value.respond_to?(:to_i)}) {
-          i = #{value.to_i};
-          if (Opal.is_a(i, #{::Integer})) {
-            return i;
-          }
-        }
-
-        if (exception) {
-          #{::Kernel.raise ::TypeError, "can't convert #{value.class} into Integer"}
         } else {
-          return nil;
+          if (value === nil) {
+            if (exception) {
+              #{::Kernel.raise ::TypeError, "can't convert nil into Integer"}
+            } else {
+              return nil;
+            }
+          }
+          if (value.$$is_number) {
+            if (value === Infinity || value === -Infinity || isNaN(value)) {
+              if (exception) {
+                #{::Kernel.raise ::FloatDomainError, value}
+              } else {
+                return nil;
+              }
+            }
+            return Math.floor(value);
+          }
+          // CRuby's order is to_int, then to_str, then to_i, and the
+          // "(Klass#to_i gives X)" parenthetical only appears when that
+          // conversion was actually attempted
+          if (#{value.respond_to?(:to_int)}) {
+            i = #{value.to_int};
+            if (Opal.is_a(i, #{::Integer})) {
+              return i;
+            }
+          }
+          if (!#{value.respond_to?(:to_str)}) {
+            if (#{value.respond_to?(:to_i)}) {
+              i = #{value.to_i};
+              if (Opal.is_a(i, #{::Integer})) {
+                return i;
+              }
+              if (exception) {
+                var bad = (i === nil || i === undefined) ? 'nil' : String(i.$$class);
+                #{::Kernel.raise ::TypeError, "can't convert #{value.class} into Integer (#{value.class}#to_i gives #{`bad`})"}
+              } else {
+                return nil;
+              }
+            }
+            if (exception) {
+              #{::Kernel.raise ::TypeError, "can't convert #{value.class} into Integer"}
+            } else {
+              return nil;
+            }
+          }
         }
+        // a to_str object goes through the string path below
+        str = #{value.to_str};
+        if (!str.$$is_string) {
+          if (exception) {
+            #{::Kernel.raise ::TypeError, "can't convert #{value.class} to String (#{value.class}#to_str gives #{`str`.class})"}
+          } else {
+            return nil;
+          }
+        }
+        value = str;
       }
 
       if (value === "0") {
