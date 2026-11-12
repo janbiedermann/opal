@@ -3,6 +3,8 @@ opal_filter "DateTime" do
   fails "DateTime#+ is able to add sub-millisecond precision values" # Expected 0 == 864864 to be truthy but was false
   fails "DateTime#- correctly calculates sub-millisecond time differences" # Expected 5097600 == 59.000001 to be truthy but was false
   fails "DateTime#- is able to subtract sub-millisecond precision values" # Expected 0 == (13717421/9600000000) to be truthy but was false
+  fails "DateTime#deconstruct_keys ignores non-Symbol keys" # Symbol == String: a String key is indistinguishable from a Symbol and matches
+  fails "DateTime#deconstruct_keys it raises error when argument is neither nil nor array" # the TypeError names a Symbol argument as String (Symbol == String)
   fails "DateTime#hour adds 24 to negative hours" # ArgumentError: hour out of range: -10
   fails "DateTime#hour raises an error for Float" # Expected ArgumentError but no exception was raised (1 was returned)
   fails "DateTime#hour raises an error for Rational" # Expected ArgumentError but no exception was raised (#<DateTime:0xa6cca @date=-4712-01-01 00:00:00 UTC, @start=2299161> was returned)

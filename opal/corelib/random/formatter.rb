@@ -46,7 +46,9 @@ class ::Random
         num <<= 8
         num |= bs[i].ord
       end
-      num.abs / 0x7fffffff
+      # (the word must be masked: the raw 4 bytes answer up to 2**32-1 and
+      # dividing by 2**31 gave 1.0 or even 2.0 nearly half the time)
+      (num & 0x7fffffff) / 0x80000000
     end
 
     def random_number(limit = undefined)
@@ -56,7 +58,11 @@ class ::Random
         }
 
         function randomInt(max) {
-          return Math.floor(randomFloat() * max);
+          var v = Math.floor(randomFloat() * max);
+          // (the product can round onto max itself - CRuby always answers
+          // strictly below the limit; max - 1 keeps that for every Integer
+          // Opal can represent)
+          return v < max ? v : max - 1;
         }
 
         function randomRange() {

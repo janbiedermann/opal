@@ -39,6 +39,7 @@ opal_filter "Exception" do
   fails "KeyError accepts :receiver and :key options" # ArgumentError: no receiver is available
   fails "NameError#dup copies the name and receiver" # NoMethodError: undefined method `receiver' for #<NoMethodError: undefined method `foo' for #<MSpecEnv:0x39754>>
   fails "NameError#name returns a class variable name as a symbol" # Expected nil == "@@doesnt_exist" to be truthy but was false
+  fails "NameError#receiver raises an ArgumentError when the receiver is none" # NameError#receiver is not implemented (the set-receiver family is pending), so the getter answers NoMethodError where CRuby raises ArgumentError 'no receiver is available'
   fails "NameError#receiver returns a class when an undefined class variable is called in a subclass' namespace" # NoMethodError: undefined method `receiver' for #<NameError: uninitialized class variable @@doesnt_exist in NameErrorSpecs::ReceiverClass>
   fails "NameError#receiver returns a class when an undefined constant is called" # NoMethodError: undefined method `receiver' for #<NameError: uninitialized constant NameErrorSpecs::ReceiverClass::DoesntExist>
   fails "NameError#receiver returns the Object class when an undefined class variable is called" # NoMethodError: undefined method `receiver' for #<NameError: uninitialized class variable @@doesnt_exist in >
