@@ -3339,6 +3339,37 @@ class ::String < `String`
   alias to_sym intern
 
   %x{
+    // tr's pattern language reads backslash escapes first: \- is a
+    // literal dash (no range), \^ is not a negation, \\ one backslash;
+    // the usual C escapes answer their control chars and any other \X
+    // the character itself. Tokens are [char, escaped] pairs so the
+    // range pass below can tell an operator dash from an escaped one.
+    function unescape_tr(chars) {
+      var out = [], i = 0, length = chars.length, ch, nx;
+      while (i < length) {
+        ch = chars[i];
+        if (ch === '\\' && i + 1 < length) {
+          nx = chars[i + 1];
+          switch (nx) {
+            case 'n': nx = '\n'; break;
+            case 't': nx = '\t'; break;
+            case 'r': nx = '\r'; break;
+            case 'f': nx = '\f'; break;
+            case 'v': nx = '\v'; break;
+            case 'b': nx = '\b'; break;
+            case 'a': nx = '\x07'; break;
+            case 'e': nx = '\x1b'; break;
+          }
+          out.push([nx, true]);
+          i += 2;
+        } else {
+          out.push([ch, false]);
+          i += 1;
+        }
+      }
+      return out;
+    }
+
     function expand_chars(chars) {
       let length = chars.length,
           expanded = [],
@@ -3348,9 +3379,9 @@ class ::String < `String`
         ch = chars[i];
         if (last_ch == null) {
           last_ch = ch;
-          expanded.push(ch);
+          expanded.push(ch[0]);
         }
-        else if (ch == '-' && !in_range) {
+        else if (ch[0] == '-' && !ch[1] && !in_range) {
           if (i > 0 && i < length - 1) {
             in_range = true;
           } else {
@@ -3358,20 +3389,20 @@ class ::String < `String`
           }
         }
         else if (in_range) {
-          start = last_ch.codePointAt(0);
-          end = ch.codePointAt(0);
+          start = last_ch[0].codePointAt(0);
+          end = ch[0].codePointAt(0);
           if (start > end) {
             #{::Kernel.raise ::ArgumentError, "invalid range \"#{`String.fromCodePoint(start)`}-#{`String.fromCodePoint(end)`}\" in string transliteration"}
           } else if (start !== end) {
             for (c = start + 1; c < end; c++) {
               expanded.push(String.fromCodePoint(c));
             }
-            expanded.push(ch);
+            expanded.push(ch[0]);
           }
           in_range = null;
           last_ch = null;
         } else {
-          expanded.push(ch);
+          expanded.push(ch[0]);
         }
       }
       return expanded;
@@ -3381,18 +3412,51 @@ class ::String < `String`
       from = $coerce_to(from, Opal.String, 'to_str').$to_s();
       to = $coerce_to(to, Opal.String, 'to_str').$to_s();
 
+      // CRuby's tr checks the encodings of receiver, pattern and
+      // replacement first: an invalid byte sequence raises ArgumentError
+      // even for an empty pattern, and an incompatible pair (a UTF-8
+      // receiver against a UTF-16LE pattern, say) raises
+      // CompatibilityError with both names in the message. Calling
+      // #encoding (not reading the property: before corelib/string/
+      // encoding.rb finishes its boot the property still answers the
+      // attr reader's function, not an Encoding) keeps this boot-safe:
+      // the encoding file's own boot calls tr("-", "_") while the
+      // property is unset, and those strings are pure ASCII anyway.
+      var self_enc = self.$encoding(),
+          from_enc = from.$encoding(),
+          to_enc = to.$encoding(),
+          enc_mod = #{::Encoding};
+      if (self_enc !== nil && self_enc && from_enc && to_enc && enc_mod['$compatible?']) {
+        if (!self_enc['$valid_encoding?'](self)) {
+          #{::Kernel.raise ::ArgumentError, `('invalid byte sequence in ' + self_enc.$name())`};
+        }
+        if (!from_enc['$valid_encoding?'](from)) {
+          #{::Kernel.raise ::ArgumentError, `('invalid byte sequence in ' + from_enc.$name())`};
+        }
+        if (!to_enc['$valid_encoding?'](to)) {
+          #{::Kernel.raise ::ArgumentError, `('invalid byte sequence in ' + to_enc.$name())`};
+        }
+        var enc = enc_mod['$compatible?'](self, from);
+        if (enc === nil) {
+          #{::Kernel.raise ::Encoding::CompatibilityError, `('incompatible character encodings: ' + self_enc.$name() + ' and ' + from_enc.$name())`};
+        }
+        if (enc_mod['$compatible?'](enc, to) === nil) {
+          #{::Kernel.raise ::Encoding::CompatibilityError, `('incompatible character encodings: ' + self_enc.$name() + ' and ' + to_enc.$name())`};
+        }
+      }
+
       if (from.length == 0) return self;
 
       var i, in_range, c, ch, start, end, length, size;
       var subs = new Map();
-      var from_chars = [...from];
+      var from_chars = unescape_tr([...from]);
       var from_length = from_chars.length;
       var to_chars = [...to];
       var to_length = to_chars.length;
 
       var inverse = false;
       var global_sub = null;
-      if (from_chars[0] == '^' && from_chars.length > 1) {
+      if (from_chars.length > 1 && from_chars[0][0] == '^' && !from_chars[0][1]) {
         inverse = true;
         from_chars.shift();
         global_sub = to_chars.at(-1)
@@ -3408,7 +3472,7 @@ class ::String < `String`
         }
       } else {
         if (to_length > 0) {
-          to_chars = expand_chars(to_chars);
+          to_chars = expand_chars(unescape_tr(to_chars));
           to_length = to_chars.length;
         }
 
@@ -3466,7 +3530,9 @@ class ::String < `String`
         }
         i += size - 1;
       }
-      return new_str;
+      // CRuby answers the receiver's encoding on the result; during the
+      // encoding boot there is no encoding to carry (see above).
+      return self_enc ? $str(new_str, self_enc) : new_str;
     }
   }
 

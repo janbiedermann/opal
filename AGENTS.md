@@ -756,6 +756,19 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   matrices; ErrDimensionMismatch for rectangular). `unitary?`'s sum is
   `rows[k][i].conj * rows[k][j]` (conj of the COLUMN, i.e. A^dagger A);
   conj-ing the row was port drift and answers false for Complex unitaries.
+- corelib boot-order trap in `String#tr` (cost two debug cycles): the
+  `# encoding` attribute reader compiles to a *property* `encoding` on
+  String.prototype, and before corelib/string/encoding.rb finishes its
+  boot that property resolves to the attr reader's function - truthy,
+  with no Encoding methods, so an x-string that probes `self.encoding[...]`
+  runs into `method_missing_stub`. Call `self.$encoding()` instead: it
+  answers nil/undefined during boot (property unset) and the real
+  Encoding after. The file also calls `tr` DURING its own boot
+  (`Encoding.register`'s `encoding_name.tr("-", "_")`), so any encoding
+  gate in common_tr must skip itself when the Encoding machinery is not
+  up - and note `?`-named methods need bracket calls in x-strings
+  (`enc_mod['$compatible?'](a, b)`; `.$compatible?(...)` is a JS syntax
+  error).
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with
