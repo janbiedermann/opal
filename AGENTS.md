@@ -748,6 +748,14 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   the object's class - or its first own `$$own_prepended_modules` entry, the
   same boundary `singleton_methods` walks (class-level prepends belong to the
   class chain; singleton-class prepends and extend-modules answer).
+- `stdlib/matrix.rb` traps (the Matrix family close): bare `Proc.new`
+  (CRuby's implicit-block capture) is unsupported in Opal - it raises
+  "tried to create a Proc object without a block" even when a block was
+  passed - so `Matrix#each` takes an explicit `&block`. `** 0` must answer
+  the identity *before* touching `inverse` (CRuby answers it for singular
+  matrices; ErrDimensionMismatch for rectangular). `unitary?`'s sum is
+  `rows[k][i].conj * rows[k][j]` (conj of the COLUMN, i.e. A^dagger A);
+  conj-ing the row was port drift and answers false for Complex unitaries.
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with
