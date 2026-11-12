@@ -113,6 +113,8 @@ class Thread
 
   class Backtrace
     class Location
+      `Opal.prop(self.$$prototype, '$$is_location', true)`
+
       def initialize(str)
         @str = str
 

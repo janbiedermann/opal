@@ -79,7 +79,6 @@ opal_filter "Kernel" do
   fails "Kernel#exit! is a private method" # Expected Kernel to have private instance method 'exit!' but it does not
   fails "Kernel#exit! overrides the original exception and exit status when called from #at_exit" # Expected exit status is 21 but actual is 1 for command ruby_exe("bundle exec opal /home/jan/workspace/opal/tmp/rubyspec_temp/rubyexe.rb") Output:   <internal:corelib/kernel.rb>:531:37:in `raise': original error (RuntimeError)         from __main__:6:5:in `Opal.modules.__main__'      from <internal:runtime/boot.js>:478:7:in `Opal.load_normalized'         from <internal:runtime/boot.js>:513:5:in `require'        from <internal:corelib/kernel.rb>:605:1:in `require'    from (entry):2:3:in `undefined'         from <internal:runtime/boot.js>:529:9:in `undefined'
   fails "Kernel#extend does not calls append_features on arguments metaclass" # Expected true == false to be truthy but was false
-  fails "Kernel#fail accepts an Object with an exception method returning an Exception" # Expected StandardError (...) but got: TypeError (exception class/object expected)
   fails "Kernel#fork is a private method" # Expected Kernel to have private instance method 'fork' but it does not
   fails "Kernel#fork marks threads from the parent as killed" # NotImplementedError: Thread creation not available
   fails "Kernel#freeze causes mutative calls to raise RuntimeError" # Expected RuntimeError but no exception was raised (1 was returned)
@@ -129,11 +128,8 @@ opal_filter "Kernel" do
   fails "Kernel#public_send includes `public_send` in the backtrace when passed a single incorrect argument" # Expected "method=\"public_send\" @object=nil> is not a symbol nor a string:in `TypeError: #<MSpecEnv:0x5399c '".include? "`public_send'" to be truthy but was false
   fails "Kernel#public_send includes `public_send` in the backtrace when passed not enough arguments" # Expected "<internal:corelib/runtime.js>:1546:5:in `Opal.ac'".include? "`public_send'" to be truthy but was false
   fails "Kernel#putc is a private instance method" # Expected Kernel to have private instance method 'putc' but it does not
-  fails "Kernel#raise accepts a cause keyword argument that overrides the last exception" # Expected #<RuntimeError: first raise> == #<StandardError: StandardError> to be truthy but was false
-  fails "Kernel#raise accepts a cause keyword argument that sets the cause" # Expected nil == #<StandardError: StandardError> to be truthy but was false
-  fails "Kernel#raise passes no arguments to the constructor when given only an exception class" # Expected #<Class:0x5390e> but got: ArgumentError ([#initialize] wrong number of arguments (given 1, expected 0))
-  fails "Kernel#raise raises an ArgumentError when only cause is given" # Expected ArgumentError but got: TypeError (exception class/object expected)
-  fails "Kernel#raise re-raises a previously rescued exception without overwriting the backtrace" # Expected "<internal:corelib/kernel.rb>:612:37:in `raise'" to include "ruby/shared/kernel/raise.rb:130:"
+  fails "Kernel#raise raises a TypeError when passed a message and an extra argument" # raise("message", {cause: ...}) with a positional trailing Hash: Opal folds it into the kwargs shape, so the cause extraction runs and CRuby's "exception class/object expected" answer is unreachable
+  fails "Kernel#raise re-raises a previously rescued exception with cleaned backtrace and sets a new backtrace" # Opal backtrace frames label the method unqualified ("with_raise", not "UniqueClass.with_raise"), so the 4.0 sub-assertion's include? never matches
   fails "Kernel#rand is a private method" # Expected Kernel to have private instance method 'rand' but it does not
   fails "Kernel#rand is random on boot" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x19c2a>
   fails "Kernel#rand supports custom object types" # Expected "NaN#<struct KernelSpecs::CustomRangeInteger value=1>" (String) to be an instance of KernelSpecs::CustomRangeInteger

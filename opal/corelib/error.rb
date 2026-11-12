@@ -16,7 +16,9 @@ class ::Exception < `Error`
       var error     = new self.$$constructor(message);
       error.name    = self.$$name;
       error.message = message;
-      error.cause   = #{$!};
+      // CRuby attaches #cause at RAISE time (Kernel#raise below), never at
+      // construction, so an exception made inside a rescue and raised later
+      // answers a nil cause; leave .cause undefined = "never caused".
       Opal.send(error, error.$initialize, args);
 
       // Error.captureStackTrace() will use .name and .toString to build the
@@ -57,7 +59,9 @@ class ::Exception < `Error`
     super
     %x{
       self.message = other.message;
-      self.cause = other.cause;
+      // only when the source carries one: an undefined own 'cause' would
+      // block Kernel#raise's implicit cause attach on the copy
+      if (other.hasOwnProperty('cause')) self.cause = other.cause;
       self.stack = other.stack;
     }
   end
@@ -127,8 +131,13 @@ class ::Exception < `Error`
     `self.cause || nil`
   end
 
-  def exception(str = nil)
+  def exception(*args)
+    # CRuby's C #exception is variadic: Kernel#raise passes the remaining
+    # raise arguments through (raise exc, msg, backtrace calls
+    # exc.exception(msg, backtrace) and the extra argument is ignored), so
+    # this stays splat-shaped and never takes an arity error.
     %x{
+      var str = (args.length > 0) ? args[0] : nil;
       if (str === nil || self === str) {
         return self;
       }
@@ -137,7 +146,9 @@ class ::Exception < `Error`
       cloned.message = str;
       if (self.backtrace) cloned.backtrace = Array.from(self.backtrace);
       cloned.stack = self.stack;
-      cloned.cause = self.cause;
+      // copy the cause slot only when the source has one: an undefined
+      // own-property would block Kernel#raise's implicit cause attach
+      if (self.hasOwnProperty('cause')) cloned.cause = self.cause;
       return cloned;
     }
   end
@@ -253,10 +264,17 @@ class ::Exception < `Error`
         self.stack = '  from ' + backtrace;
       } else {
         if (backtrace.$$is_array) {
+          // CRuby also accepts an Array of Thread::Backtrace::Location; the
+          // marker property is set by stdlib/thread.rb, and such an object
+          // cannot exist unless that file loaded, so a duck check is enough
           for (i = 0, ii = backtrace.length; i < ii; i++) {
             if (!backtrace[i].$$is_string) {
-              valid = false;
-              break;
+              if (backtrace[i].$$is_location) {
+                backtrace[i] = backtrace[i].$to_s();
+              } else {
+                valid = false;
+                break;
+              }
             }
           }
         } else {
@@ -264,7 +282,7 @@ class ::Exception < `Error`
         }
 
         if (valid === false) {
-          #{::Kernel.raise ::TypeError, 'backtrace must be Array of String'}
+          #{::Kernel.raise ::TypeError, 'backtrace must be an Array of String or an Array of Thread::Backtrace::Location'}
         }
 
         self.backtrace = backtrace;
@@ -372,7 +390,9 @@ end
 class ::FrozenError < ::RuntimeError
   attr_reader :receiver
 
-  def initialize(message, receiver: nil)
+  # message defaults to nil, as CRuby's does (FrozenError.new works with no
+  # arguments), so raise FrozenError with no message never takes an arity error
+  def initialize(message = nil, receiver: nil)
     super message
     @receiver = receiver
   end
@@ -392,7 +412,9 @@ end
 class ::NameError
   attr_reader :name
 
-  def initialize(message, name = nil)
+  # message defaults to nil (CRuby's NameError.new takes no required
+  # argument), so raise NameError with no message never takes an arity error
+  def initialize(message = nil, name = nil)
     super message
     @name = name
   end
@@ -401,14 +423,14 @@ end
 class ::NoMethodError
   attr_reader :args
 
-  def initialize(message, name = nil, args = [])
+  def initialize(message = nil, name = nil, args = [])
     super message, name
     @args = args
   end
 end
 
 class ::KeyError < ::IndexError
-  def initialize(message, receiver: nil, key: nil)
+  def initialize(message = nil, receiver: nil, key: nil)
     super(message)
     @receiver = receiver
     @key = key
@@ -426,7 +448,7 @@ end
 class ::LocalJumpError
   attr_reader :exit_value, :reason
 
-  def initialize(message, exit_value = nil, reason = :noreason)
+  def initialize(message = nil, exit_value = nil, reason = :noreason)
     super message
     @exit_value = exit_value
     @reason = reason
