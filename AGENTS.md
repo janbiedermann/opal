@@ -769,6 +769,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   up - and note `?`-named methods need bracket calls in x-strings
   (`enc_mod['$compatible?'](a, b)`; `.$compatible?(...)` is a JS syntax
   error).
+- `String#to_f` (corelib/string.rb) is a strtod-shaped scanner building a
+  cleaned numeric string, not a `parseFloat(s.replaceAll('_',''))` shortcut:
+  `_` is a digit-to-digit separator only and ENDS the number anywhere else
+  (so `1__2` -> 1.0, not 12, and `+_1` -> 0.0), a bare `.` counts only with
+  fraction digits after it, or when an exponent follows and it synthesizes
+  ".0" - CRuby's quirk `1.e2` -> 100.0 (`1.e-2` -> 0.01, the
+  `ruby_bug "#20705"`-guarded example; `1..e3` -> 1). A non-ASCII-compatible
+  receiver raises CompatibilityError "ASCII incompatible encoding: X" (the
+  old shape died in a `String#<<` stub there instead).
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with

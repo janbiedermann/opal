@@ -3197,12 +3197,80 @@ class ::String < `String`
 
   def to_f
     %x{
-      let s = self.valueOf();
-      if (s[0] === '_') {
-        return 0;
+      var enc = self.$encoding();
+      if (enc && !enc['$ascii_compatible?']()) {
+        #{::Kernel.raise ::Encoding::CompatibilityError, `('ASCII incompatible encoding: ' + enc.$name())`}
       }
 
-      var result = parseFloat(s.replaceAll('_', ''));
+      // CRuby's to_f scans a strtod-shaped prefix: an optional sign, a
+      // digit run, a fraction after '.', an exponent, and '_' is only a
+      // digit-to-digit separator - an underscore anywhere else ENDS the
+      // number, it does not get skipped. A sign followed by a bad '_'
+      // ("+_1") or a '.' with no digits on either side gives no number
+      // at all, which is zero.
+      var s = self.valueOf(), i = 0, n = s.length, c, j, d;
+
+      while (i < n && /\s/.test(s[i])) i++;
+      if (s[i] === '+' || s[i] === '-') i++;
+
+      // the cleaned numeric prefix, built without the separators so
+      // parseFloat can read it ("5_5e-5_0" -> "55e-50")
+      var num = s.slice(0, i);
+
+      d = 0;
+      while (i < n) {
+        c = s[i];
+        if (c >= '0' && c <= '9') { d++; num += c; i++; }
+        else if (c === '_' && d > 0 && i + 1 < n && s[i + 1] >= '0' && s[i + 1] <= '9') i++;
+        else break;
+      }
+      var int_digits = d;
+
+      var frac_digits = 0;
+      if (i < n && s[i] === '.') {
+        j = i + 1;
+        d = 0;
+        var frac = '';
+        while (j < n) {
+          c = s[j];
+          if (c >= '0' && c <= '9') { d++; frac += c; j++; }
+          else if (c === '_' && d > 0 && j + 1 < n && s[j + 1] >= '0' && s[j + 1] <= '9') j++;
+          else break;
+        }
+        if (d > 0) {
+          frac_digits = d;
+          num += '.' + frac;
+          i = j;
+        }
+        else if (int_digits > 0 && (s[j] === 'e' || s[j] === 'E')) {
+          // "1.e2" -> 100.0: a bare dot keeps its place as ".0" when an
+          // exponent follows, and the exponent decides below
+          num += '.0';
+          i = j;
+        }
+      }
+
+      if (int_digits === 0 && frac_digits === 0) return 0;
+
+      if (i < n && (s[i] === 'e' || s[i] === 'E')) {
+        j = i + 1;
+        var exp = s[i];
+        if (s[j] === '+' || s[j] === '-') { exp += s[j]; j++; }
+        d = 0;
+        while (j < n) {
+          c = s[j];
+          if (c >= '0' && c <= '9') { d++; exp += c; j++; }
+          else if (c === '_' && d > 0 && j + 1 < n && s[j + 1] >= '0' && s[j + 1] <= '9') j++;
+          else break;
+        }
+        // an exponent without digits ("1.2ex_3") is not part of the number
+        if (d > 0) {
+          num += exp;
+          i = j;
+        }
+      }
+
+      var result = parseFloat(num);
 
       if (isNaN(result) || result == Infinity || result == -Infinity) {
         return 0;
