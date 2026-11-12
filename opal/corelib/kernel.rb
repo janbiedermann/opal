@@ -840,6 +840,43 @@ module ::Kernel
     `Opal.get_singleton_class(self)`
   end
 
+  # CRuby's Kernel#singleton_method: the named method as a Method bound
+  # to obj, but only from the singleton class chain - the singleton class
+  # itself and the modules it includes (extend) or prepends. Methods of
+  # the object's class chain are out of reach (CRuby raises NameError for
+  # them even though the lookup walks through them), so the found body's
+  # $$owner must sit before the boundary in the singleton's ancestors:
+  # the object's class, or its first own prepended module (that module
+  # belongs to the class chain - the walk `singleton_methods` above uses).
+  # No singleton class materialization on a miss: an object without one
+  # has no singleton methods to find, and primitives answer NameError too
+  # (CRuby's singleton_method(:abs) on 1 raises).
+  def singleton_method(name)
+    %x{
+      var klass = self.$$meta, meth, owner, anc, oi, bi, origin;
+
+      if (klass) {
+        meth = klass.$$prototype[$jsid(name)];
+
+        if (meth && !meth.$$stub) {
+          owner = meth.$$owner || klass;
+          anc = $Opal.ancestors(klass);
+          oi = anc.indexOf(owner);
+          origin = self.$class();
+          if (origin.$$own_prepended_modules && origin.$$own_prepended_modules.length)
+            origin = origin.$$own_prepended_modules[0];
+          bi = anc.indexOf(origin);
+
+          if (oi !== -1 && (bi === -1 || oi < bi)) {
+            return #{::Method.new(self, `owner`, `meth`, name)};
+          }
+        }
+      }
+
+      #{::Kernel.raise ::NameError.new("undefined singleton method `#{name}' for #{self.inspect}", name)};
+    }
+  end
+
   def sleep(seconds = nil)
     # Suspends execution of the current thread for the number of seconds specified by numeric argument secs,
     # or forever if secs is nil; returns the integer number of seconds suspended (rounded)

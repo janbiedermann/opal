@@ -741,6 +741,13 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `(*args, **kwargs, &block)` with the unknown-keyword ArgumentError raised
   by hand, so the message reads "unknown keywords: :a, :b" whatever the
   `-A` flag does; `kwargs.key?(:size)` is how presence is told from `size: nil`.
+- `Kernel#singleton_method` (corelib/kernel.rb) reads `self.$$meta` directly
+  (no `get_singleton_class`: a miss must not materialize one, and primitives
+  answer NameError in CRuby too). The found body is only a singleton method
+  when its `$$owner` sits *before* the boundary in `Opal.ancestors($$meta)`:
+  the object's class - or its first own `$$own_prepended_modules` entry, the
+  same boundary `singleton_methods` walks (class-level prepends belong to the
+  class chain; singleton-class prepends and extend-modules answer).
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with
