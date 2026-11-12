@@ -414,17 +414,20 @@ class ::Module
     }
 
     if `method !== undefined`
+      # the Method case reaches the UnboundMethod branch below: its
+      # unbound body is the same definition, and the wrapper keeps both
+      # the identity and the source name
+      method = method.unbind if method.is_a?(::Method)
+
       block = case method
               when ::Proc
                 method
 
-              when ::Method
-                `#{method.to_proc}.$$unbound`
-
               when ::UnboundMethod
                 # the wrapper keeps the same definition identity, as an alias
-                # does, so Method#== still answers true between them
-                `Object.assign(Opal.wrap_method_body(method.$$method), { $$alias_of: method.$$method.$$alias_of || method.$$method })`
+                # does, so Method#== still answers true between them, and
+                # carries the source definition name for original_name
+                `(() => { var b = method.$$method; return Object.assign(Opal.wrap_method_body(b), { $$alias_of: b.$$alias_of || b, $$original_name: b.$$original_name || #{method.name} }); })()`
 
               else
                 ::Kernel.raise ::TypeError, "wrong argument type #{method.class} (expected Proc/Method/UnboundMethod)"

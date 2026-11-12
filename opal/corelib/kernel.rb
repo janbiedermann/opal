@@ -1145,7 +1145,12 @@ module ::Kernel
     self
   end
 
-  alias kind_of? is_a?
+  # CRuby models this pair as two method definitions that share one C
+  # implementation: the UnboundMethods compare equal, yet each keeps its
+  # own definition-site name (Method#original_name). The alias carries the
+  # shared body (and Module#instance_method equality through $$alias_of),
+  # and the name argument is the stamp for the name half.
+  `Opal.alias(self, 'kind_of?', 'is_a?', 'kind_of?')`
 
   def method(name)
     # Looks up the named method as a receiver in obj, returning a Method object (or raising NameError).

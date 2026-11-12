@@ -706,6 +706,24 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   prepends nothing, `caller_locations` forwards nil (it also adds its own
   frame to the list, so its exactly-at-end shape is off by one), and
   `stdlib/coverage`'s eval frame reads `&.first`.
+- `Method/UnboundMethod#original_name` (CRuby's definition-site name):
+  `$$original_name` lives ONLY on the wrapper functions - `Opal.alias`
+  stamps its wrapper (with the source slot's own stamp, else the old
+  name; an optional 4th argument overrides), and the define_method
+  Method/UnboundMethod wrapper inherits `body.$$original_name || source
+  name`. A plain slot (def/attr/define_method-with-block/Proc) carries
+  NO stamp and original_name falls back to the slot name - that matches
+  CRuby, where attr/def/define_method(name,proc) report the slot name
+  (and reusing one Proc under two names reports each name, so stamping
+  defn bodies or Proc objects would be wrong). CRuby's
+  is_a?/kind_of? are two definitions sharing one C body: `==` true but
+  each keeps its own name - Opal keeps the shared body through the alias
+  (`$$alias_of`) and stamps the name with `Opal.alias(self, 'kind_of?',
+  'is_a?', 'kind_of?')`. CRuby 4's #inspect/#to_s print
+  `#name(original_name)` when the two differ, and to_s aliases inspect.
+  The define_method UM wrapper must stay a SINGLE-LINE backtick (a
+  multiline body splices as a statement and `block` silently becomes
+  undefined).
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with

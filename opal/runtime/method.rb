@@ -176,7 +176,7 @@ module ::Opal
     }
   end
 
-  def self.alias(obj, name, old)
+  def self.alias(obj, name, old, definition_name = nil)
     %x{
       function is_method_body(body) {
             return (typeof(body) === "function" && !body.$$stub);
@@ -217,6 +217,10 @@ module ::Opal
         }
       }
 
+      // The definition-site name the source slot carries, read before the
+      // unwrap below (an alias wrapper is what sits in the prototype).
+      var src_stamp = body.$$original_name;
+
       // If the body is itself an alias use the original body
       // to keep the max depth at 1.
       if (body.$$alias_of) body = body.$$alias_of;
@@ -229,6 +233,16 @@ module ::Opal
       alias.displayName  = name;
       alias.$$alias_of   = body;
       alias.$$alias_name = name;
+
+      // The definition-site name for Method#original_name: an alias chain
+      // keeps the name the source slot carried (its own stamp, or the old
+      // name when the source is a plain def), so foo/alias bar/alias baz
+      // all answer foo, as in CRuby. The optional fourth argument is the
+      // override CRuby's separate-definition pairs need - Kernel#is_a?
+      // and Kernel#kind_of? share one implementation but each keeps its
+      // own name there.
+      alias.$$original_name = (definition_name === undefined || definition_name === nil) ?
+        (src_stamp !== undefined ? src_stamp : old) : definition_name;
 
       Opal.defn(obj, id, alias);
 
