@@ -724,6 +724,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   The define_method UM wrapper must stay a SINGLE-LINE backtick (a
   multiline body splices as a statement and `block` silently becomes
   undefined).
+- Hash#inspect's CRuby 3.4+ form is `{k => v}` (spaces around the
+  arrow); `stdlib/pp.rb`'s pp_hash carries the arrow too and ruby/spec's
+  "PP.pp correctly prints a Hash" builds its expectation from
+  `hash.inspect` DYNAMICALLY, so the format flip must land in both
+  (and `spec/lib/irb/irb_cli.test.mjs` pins an inspect echo as a JS
+  regex). The `key: value` symbol-key spelling is unreachable - Symbol
+  is String and `:a.equal?("a")` is true, so no probe can tell a symbol
+  key from a string key - the four eval-round-trip/quote names are
+  filtered as the Symbol≡String residue.
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with
