@@ -778,6 +778,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `ruby_bug "#20705"`-guarded example; `1..e3` -> 1). A non-ASCII-compatible
   receiver raises CompatibilityError "ASCII incompatible encoding: X" (the
   old shape died in a `String#<<` stub there instead).
+- `File.path`'s validation lives in `coerce_to_path` (corelib/file.rb), the
+  single seam every File/Dir path coercion runs through - the same place CRuby's
+  rb_get_path checks, so it also closes File.exist?/size/open/basename/dirname
+  NUL and ASCII-incompatibility behavior for free. Two exceptions there:
+  `File.join` passes a custom NUL message ('string contains null byte', not
+  'path name contains null byte') and skips the ascii-compatibility check
+  (CRuby's join checks the pieces' mutual compatibility and joins EUC-JP-class
+  encodings fine). The CompatibilityError message names the encoding and
+  inspects the path: 'path name must be ASCII-compatible (UTF-16LE): "abc"'.
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with
