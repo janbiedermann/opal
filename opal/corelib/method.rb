@@ -74,10 +74,18 @@ class ::Method
   def ==(other)
     return false unless ::Method === other
 
-    # same receiver object, same defining module or class, and the same
-    # original definition (aliases included)
-    receiver.equal?(other.receiver) && owner == other.owner &&
+    # same receiver object and the same original definition (aliases included)
+    receiver.equal?(other.receiver) &&
       `resolve_method_body(#{@method}) === resolve_method_body(#{other.instance_variable_get(:@method)})`
+  end
+
+  alias eql? ==
+
+  # As UnboundMethod#hash: CRuby hashes the underlying definition so that
+  # methods that are eql? share a hash (aliases unwrapped, as in #==); a
+  # bound Method also folds in the receiver, unlike the unbound one.
+  def hash
+    [`resolve_method_body(#{@method})`.__id__, @receiver.__id__].hash
   end
 
   def to_proc
@@ -159,9 +167,22 @@ class ::UnboundMethod
   def ==(other)
     return false unless ::UnboundMethod === other
 
-    # defined in the same class or module from the same original definition
-    source == other.source && owner == other.owner &&
-      `resolve_method_body(#{@method}) === resolve_method_body(#{other.instance_variable_get(:@method)})`
+    # CRuby compares the underlying method definition: where the method was
+    # looked up from (source) and the found owner do not matter - the same
+    # parent method reached through two subclasses, or through inclusion or
+    # extension, is one definition; so is an alias, whose wrapper unwraps to
+    # the original body - while two separate definitions with identical bodies
+    # stay the separate function objects they are.
+    `resolve_method_body(#{@method}) === resolve_method_body(#{other.instance_variable_get(:@method)})`
+  end
+
+  alias eql? ==
+
+  # CRuby hashes the underlying definition, so UMs that are eql? share a
+  # hash - the wrapper objects' identity hash cannot give that, and the
+  # body's own __id__ is one per definition (aliases unwrapped, as in #==).
+  def hash
+    `resolve_method_body(#{@method})`.__id__
   end
 
   def inspect

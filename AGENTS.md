@@ -724,6 +724,21 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   The define_method UM wrapper must stay a SINGLE-LINE backtick (a
   multiline body splices as a statement and `block` silently becomes
   undefined).
+- `Method`/`UnboundMethod#==` (corelib/method.rb) compares the resolved
+  *definition body*: `resolve_method_body` unwraps `$$alias_of` and compares
+  JS function identity - CRuby's equality is the definition site, not where
+  the method was looked up from, so the `@owner`/`@source`/`@receiver`
+  slots must not participate in the UnboundMethod one (one method reached
+  through two subclasses, inclusion or extension, and an alias's wrapper
+  too; only Method#== keeps the receiver). `eql?` is `alias eql? ==` on
+  Method/UnboundMethod/Proc. `#hash` keys on the body's `__id__` (Method
+  folds in `@receiver.__id__` too - CRuby answers false for
+  `obj.method(:foo).hash == Foo.instance_method(:foo).hash`). Still filtered:
+  the `Method#== missing methods` name (method_missing path) and
+  `Proc#==` public/dup names (the inherited BasicObject#== identity).
+  Refiling trap: match filter names exactly, not by substring - a
+  `Proc#==` substring pattern also matched the `Proc#===` lines and dropped
+  filter lines that were still needed.
 - Hash#inspect's CRuby 3.4+ form is `{k => v}` (spaces around the
   arrow); `stdlib/pp.rb`'s pp_hash carries the arrow too and ruby/spec's
   "PP.pp correctly prints a Hash" builds its expectation from

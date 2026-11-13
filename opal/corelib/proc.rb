@@ -81,6 +81,9 @@ class ::Proc < `Function`
     self
   end
 
+  # Proc#== is the inherited object identity test; CRuby's eql? is its alias.
+  alias eql? ==
+
   def lambda?
     # This method should tell the user if the proc tricks are unavailable,
     # (see Proc#lambda? on ruby docs to find out more).
