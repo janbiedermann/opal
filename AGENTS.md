@@ -733,6 +733,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   is String and `:a.equal?("a")` is true, so no probe can tell a symbol
   key from a string key - the four eval-round-trip/quote names are
   filtered as the Symbol≡String residue.
+- `Kernel#inspect` (corelib/kernel.rb) follows CRuby 4.0's rb_obj_inspect:
+  instance variables render as `@name=value.inspect` joined with `", "`
+  (older CRuby used single spaces), and the optional
+  `instance_variables_to_inspect` hook answers the filter - an Array of
+  ivar names (shown in the object's own ivar order, not the hook's), nil
+  shows all, anything else raises TypeError 'Expected
+  #instance_variables_to_inspect to return an Array or nil, but it
+  returned Hash'. The class label and the hook must not send #class or
+  #respond_to? to the receiver (a BasicObject answers both NameError):
+  read `self.$$class.$to_s()` and find the hook through the JS prototype
+  chain (`self['$instance_variables_to_inspect']`, guarded `!hook.$$stub`
+  - BasicObject's stub methods are functions too). In an x-string body
+  the inspect helper is `Opal.$inspect(...)` - `Opal.inspect` is a Ruby
+  method on ::Opal, not a JS function (jsid trap).
 - `Enumerator.produce` (corelib/enumerator.rb) is built on `Enumerator.new`'s
   generator form, so a non-callable `size:` is coerced with `to_int` at
   *construction* - that is CRuby's construct-time TypeError for `size: :nope`.

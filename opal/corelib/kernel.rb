@@ -1107,24 +1107,56 @@ module ::Kernel
 
   def inspect
     # Returns a string containing a human-readable representation of obj.
-    ivs = ''
-    id = __id__
-    if `inspect_stack`.include? id
-      ivs = ' ...'
-    else
-      `inspect_stack` << id
-      pushed = true
-      instance_variables.each do |i|
-        ivar = instance_variable_get(i)
-        inspect = Opal.inspect(ivar)
-        ivs += " #{i}=#{inspect}"
-      end
-    end
-    "#<#{self.class}:0x#{id.to_s(16)}#{ivs}>"
-  rescue
-    "#<#{self.class}:0x#{id.to_s(16)}>"
-  ensure
-    `inspect_stack`.pop if pushed
+    # CRuby 4.0's rb_obj_inspect: the instance variables render as
+    # @name=value.inspect joined with ", " (older CRuby used single
+    # spaces), the optional instance_variables_to_inspect hook answers
+    # which ones to show (an Array of ivar names filters, kept in the
+    # object's own ivar order; nil shows all; any other answer raises a
+    # TypeError), and the class name is read without sending #class to
+    # the receiver - which may be a BasicObject (the hook is looked up
+    # the same way, never through respond_to?).
+    %x{
+      var id = #{__id__},
+          head = "#<" + self.$$class.$to_s() + ":0x" + id.toString(16);
+
+      if (inspect_stack.indexOf(id) !== -1) {
+        return head + " ...>";
+      }
+
+      var shown = null,
+          hook = self['$instance_variables_to_inspect'];
+      if (typeof hook === 'function' && !hook.$$stub) {
+        var ret = hook.call(self);
+        if (ret === nil || ret === undefined) {
+          // nil shows every instance variable
+        } else if (ret.$$is_array) {
+          shown = new Set(ret);
+        } else {
+          #{::Kernel.raise ::TypeError,
+            `('Expected #instance_variables_to_inspect to return an Array or nil, but it returned ' + ret.$$class.$to_s())`};
+        }
+      }
+
+      var parts = [];
+      inspect_stack.push(id);
+      try {
+        $each_ivar(self, function (prop) {
+          var name = prop;
+          if (name[name.length - 1] === '$') name = name.slice(0, name.length - 1);
+          var full = '@' + name;
+          if (shown !== null && !shown.has(full)) return;
+          parts.push(full + '=' + Opal.$inspect(self[prop]));
+        });
+      } catch {
+        // a value that fails to inspect leaves the variables out, as before
+        parts = [];
+      } finally {
+        inspect_stack.pop();
+      }
+
+      if (parts.length > 0) head += ' ' + parts.join(', ');
+      return head + '>';
+    }
   end
 
   def instance_of?(klass)
