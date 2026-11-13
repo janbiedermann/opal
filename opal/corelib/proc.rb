@@ -117,7 +117,10 @@ class ::Proc < `Function`
       if (self.$$is_curried) {
         return #{[[:rest]]};
       } else if (self.$$parameters) {
-        if (lambda == null ? self.$$is_lambda : lambda) {
+        // an absent or nil lambda: reads the proc's own lambda-ness
+        // (Opal nil is a JS-truthy object, so === nil decides)
+        var is_lambda = (lambda === undefined || lambda === nil) ? self.$$is_lambda : lambda;
+        if (is_lambda) {
           return self.$$parameters;
         } else {
           var result = [], i, length;
@@ -127,7 +130,7 @@ class ::Proc < `Function`
 
             if (parameter[0] === 'req') {
               // required arguments always have name
-              parameter = ['opt', parameter[1]];
+              parameter = parameter.length > 1 ? ['opt', parameter[1]] : ['opt'];
             }
 
             result.push(parameter);

@@ -1505,6 +1505,23 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   only when its example ran unfiltered and passed: names outside the
   PATTERN'd directory never appear in that run's log and their lines must be
   kept untouched.
+- Method/Proc#parameters metadata (`$$parameters`) is emitted **only under
+  the `-A` arity-check flag** (def.mjs gates it), and nothing else in the
+  runtime reads it: without -A `Proc#parameters` answers `[]` and
+  `Method#parameters` dies on undefined (mspec always compiles with -A, so
+  drill probes never see the difference). Anonymous `*`/`**`/`&` carry the
+  compiler's internal `$fwd_rest`/`$fwd_kwrest`/`$fwd_block` names, which
+  leak into the metadata unless parametersCode maps them to CRuby's `:*`
+  `:**` `:&` (String values '*','**','&' under Symbol≡String); `def m(...)`
+  also reports the *implicit* `**` (the fwdAll marker on the restarg adds
+  the entry). The implicit `it` (ItParametersNode) is reported WITHOUT a
+  name under 4.0 ([[:opt]]/[[:req]]) - the `hidden` flag; explicit `|it|`
+  keeps its name, and numbered parameters keep `:_1`. In
+  `parameters(lambda:)`, an explicit `lambda: nil` must test `=== nil`
+  (Opal nil is JS-truthy), and a nameless `['req']` converts to a nameless
+  `['opt']`, never `['opt', nil]`. When re-appending filter lines to a
+  filter file, insert them inside the `opal_filter ... end` block - after
+  the `end` they are a NoMethodError at filter load (cost a cycle).
 - `tasks/performance.mjs <ref>` can FAIL on identical code: parser totals
   swung +0.94% to +8.26% and compiler totals -1.95% to +7.54% between runs
   of the same trees on an idle box (the parser suite is byte-identical for
