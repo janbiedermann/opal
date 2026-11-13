@@ -1,6 +1,27 @@
 # backtick_javascript: true
 
 class ::Binding
+  %x{
+    // CRuby's Binding keeps its internals (the eval closure, the variable
+    // table, the receiver and the location) in C-struct slots, invisible
+    // to #instance_variables; Opal models them as ivars, so hide them the
+    // way Method/UnboundMethod hide theirs.
+    function binding_ivars(self) {
+      var skip = ['jseval', 'scope_variables', 'receiver', 'source_location',
+                  'implicit_parameters', 'irb_vars'];
+      var result = [];
+      Opal.each_ivar(self, function (name) {
+        if (name[name.length - 1] === '$') { name = name.slice(0, name.length - 1); }
+        if (!skip.includes(name)) { result.push('@' + name); }
+      });
+      return result;
+    }
+  }
+
+  def instance_variables
+    `binding_ivars(self)`
+  end
+
   # @private
   def initialize(jseval, scope_variables = [], receiver = undefined, source_location = nil, implicit_parameters = nil, irb_vars: nil)
     @jseval, @scope_variables, @receiver, @source_location = \

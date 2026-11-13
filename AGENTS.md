@@ -792,6 +792,19 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   -generated Methods answer nil); `Method#to_proc` copies the method's stamp
   but skips the `<internal:`/`<js:` tag - Opal's corelib is CRuby's C
   builtin analogue and answers nil there.
+- Binding internals (corelib/binding.rb): `@jseval`/`@scope_variables`/
+  `@receiver`/`@source_location`/`@implicit_parameters`/`@irb_vars` are
+  Opal's model of CRuby's C-struct slots - `instance_variables` filters
+  them (the `binding_ivars` class-body helper, same shape as
+  `method_ivars`), which is what makes clone/dup "copies instance
+  variables" pass and tidies the `#{inspect}` in NameError messages.
+  Binding-eval model gap (the filtered `local_variables`/`local_variable_*`
+  new-variable cluster): eval compiles new locals into the evaluated
+  program, and `local_variable_set`'s `js_eval("x = ...")` of an unknown
+  name leaks a GLOBAL (sloppy direct eval) - those specs turn order-
+  dependent: an earlier example's leak makes a later "reads variables
+  added later"-style NameError expectation pass or fail. Judge such names
+  in the matrix order, not in one PATTERN run.
 - Hash#inspect's CRuby 3.4+ form is `{k => v}` (spaces around the
   arrow); `stdlib/pp.rb`'s pp_hash carries the arrow too and ruby/spec's
   "PP.pp correctly prints a Hash" builds its expectation from
