@@ -805,6 +805,44 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   dependent: an earlier example's leak makes a later "reads variables
   added later"-style NameError expectation pass or fail. Judge such names
   in the matrix order, not in one PATTERN run.
+- Struct family (corelib/struct.rb, close of ~14 names): `members` and
+  `keyword_init?` are singleton methods of each `Struct.new` product (in
+  `class << self` inside the product's `Class.new` body) - `Struct` itself
+  and direct subclasses of it answer NoMethodError, while subclasses of a
+  product keep them through the singleton chain. Member names live in the
+  JS field `$$struct_members` (copied in `inherited` - the old `@members`
+  was shared by reference, so `Class.new(product)` + define_struct_attribute
+  grew the parent). `Struct#deconstruct_keys` lives in corelib/struct.rb,
+  NOT in pattern_matching/base.rb - base.rb carried an approximation that
+  loaded after struct.rb and overwrote whatever you defined there (it keeps
+  only `alias deconstruct to_a` now); the CRuby walk: keys longer than the
+  members answer {}, a name-miss or out-of-range position STOPS (the hash
+  so far is answered), other keys go through `#to_int` and
+  `$coerce_to_or_raise` builds CRuby's messages ("can't convert X into
+  Integer (X#to_int gives Y)" / "no implicit conversion of Array into
+  Integer"), non-Array non-nil keys give "wrong argument type X (expected
+  Array or nil)". `initialize(*args, **kwargs)`: keyword_init structs take a
+  single positional Hash too; a plain struct with kwargs-only initializes
+  by name (CRuby 3.4+ feature) - but Opal delivers a positional trailing
+  Hash through the same kwargs slot, so the key shape decides (all keys
+  are members -> name-init, any foreign key -> the Hash is the next
+  positional value); with positionals present kwargs always fall to the
+  next positional slot. `Struct.new(*args, keyword_init: nil, **rest)`
+  pushes leftover kwargs into the members (the "Hash with an unknown key"
+  TypeError), and only an uppercase LETTER names a constant (`'1 non
+  symbol member'`-style members) - the :Foo-symbol vs "Foo"-string split
+  is the unfixable Symbol==String residue (2 unsupported lines). Writers
+  and `[]=` call `$deny_frozen_access(self)` first; `to_h(&block)` calls
+  the block with two arguments (an `|*args|` block must see [k, v], so no
+  $yield1 there) and lets Array#to_h raise the wrong-element/-length
+  errors; `values_at` is CRuby's cursor model (bare out-of-range Integer
+  -> IndexError, Range elements past the end -> nil, negative out-of-range
+  Range begin -> RangeError naming the range, beginless/endless fine);
+  `dig` also digs by index (out of range answers nil, no IndexError).
+  Two x-string traps hit here again: interpolations naming a body-local JS
+  var need backticks (`"#{`elem`} out of range"`), and a multiline %x{}
+  cannot be an if/elsif branch's value - read values back with
+  single-expression backticks instead.
 - Hash#inspect's CRuby 3.4+ form is `{k => v}` (spaces around the
   arrow); `stdlib/pp.rb`'s pp_hash carries the arrow too and ruby/spec's
   "PP.pp correctly prints a Hash" builds its expectation from

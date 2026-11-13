@@ -1,26 +1,38 @@
 # backtick_javascript: true
-# helpers: coerce_to_or_raise, yield1, hash_ids, cyclic_hash
+# helpers: coerce_to_or_raise, yield1, hash_ids, cyclic_hash, deny_frozen_access, hash_put
 
 require 'corelib/enumerable'
 
 class ::Struct
   include ::Enumerable
 
-  def self.new(const_name, *args, keyword_init: false, &block)
-    if const_name
-      if const_name.class == ::String && const_name[0].upcase != const_name[0]
+  def self.new(*args, keyword_init: nil, **rest, &block)
+    # CRuby keeps keyword_init: as the only keyword Struct.new accepts and
+    # routes a positional trailing Hash to the members (where the to_str
+    # coercion fails); Opal folds both spellings into the kwargs bucket,
+    # so anything that is not keyword_init: becomes a trailing member.
+    args.push(rest) if rest.any?
+
+    const_name = args.first
+    unless const_name.nil?
+      if const_name.class == ::String && const_name[0].downcase == const_name[0]
         # Fast track so that we skip needlessly going thru exceptions
-        # in most cases.
-        args.unshift(const_name)
+        # in most cases. Only an uppercase LETTER starts a constant name,
+        # so lowercase names and digits/underscores alike stay in args as
+        # members.
         const_name = nil
       else
         begin
           const_name = ::Opal.const_name!(const_name)
+          args.shift
         rescue ::TypeError, ::NameError
-          args.unshift(const_name)
+          # not a constant name: it stays in args as a member
           const_name = nil
         end
       end
+    else
+      # Struct.new(nil, ...) names nothing and nil is no member either
+      args.shift
     end
 
     args.map do |arg|
@@ -31,22 +43,43 @@ class ::Struct
       args.each { |arg| define_struct_attribute(arg) }
 
       class << self
-        def new(*args)
+        def new(*args, **kwargs)
           instance = allocate
           `#{instance}.$$data = {}`
-          instance.initialize(*args)
+          instance.initialize(*args, **kwargs)
           instance
         end
 
         alias_method :[], :new
+
+        # CRuby answers members/keyword_init? on the Struct.new products
+        # (and, through the singleton chain, their subclasses), never on
+        # Struct itself or on direct subclasses of it, so they live here
+        # rather than on the Struct class.
+        def members
+          `self.$$struct_members`
+        end
+
+        def keyword_init?
+          `self.$$keyword_init`
+        end
       end
     end
 
     klass.module_eval(&block) if block
-    `klass.$$keyword_init = keyword_init`
+
+    # a memberless product still carries an (empty) member list
+    `if (!klass.$$struct_members) { klass.$$struct_members = []; }`
+
+    # keyword_init? answers nil for an unspecified keyword_init:, true for a
+    # truthy one, false for false (nil normalizes to the unspecified form)
+    `klass.$$keyword_init = #{keyword_init.nil? ? nil : (keyword_init ? true : false)}`
 
     if const_name
-      ::Struct.const_set(const_name, klass)
+      # the constant lands in the receiver's namespace: Struct.new(:name)
+      # defines Struct::Name, a subclass's .new(name) defines it in the
+      # subclass (CRuby's Struct.new on subclasses)
+      self.const_set(const_name, klass)
     end
 
     klass
@@ -57,6 +90,13 @@ class ::Struct
       ::Kernel.raise ::ArgumentError, 'you cannot define attributes to the Struct class'
     end
 
+    `if (!self.$$struct_members) { self.$$struct_members = []; }`
+    members = `self.$$struct_members`
+
+    # CRuby refuses a repeated member name in one struct class
+    if members.include?(name)
+      ::Kernel.raise ::ArgumentError, "duplicate member: #{name}"
+    end
     members << name
 
     define_method name do
@@ -64,54 +104,76 @@ class ::Struct
     end
 
     define_method "#{name}=" do |value|
+      `$deny_frozen_access(self)`
       `self.$$data[name] = value`
     end
   end
 
-  def self.members
-    if self == ::Struct
-      ::Kernel.raise ::ArgumentError, 'the Struct class has no members'
-    end
-
-    @members ||= []
-  end
-
   def self.inherited(klass)
-    members = @members
-
-    klass.instance_eval do
-      @members = members
-    end
+    # a subclass of a struct class starts from a copy of the member list
+    # (define_struct_attribute on it must not grow the parent's array);
+    # Struct itself has none
+    %x{
+      if (self.$$struct_members) {
+        klass.$$struct_members = self.$$struct_members.slice(0);
+        klass.$$keyword_init = self.$$keyword_init;
+      }
+    }
   end
 
-  def initialize(*args)
-    if `#{self.class}.$$keyword_init`
-      kwargs = args.last || {}
+  def initialize(*args, **kwargs)
+    members = `self.$$class.$$struct_members || []`
 
-      if args.length > 1 || `(args.length === 1 && !kwargs.$$is_hash)`
-        ::Kernel.raise ::ArgumentError, "wrong number of arguments (given #{args.length}, expected 0)"
+    if `#{self.class}.$$keyword_init`
+      if `args.length !== 0`
+        if `args.length === 1 && kwargs.size === 0 && args[0] !== undefined && args[0].$$is_hash`
+          # the accepted `Klass.new({name: "elefant"})` spelling
+          kwargs = args[0]
+        else
+          ::Kernel.raise ::ArgumentError, "wrong number of arguments (given #{args.length}, expected 0)"
+        end
       end
 
-      extra = kwargs.keys - self.class.members
+      extra = kwargs.keys - members
       if extra.any?
         ::Kernel.raise ::ArgumentError, "unknown keywords: #{extra.join(', ')}"
       end
 
       %x{
-        const members = self['$class']()['$members']();
-
         for (let i = 0, length = members.length; i < length; i++) {
           self.$$data[members[i]] = kwargs['$[]'](members[i]);
         }
       }
     else
-      if args.length > self.class.members.length
+      if `kwargs.size !== 0`
+        if `args.length === 0`
+          # CRuby 3.4+ initializes a plain struct's members by name when
+          # the call passed keyword arguments alone (unknown keys are an
+          # error). Opal's argument mechanism cannot tell that call form
+          # from a positional trailing Hash (Ruby 4 keeps the Hash in the
+          # positional slot), so the hash's keys decide: all of them are
+          # member names -> the keyword form, any other key -> the
+          # positional form (a Hash value going to a member).
+          extra = kwargs.keys - members
+          if extra.empty?
+            %x{
+              for (let i = 0, length = members.length; i < length; i++) {
+                self.$$data[members[i]] = kwargs['$[]'](members[i]);
+              }
+            }
+
+            return
+          end
+        end
+
+        args.push(kwargs)
+      end
+
+      if args.length > members.length
         ::Kernel.raise ::ArgumentError, 'struct size differs'
       end
 
       %x{
-        const members = self['$class']()['$members']();
-
         for (let i = 0, length = members.length; i < length; i++) {
           self.$$data[members[i]] = args[i] === undefined ? nil : args[i];
         }
@@ -128,10 +190,6 @@ class ::Struct
         self.$$data[name] = from.$$data[name];
       }
     }
-  end
-
-  def self.keyword_init?
-    `self.$$keyword_init`
   end
 
   def members
@@ -163,7 +221,7 @@ class ::Struct
   def [](name)
     if ::Integer === name
       # the members and their count are asked three times over otherwise
-      members = self.class.members
+      members = `self.$$class.$$struct_members || []`
       size = members.size
 
       ::Kernel.raise ::IndexError, "offset #{name} too small for struct(size:#{size})" if name < -size
@@ -185,7 +243,9 @@ class ::Struct
   end
 
   def []=(name, value)
-    members = self.class.members
+    # CRuby's writers and []= refuse a frozen struct before anything else
+    `$deny_frozen_access(self)`
+    members = `self.$$class.$$struct_members || []`
 
     if ::Integer === name
       size = members.size
@@ -280,7 +340,7 @@ class ::Struct
     return enum_for(:each) { size } unless block_given?
 
     %x{
-      const members = self['$class']()['$members']();
+      const members = self.$$class.$$struct_members || [];
 
       for (let i = 0, length = members.length; i < length; i++) {
         $yield1(block, self.$$data[members[i]]);
@@ -294,7 +354,7 @@ class ::Struct
     return enum_for(:each_pair) { size } unless block_given?
 
     %x{
-      const members = self['$class']()['$members']();
+      const members = self.$$class.$$struct_members || [];
 
       for (let i = 0, length = members.length; i < length; i++) {
         $yield1(block, [members[i], self.$$data[members[i]]]);
@@ -305,12 +365,12 @@ class ::Struct
   end
 
   def length
-    self.class.members.length
+    `(self.$$class.$$struct_members || []).length`
   end
 
   def to_a
     %x{
-      const members = self['$class']()['$members'](),
+      const members = self.$$class.$$struct_members || [],
             result = new Array(members.length);
 
       for (let i = 0, length = members.length; i < length; i++) {
@@ -327,7 +387,7 @@ class ::Struct
     // The "name=value" pieces of Struct#inspect: reading $$data directly
     // avoids a [] call per member, which is most of that method's time.
     function inspect_pairs(struct) {
-      const members = struct['$class']()['$members'](),
+      const members = struct.$$class.$$struct_members || [],
             out = [];
 
       for (let i = 0, length = members.length; i < length; i++) {
@@ -366,11 +426,26 @@ class ::Struct
     `inspect_stack.pop()` if pushed
   end
 
-  def to_h(*args, &block)
-    return map(&block).to_h(*args) if block_given?
+  def to_h(&block)
+    if block_given?
+      # CRuby yields each pair as two arguments (so a |*args| block sees
+      # [name, value], not a wrapped array); calling the block with both
+      # values gives exactly that, and Array#to_h then builds the hash
+      # (its wrong-element/wrong-length errors are the ones CRuby shows).
+      %x{
+        const members = self.$$class.$$struct_members || [],
+              result = new Array(members.length);
+
+        for (let i = 0, length = members.length; i < length; i++) {
+          result[i] = block.$call(members[i], self.$$data[members[i]]);
+        }
+
+        return result['$to_h']();
+      }
+    end
 
     %x{
-      const members = self['$class']()['$members'](),
+      const members = self.$$class.$$struct_members || [],
             hash = new Map();
 
       for (let i = 0, length = members.length; i < length; i++) {
@@ -382,16 +457,98 @@ class ::Struct
     }
   end
 
-  def values_at(*args)
-    args = args.map { |arg| `arg.$$is_range ? #{arg.to_a} : arg` }.flatten
+  def deconstruct_keys(keys)
+    return to_h if keys.nil?
+
+    unless keys.is_a?(::Array)
+      ::Kernel.raise ::TypeError, "wrong argument type #{keys.class} (expected Array or nil)"
+    end
+
+    # CRuby folds the whole walk when more keys than members arrive
+    return {} if keys.length > length
+
     %x{
-      var result = [];
-      for (var i = 0, len = args.length; i < len; i++) {
-        if (!args[i].$$is_number) {
-          #{::Kernel.raise ::TypeError, "no implicit conversion of #{`args[i]`.class} into Integer"}
+      // CRuby walks the keys and STOPS at the first member name that is
+      // not in the struct or position number that is out of range - it
+      // answers the hash accumulated so far. Non number, non name keys go
+      // through #to_int (the $coerce_to_or_raise messages are CRuby's).
+      var members = self.$$class.$$struct_members || [],
+          size = members.length,
+          hash = new Map(),
+          i, key, idx, name;
+
+      for (i = 0; i < keys.length; i++) {
+        key = keys[i];
+
+        if (key.$$is_number) {
+          idx = key;
+        } else if (key.$$is_string) {
+          if (members.indexOf(key) === -1) { break; }
+          name = key;
+        } else {
+          idx = $coerce_to_or_raise(key, Opal.Integer, 'to_int');
         }
-        result.push(#{self[`args[i]`]});
+
+        if (idx !== undefined) {
+          if (idx >= size || idx < -size) { break; }
+          name = members[idx < 0 ? idx + size : idx];
+        }
+
+        $hash_put(hash, key, self.$$data[name]);
       }
+
+      return hash;
+    }
+  end
+
+  def values_at(*args)
+    %x{
+      // CRuby's struct values_at: bare integers out of range raise,
+      // Range elements past the end answer nil (Array's own model), and a
+      // negative Range begin that does not fit the struct is a RangeError
+      // naming the range.
+      var members = self.$$class.$$struct_members || [],
+          len = members.length,
+          result = [], j, elem, i, start, finish, idx;
+
+      for (j = 0; j < args.length; j++) {
+        elem = args[j];
+
+        if (elem.$$is_range) {
+          start = elem.begin === nil ? 0 : elem.begin;
+          finish = elem.end === nil ? len - 1 : elem.end;
+
+          if (start < 0) {
+            start += len;
+            if (start < 0) {
+              #{::Kernel.raise ::RangeError, "#{`elem`} out of range"}
+            }
+          }
+
+          if (finish < 0) { finish += len; }
+          if (elem.excl && elem.end !== nil) { finish--; }
+          if (start > finish) { continue; }
+
+          for (i = start; i <= finish; i++) {
+            result.push(i < len ? self.$$data[members[i]] : nil);
+          }
+        } else if (elem.$$is_number) {
+          idx = elem;
+
+          if (idx >= len) {
+            #{::Kernel.raise ::IndexError, "offset #{`elem`} too large for struct(size:#{`len`})"}
+          }
+          if (idx < -len) {
+            #{::Kernel.raise ::IndexError, "offset #{`elem`} too small for struct(size:#{`len`})"}
+          }
+          if (idx < 0) { idx += len; }
+
+          result.push(self.$$data[members[idx]]);
+        } else {
+          #{::Kernel.raise ::TypeError, "no implicit conversion of #{`elem`.class} into Integer"}
+        }
+      }
+
       return result;
     }
   end
@@ -399,6 +556,15 @@ class ::Struct
   def dig(key, *keys)
     item = if `key.$$is_string && self.$$data.hasOwnProperty(key)`
              `self.$$data[key] || nil`
+           elsif `key.$$is_number`
+             # CRuby also digs by member position; an index out of range
+             # answers nil (no IndexError from dig)
+             members = `self.$$class.$$struct_members`
+             idx = key
+             if members && (idx >= 0 ? idx < members.length : idx >= -members.length)
+               idx += members.length if idx < 0
+               `self.$$data[members[idx]] || nil`
+             end
            end
 
     %x{
