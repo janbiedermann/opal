@@ -1472,6 +1472,39 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   against CRuby, not intuition. Literal specs (`/(?<a>x)/`-style) exercise
   the runtime `$regexp` assembler, not compile-time literals: the compiler
   routes `/\(\?[(<>#]|[*+?]\+|\\G/` patterns to it (nodes/regexp.mjs).
+- Regexp.new/compile substrate: `validateRegexp` in
+  `opal/runtime/regexp_transpiler.mjs` answers Onigmo's RegexpError messages
+  ('unmatched close parenthesis', 'invalid Unicode list', 'target of repeat
+  operator is not specified', ...) and both factories call it -
+  `Opal.validate_regexp` in corelib `Regexp.new`, and `Opal.regexp` for
+  interpolated literals; statically compiled literals bypass validation (the
+  compile path is unchanged). `fixLetterEscapes` drops backslashes Onigmo
+  reads as the plain letter but JS-u rejects (`\N`); its KEPT_LETTER_ESCAPES
+  set must carry every escape a later pass reads - dropping lowercase `h`
+  turned `\h` into a literal h and broke the URI parser and every
+  `#<Klass:0x\h+>` inspect regex (23 spurious matrix names, one fix each).
+  An unexpanded `\g<` after `expandSubexpressions` must never reach the
+  engine: the no-u retry in `Opal.build_engine` reads `\g` as a plain letter,
+  so both factories raise RegexpError 'never ending recursion: /…/' when the
+  transform leaves one. Subclass support: the factory builds the engine with
+  `Reflect.construct(RegExp, [src, fl], self.$$constructor || self)` (the
+  bridged prototype identity gives the right `$$class`), then sets
+  `$$initializing` and calls `$initialize` down the chain - `Regexp#initialize`
+  cannot refill JS construction-time slots, so base init steps aside on that
+  flag, answers TypeError 'already initialized regexp' on a second send, and
+  `$deny_frozen_access` first. The verbose-mode ignorecase warning reads
+  `$gvars.VERBOSE` (no `$` in the key), and the shown source's encoding tag
+  goes through `Regexp.regexp_source_encoding` *lazily*: the factory runs at
+  boot from the `runtime/regexp_anchors.rb` class body, before the Encoding
+  class lands. try_convert's message follows ruby/spec's "can't convert X
+  into Regexp (X#to_regexp gives Y)" - CRuby 4.0.9 says "to", but mspec's
+  `raise_consistent_error` checks the message on non-CRuby engines only.
+- Refiling filter files against a PATTERN run: never match spec names through
+  shell double quotes - names carrying `\\u{}`/`\\xHH` get mangled and lines
+  are silently dropped (match with `grep -F -f` off a names file). Drop a line
+  only when its example ran unfiltered and passed: names outside the
+  PATTERN'd directory never appear in that run's log and their lines must be
+  kept untouched.
 - `tasks/performance.mjs <ref>` can FAIL on identical code: parser totals
   swung +0.94% to +8.26% and compiler totals -1.95% to +7.54% between runs
   of the same trees on an idle box (the parser suite is byte-identical for
