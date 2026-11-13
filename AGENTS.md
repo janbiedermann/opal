@@ -1522,6 +1522,17 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `['opt']`, never `['opt', nil]`. When re-appending filter lines to a
   filter file, insert them inside the `opal_filter ... end` block - after
   the `end` they are a NoMethodError at filter load (cost a cycle).
+- Exception#full_message passes non-String `#detailed_message` answers
+  through `String()` (Kernel#String: to_str else to_s), and an exception
+  that answers nil or has no `#detailed_message` at all (undef on its
+  singleton) gets the default through
+  `::Exception.instance_method(:detailed_message).bind_call(self, **kwargs)`
+  as a super-less fallback. `#detailed_message` itself raises the
+  ArgumentError 'expected true or false as highlight: <inspect>' for
+  non-bool/non-nil highlight. `order: :bottom` must reverse
+  newline-preserving lines: a `split("\n").reverse.join("\n")` round trip
+  drops the trailing newline and the `lines[-1]` specs then end without
+  one (re-add the final `+ "\n"`).
 - `tasks/performance.mjs <ref>` can FAIL on identical code: parser totals
   swung +0.94% to +8.26% and compiler totals -1.95% to +7.54% between runs
   of the same trees on an idle box (the parser suite is byte-identical for
