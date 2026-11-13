@@ -763,6 +763,18 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   branch on `typeof(self) === "function"` too, and `Opal.freeze` must
   pre-declare the `$$p` slot before `Object.seal` - Proc#call writes it, and
   the strict-mode assignment on a sealed function is a TypeError.
+- `Method`/`UnboundMethod#super_method` walks the receiver's (or @source's)
+  ancestors starting strictly *after* the position of the definition, and
+  for an alias entry that position is the aliased body's home under the
+  original slot name - CRuby alias entries share the original definition
+  for the super walk, so `C`'s `alias_method :meow, :derp` with B/A holding
+  `derp` answers super_method.owner == A, not B. That is why `Opal.alias`
+  stamps `$$source_name` (the old slot name) on the wrapper next to
+  `$$alias_of`. Search skips `$$stub` slots (undef'd parents answer nil).
+  Trap: a JS array from the helper cannot be indexed inside `#{}` (a Ruby
+  `[]` send), and naming a body-local JS var inside `#{}` parses as a Ruby
+  call - build the Method/UnboundMethod through `Opal.Method.$new(...)` in
+  the JS body instead.
 - Hash#inspect's CRuby 3.4+ form is `{k => v}` (spaces around the
   arrow); `stdlib/pp.rb`'s pp_hash carries the arrow too and ruby/spec's
   "PP.pp correctly prints a Hash" builds its expectation from

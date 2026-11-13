@@ -9,6 +9,33 @@
     return body;
   }
 
+  // CRuby's super_method walks the ancestors starting strictly after the
+  // position of *this definition*. Aliases search by the original slot
+  // name and start at the position of the body they were made from - CRuby
+  // alias entries share the original definition for the super walk.
+  function method_super_lookup(chain, name, method, owner) {
+    var body = resolve_method_body(method);
+    var sname = method.$$source_name !== undefined ? method.$$source_name : name;
+    var jsid = Opal.jsid(sname);
+    var i, proto, slot, pos = -1;
+
+    for (i = 0; i < chain.length; i++) {
+      proto = chain[i].$$prototype;
+      if (!proto || !Object.hasOwn(proto, jsid)) continue;
+      slot = proto[jsid];
+      if (slot === body || (slot && slot.$$alias_of === body)) { pos = i; break; }
+    }
+    if (pos === -1) pos = chain.indexOf(owner);
+
+    for (i = pos + 1; i < chain.length; i++) {
+      proto = chain[i].$$prototype;
+      if (!proto || !Object.hasOwn(proto, jsid)) continue;
+      slot = proto[jsid];
+      if (typeof slot === 'function' && !slot.$$stub) return [chain[i], slot];
+    }
+    return null;
+  }
+
   // CRuby's Method/UnboundMethod are C structs: their internals are not
   // instance variables, so only the user's own ivars are listed (and the
   // dup/clone copy inherits exactly those through the shared machinery).
@@ -62,6 +89,21 @@ class ::Method
 
   def comments
     `#{@method}.$$comments` || []
+  end
+
+  # The method that would be called by super from this one: the next slot
+  # for the name in the receiver's ancestors, strictly above this
+  # definition's position in the chain (nil when none).
+  def super_method
+    %x{
+      var recv = #{@receiver};
+      var chain = recv.$$meta ? Opal.ancestors(recv.$$meta) : Opal.ancestors(recv.$class());
+      var found = method_super_lookup(chain, #{@name}, #{@method}, #{@owner});
+      if (found === null) return nil;
+      // Opal.Method.$new from JS: naming the JS locals inside #{} would
+      // parse them as Ruby method calls
+      return Opal.Method.$new(#{@receiver}, found[0], found[1], #{@name});
+    }
   end
 
   def call(*args, &block)
@@ -170,6 +212,17 @@ class ::UnboundMethod
 
   def comments
     `#{@method}.$$comments` || []
+  end
+
+  # As Method#super_method: the next slot above this definition's position
+  # in the @source chain.
+  def super_method
+    %x{
+      var found = method_super_lookup(Opal.ancestors(#{@source}), #{@name}, #{@method}, #{@owner});
+      if (found === null) return nil;
+      // Opal.UnboundMethod.$new from JS (see Method#super_method)
+      return Opal.UnboundMethod.$new(#{@source}, found[0], found[1], #{@name});
+    }
   end
 
   def bind(object)
