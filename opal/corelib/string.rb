@@ -3384,6 +3384,8 @@ class ::String < `String`
     end
 
     `proc.$$source_location = nil`
+    # CRuby's Proc#to_s prints '(&:name)' for Symbol procs, glued to the id
+    `proc.$$desc = '(&:' + #{method_name} + ')'`
 
     proc
   end

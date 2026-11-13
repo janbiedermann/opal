@@ -13,7 +13,8 @@ describe "Ruby string interpolation" do
   it "uses Ruby's to_s rather than JavaScript's toString" do
     # Array.prototype.toString returns "1,2"
     "#{[1, 2]}".should == "[1, 2]"
-    # Function.prototype.toString returns its source code
-    "#{-> {}}".should =~ /\A#<Proc:0x[0-9a-fA-F]+>\z/
+    # Function.prototype.toString returns its source code; CRuby's Proc#to_s
+    # prints '#<Proc:0x<hex> file:line (lambda)>'
+    "#{-> {}}".should =~ /\A#<Proc:0x[0-9a-fA-F]+ .+:\d+ \(lambda\)>\z/
   end
 end

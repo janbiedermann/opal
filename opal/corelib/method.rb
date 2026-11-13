@@ -1,3 +1,4 @@
+# helpers: each_ivar
 # backtick_javascript: true
 
 %x{
@@ -7,10 +8,26 @@
     while (body.$$alias_of) body = body.$$alias_of;
     return body;
   }
+
+  // CRuby's Method/UnboundMethod are C structs: their internals are not
+  // instance variables, so only the user's own ivars are listed (and the
+  // dup/clone copy inherits exactly those through the shared machinery).
+  function method_ivars(self, skip) {
+    var result = [];
+    Opal.each_ivar(self, function (name) {
+      if (name[name.length - 1] === '$') { name = name.slice(0, name.length - 1); }
+      if (!skip.includes(name)) { result.push('@' + name); }
+    });
+    return result;
+  }
 }
 
 class ::Method
   attr_reader :owner, :receiver, :name
+
+  def instance_variables
+    `method_ivars(self, ['receiver', 'owner', 'name', 'method'])`
+  end
 
   def initialize(receiver, owner, method, name)
     @receiver = receiver
@@ -115,6 +132,12 @@ end
 
 class ::UnboundMethod
   attr_reader :source, :owner, :name
+
+  # As Method#instance_variables: the internals are not instance variables
+  # (CRuby's are C struct slots), so only the user's own show.
+  def instance_variables
+    `method_ivars(self, ['source', 'owner', 'name', 'method'])`
+  end
 
   def initialize(source, owner, method, name)
     @source = source

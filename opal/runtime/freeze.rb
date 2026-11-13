@@ -27,6 +27,13 @@ module ::Opal
       // defining it before sealing ensures it can be modified later on
       if (!obj.hasOwnProperty('$$comparable')) { $prop(obj, '$$comparable', null); }
 
+      // a frozen Proc (a JS function) must stay callable: Proc#call writes
+      // $$p on it, and a sealed object rejects NEW properties - so give it
+      // the slot now (undefined behaves exactly like the absent one)
+      if (typeof obj === 'function' && !Object.hasOwn(obj, '$$p')) {
+        obj.$$p = undefined;
+      }
+
       // seal the Object
       Object.seal(obj);
 

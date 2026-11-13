@@ -1095,7 +1095,7 @@ module ::Kernel
     return self if frozen?
 
     %x{
-      if (typeof(self) === "object") {
+      if (typeof(self) === "object" || typeof(self) === "function") {
         $freeze_props(self);
         return $freeze(self);
       }

@@ -749,6 +749,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   Refiling trap: match filter names exactly, not by substring - a
   `Proc#==` substring pattern also matched the `Proc#===` lines and dropped
   filter lines that were still needed.
+- Proc objects are JS functions (corelib/proc.rb): a Proc-subclass instance
+  needs `$$class` stamped AND `Object.setPrototypeOf(copy, klass.$$prototype)`
+  (a function literal's chain reaches Function.prototype = Proc.$$prototype
+  only, so subclass methods like an `initialize_dup` hook are unreachable
+  without it); the wrapper's own `length` is not writable (`Object.define
+  Property`, or curry's `self.length` reads 0); Opal stores ivars as *plain*
+  property names (`alpha`, not `@alpha`) - `Method`/`UnboundMethod#
+  instance_variables` filter their internals (receiver/owner/name/method,
+  +source) because CRuby's are C-struct slots; `Proc#==`/`#hash` are the
+  original body's identity through `$$original_proc` (a dup is `==` to its
+  original); and `freeze` needs two fixes for functions: Kernel#freeze must
+  branch on `typeof(self) === "function"` too, and `Opal.freeze` must
+  pre-declare the `$$p` slot before `Object.seal` - Proc#call writes it, and
+  the strict-mode assignment on a sealed function is a TypeError.
 - Hash#inspect's CRuby 3.4+ form is `{k => v}` (spaces around the
   arrow); `stdlib/pp.rb`'s pp_hash carries the arrow too and ruby/spec's
   "PP.pp correctly prints a Hash" builds its expectation from
