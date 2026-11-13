@@ -35,6 +35,13 @@ module URI
   DEFAULT_PARSER = RFC3986_PARSER
   Ractor.make_shareable(DEFAULT_PARSER) if defined?(Ractor)
 
+  # Opal: CRuby still ships the obsolete RFC2396_Parser/PARSER (uri specs
+  # guard on them by name); that parser is not ported (see the header of
+  # stdlib/uri.rb), so the constants name the 3986 ones. No spec can build
+  # one and get RFC2396 behavior - only the constant lookups are pinned.
+  RFC2396_Parser = RFC3986_Parser
+  RFC2396_PARSER = RFC3986_PARSER
+
   # Set the default parser instance.
   #
   # Opal: the RFC 2396 branch is out, so only the Parser/PARSER constants

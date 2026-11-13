@@ -628,6 +628,16 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   day/hour roll-overs the constructor normalized - re-read the constructed
   date's own `get(UTC)Month/Date`, under the 0..99 two-digit-year guard
   only (a year outside it lands in the century of `abs(year)`).
+- mspec harness deaths report as `An exception occurred during: <context>`
+  names, and a file that dies mid-describe leaks its mocks and hooks into
+  the *later files* of the same process (`Mock.verify_count`, `before
+  :each`, `after :each` names - fix the dying file, not the reported
+  name). stdlib/uri: `library/uri/parser/parse_spec.rb` guards example
+  registration with `URI::DEFAULT_PARSER == URI::RFC2396_Parser` - a
+  NameError here killed the file and contaminated `URI#select`'s MatzRuby
+  example; CRuby 4.0.9 still ships `RFC2396_Parser`/`RFC2396_PARSER`, so
+  the port names them for the 3986 parser. Both guards answer false in
+  CRuby (instance vs class), so no example registers either way.
 - mspec's `raise_error` matcher formats its failure message with `<<`,
   which is `Module#include` on Opal - the harness's own NotImplementedError
   (String#<<) masks the example's real reason; and `SpecEvaluate.desc` is
