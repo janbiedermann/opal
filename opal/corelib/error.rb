@@ -169,6 +169,11 @@ class ::Exception < `Error`
   # uses - and other keywords are ignored.
 
   def detailed_message(highlight: false, **_others)
+    # full_message validates too, but #detailed_message is public API and
+    # CRuby answers the ArgumentError here as well
+    unless `highlight === true || highlight === false || highlight === nil`
+      ::Kernel.raise ::ArgumentError, "expected true or false as highlight: #{highlight.inspect}"
+    end
     highlight = false if highlight.nil?
     bold, bold_underline, reset = highlight ? ["\e[1m", "\e[1;4m", "\e[m"] : ['', '', '']
 
@@ -232,16 +237,28 @@ class ::Exception < `Error`
 
     # the message part is #detailed_message's, so that an exception can
     # override that one method and restyle itself; the keyword arguments that
-    # are not full_message's own travel on to it, #order does not
-    msg = "#{first}: #{detailed_message(**kwargs)}\n"
+    # are not full_message's own travel on to it, #order does not. An exception
+    # without #detailed_message at all (undef'd on its singleton) or one
+    # answering nil gets Exception's default message, and a non-String answer
+    # is String() converted - to_str first, to_s else, as CRuby's does
+    dm = respond_to?(:detailed_message) ? detailed_message(**kwargs) : nil
+    if dm.nil?
+      dm = ::Exception.instance_method(:detailed_message).bind_call(self, **kwargs)
+    elsif `typeof dm !== 'string'`
+      dm = String(dm)
+    end
+    msg = "#{first}: #{dm}\n"
 
     msg += `bt.map((loc) => "\tfrom "+loc+"\n").join("")`
 
     msg += cause.full_message(highlight: highlight) if cause
 
     if order == :bottom
-      msg = msg.split("\n").reverse.join("\n")
-      msg = "#{bold}Traceback#{reset} (most recent call last):\n" + msg
+      # every line keeps its newline, so the last line reads as a line: the
+      # split drops the empty one after the final "\n", the join puts the
+      # separators back and the added one closes the last line
+      msg = "#{bold}Traceback#{reset} (most recent call last):\n" +
+        msg.split("\n").reverse.join("\n") + "\n"
     end
 
     msg

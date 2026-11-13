@@ -49,6 +49,39 @@ module ::Opal
     `Opal.esm['runtime/regexp_transpiler'].transformRegexp(regexp, flags)`
   end
 
+  # Onigmo's pattern validation: answers null for a buildable pattern, or
+  # the RegexpError message ("<detail>: /<pattern>/") for one it rejects.
+  def self.validate_regexp(regexp)
+    `Opal.esm['runtime/regexp_transpiler'].validateRegexp(regexp)`
+  end
+
+  # Builds the engine RegExp for a transformed pattern, as a member of
+  # newtarget's class when one is given (the way Opal's bridged classes
+  # build subclass members). A pattern Onigmo reads but JavaScript's u
+  # mode rejects (an escape of an ordinary letter, a stray "{") retries
+  # without u, which reads those as Onigmo does; anything still
+  # unbuildable answers a Ruby RegexpError instead of a raw JavaScript
+  # SyntaxError.
+  def self.build_engine(pattern, flags, newtarget = undefined)
+    %x{
+      try {
+        return newtarget === undefined || newtarget === nil
+          ? new RegExp(pattern, flags)
+          : Reflect.construct(RegExp, [pattern, flags], newtarget);
+      } catch {
+        var soft = flags.replace('u', '');
+        if (soft !== flags) {
+          try {
+            return newtarget === undefined || newtarget === nil
+              ? new RegExp(pattern, soft)
+              : Reflect.construct(RegExp, [pattern, soft], newtarget);
+          } catch { /* fall through to the RegexpError */ }
+        }
+        #{::Kernel.raise ::RegexpError, `('invalid pattern: /' + pattern + '/')`};
+      }
+    }
+  end
+
   # Removes the whitespace and comments of an extended (x) regular expression.
   # A multi-line pattern needs it before its newlines are escaped: the
   # stripper drops the whitespace characters, and once they read "\n" they are
@@ -132,6 +165,13 @@ module ::Opal
       // reads as an escaped newline the pattern must match. A pattern without
       // x shows its control characters as escapes, so there the escaping comes
       // before the annotation, as it always did.
+      // Onigmo checks the pattern before compiling it; so does the
+      // factory here, on the joined Ruby source (the engine string below
+      // has already been escaped for display).
+      var verr = Opal.validate_regexp(rawParts.join(''));
+      if (verr !== null && verr !== undefined)
+        #{::Kernel.raise ::RegexpError, `verr`};
+
       var source, engine;
       if (flags.includes('x')) {
         source = rawParts.join('');
@@ -145,8 +185,13 @@ module ::Opal
       // flag ships those indices (the annotation below keeps the Ruby
       // flags, so d never shows in inspect or options)
       var output = Opal.transform_regexp(engine, flags);
+      // A \g<call> the expansion pass left in place is a recursive
+      // definition (or a called body holding a \k<backref>): the honest
+      // error, as Onigmo names it
+      if (output[0].indexOf('\\g<') >= 0)
+        #{::Kernel.raise ::RegexpError, `('never ending recursion: /' + rawParts.join('') + '/')`};
       var fl = output[1].indexOf('d') >= 0 ? output[1] : output[1] + 'd';
-      var regexp = new RegExp(output[0], fl);
+      var regexp = Opal.build_engine(output[0], fl);
       if (source != output[0]) regexp.$$source = source
       if (flags != output[1]) regexp.$$options = flags;
       return regexp;

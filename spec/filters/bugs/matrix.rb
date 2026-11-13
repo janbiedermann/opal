@@ -1,3 +1,4 @@
+# NOTE: run npm run format-filters after changing this file
 opal_filter "Matrix" do
   fails "Matrix#/ returns the result of dividing self by a Bignum" # Opal Integer#/ answers Float (JS division); the floor-Integer family stays filtered in corelib numeric specs too
   fails "Matrix#/ returns the result of dividing self by a Fixnum" # same corelib gap: 1 / 2 answers 0.5, so elementwise e / other cannot answer CRuby's floor 0

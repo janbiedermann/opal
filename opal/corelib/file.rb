@@ -11,9 +11,26 @@ class ::File < ::IO
       if (io.closed === "write" || io.closed === "both" ) #{raise IOError, 'not opened for writing'};
     }
 
-    function coerce_to_path(path) {
+    function coerce_to_path(path, nul_msg, check_enc) {
       if ($truthy(#{`path`.respond_to?(:to_path)})) path = path.$to_path();
-      return $coerce_to_or_raise(path, Opal.String, "to_str");
+      path = $coerce_to_or_raise(path, Opal.String, "to_str");
+      // CRuby's rb_get_path checks every coerced path before use: an
+      // embedded NUL raises ArgumentError, and an ASCII-incompatible
+      // encoding a CompatibilityError naming the encoding and inspecting
+      // the path (the check reaches the exist?-family and the #to_path
+      // result too). File.join coerces its pieces without the path
+      // checks: its NUL wording differs and it joins ASCII-incompatible
+      // pieces (it checks their mutual compatibility instead).
+      if (path.valueOf().includes('\0')) {
+        #{raise ::ArgumentError, `nul_msg == null ? 'path name contains null byte' : nul_msg`};
+      }
+      if (check_enc !== false) {
+        var enc = path.$encoding();
+        if (enc !== nil && enc != null && !enc['$ascii_compatible?']()) {
+          #{raise ::Encoding::CompatibilityError, `('path name must be ASCII-compatible (' + enc.$name() + '): ' + path.$inspect())`};
+        }
+      }
+      return path;
     }
 
     // Return a RegExp compatible char class
@@ -1123,8 +1140,7 @@ class ::File < ::IO
         let enc = nil, sep = #{SEPARATOR};
         paths = paths.$flatten();
         for (let i = 0; i < paths.length; i++) {
-          let path = coerce_to_path(paths[i]);
-          if (path.indexOf('\x00') !== -1) $raise(Opal.ArgumentError, 'string contains null byte');
+          let path = coerce_to_path(paths[i], 'string contains null byte', false);
           if (enc === nil) enc = path.encoding;
           if (#{ALT_SEPARATOR} !== nil) { // Windows
             if (sep === #{SEPARATOR} && path.indexOf(#{ALT_SEPARATOR}) !== -1) {

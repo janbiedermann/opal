@@ -1,4 +1,4 @@
-# helpers: coerce_to, coerce_to_or_raise, prop, freeze, annotate_regexp, escape_metacharacters, str
+# helpers: coerce_to, coerce_to_or_raise, prop, freeze, annotate_regexp, escape_metacharacters, str, gvars, deny_frozen_access
 # backtick_javascript: true
 # use_strict: true
 
@@ -146,54 +146,174 @@ class ::Regexp < `RegExp`
           if (converted.$$is_regexp) {
             return converted;
           }
-          #{::Kernel.raise ::TypeError, "can't convert #{`object`.class} to Regexp (#{`object`.class}#to_regexp gives #{`converted`.class})"}
+          #{::Kernel.raise ::TypeError, "can't convert #{`object`.class} into Regexp (#{`object`.class}#to_regexp gives #{`converted`.class})"}
         }
         return nil;
       }
     end
 
+    # The pattern String's encoding for the shown source: US-ASCII for a
+    # 7-bit pattern, else the input's own encoding. Lazy because the
+    # factory runs during boot (runtime/regexp_anchors builds one) before
+    # the Encoding class lands.
+    def regexp_source_encoding(str)
+      if str.ascii_only?
+        ::Object.const_defined?(:Encoding) ? ::Encoding::US_ASCII : nil
+      else
+        str.encoding
+      end
+    rescue NameError
+      nil
+    end
+
     def new(regexp, options = undefined)
       %x{
+        // CRuby's option model: nil/false/absent means no flags, an
+        // Integer is the bit flags, a String is a set of i/m/x letters
+        // (an unknown one is the ArgumentError), true is ignorecase, and
+        // any other truthy object reads as true with the verbose-mode
+        // warning - its #to_int is never called. Then the pattern runs
+        // through Onigmo's validation, and the engine pattern is built as
+        // a member of the receiving class so subclasses work, with
+        // #initialize running down the class chain as CRuby's new does.
+        var shown, engine, eflags, ropts;
+
         if (regexp.$$is_regexp) {
+          if (options !== undefined && options !== nil)
+            Opal.Kernel.$warn('flags ignored');
           // copy the engine pattern with d added, the way the factories
           // build them, so its exec results carry group indices
-          var cf = regexp.flags.indexOf('d') >= 0 ? regexp.flags : regexp.flags + 'd';
-          return $annotate_regexp(new RegExp(regexp.source, cf), regexp.$$source, regexp.$$options);
+          eflags = regexp.flags.indexOf('d') >= 0 ? regexp.flags : regexp.flags + 'd';
+          shown = regexp.$$source != null ? regexp.$$source : regexp.source;
+          ropts = regexp.$$options != null ? regexp.$$options : '';
+          engine = regexp.source;
+        } else {
+          regexp = Opal.coerce_to_or_raise(regexp, Opal.String, 'to_str');
+          var src = String(regexp);
+
+          if (src[src.length - 1] === '\\' && src[src.length - 2] !== '\\') {
+            #{::Kernel.raise ::RegexpError, `('too short escape sequence: /' + src + '/')`}
+          }
+
+          var verr = Opal.validate_regexp(src);
+          if (verr !== null && verr !== undefined)
+            #{::Kernel.raise ::RegexpError, `verr`};
+
+          if (options === undefined || options === nil || options === false) {
+            ropts = ''; eflags = 'u';
+          }
+          else if (options.$$is_number) {
+            ropts = ''; eflags = 'u';
+            if ((#{IGNORECASE} & options) !== 0) { ropts += 'i'; eflags += 'i'; }
+            if ((#{MULTILINE}  & options) !== 0) { ropts += 'm'; eflags += 'm'; }
+            if ((#{EXTENDED}   & options) !== 0) { ropts += 'x'; eflags += 'x'; }
+          }
+          else if (options === true) {
+            ropts = 'i'; eflags = 'ui';
+          }
+          else if (options.$$is_string) {
+            ropts = ''; eflags = 'u';
+            var letters = String(options);
+            for (var li = 0; li < letters.length; li++) {
+              var letter = letters[li];
+              if ('imx'.indexOf(letter) === -1)
+                #{::Kernel.raise ::ArgumentError, `('unknown regexp option: ' + letters)`};
+              if (ropts.indexOf(letter) === -1) ropts += letter;
+            }
+            eflags += ropts;
+          }
+          else {
+            // any other truthy object is read as true for ignorecase,
+            // with CRuby's verbose-mode warning naming the object
+            var verb = $gvars.VERBOSE;
+            if (verb !== undefined && verb !== nil && verb !== false)
+              Opal.Kernel.$warn('expected true or false as ignorecase: ' + Opal.$inspect(options));
+            ropts = 'i'; eflags = 'ui';
+          }
+
+          var result = Opal.transform_regexp(src, eflags);
+          engine = result[0];
+          eflags = result[1];
+          // A \g<call> the expansion pass left in place is a recursive
+          // definition (or a called body holding a \k<backref>): Onigmo
+          // calls the first one a never ending recursion, and JavaScript
+          // would only read \g as a plain letter
+          if (engine.indexOf('\\g<') >= 0)
+            #{::Kernel.raise ::RegexpError, `('never ending recursion: /' + src + '/')`};
+          if (eflags.indexOf('d') < 0) eflags += 'd';
+
+          // keep the pattern's encoding on the shown source, as CRuby's
+          // Regexp carries the encoding of its pattern string
+          var enc = #{::Regexp.regexp_source_encoding(regexp)};
+          shown = $str($escape_metacharacters(src), enc);
         }
 
-        regexp = Opal.coerce_to_or_raise(regexp, Opal.String, "to_str");
+        var re = Opal.build_engine(engine, eflags, self.$$constructor || self);
 
-        if (regexp[regexp.length - 1] === '\\' && regexp[regexp.length - 2] !== '\\') {
-          #{::Kernel.raise ::RegexpError, "too short escape sequence: /#{regexp}/"}
-        }
+        $prop(re, '$$source', shown);
+        $prop(re, '$$options', ropts);
 
-        if (options === undefined || #{!options}) {
-          options = 'u';
-        }
-        else if (options.$$is_number) {
-          var temp = 'u';
-          if (#{IGNORECASE} & options) { temp += 'i'; }
-          if (#{MULTILINE}  & options) { temp += 'm'; }
-          if (#{EXTENDED}   & options) { temp += 'x'; }
-          options = temp;
-        }
-        else if (!options.$$is_string) {
-          options = 'iu';
+        // new runs #initialize down the class chain, as CRuby's does -
+        // the base initialize steps aside here (the engine pattern above
+        // is already built) while a subclass' initialize gets its args
+        re.$$initializing = true;
+        try {
+          var init = re['$initialize'];
+          if (init !== undefined && !init.$$stub)
+            init.apply(re, arguments);
+        } finally {
+          re.$$initializing = undefined;
         }
 
-        var result = Opal.transform_regexp(regexp, options);
-        // MatchData wants group indices: the engine pattern carries d,
-        // the shown options below stay Ruby's
-        var eflags = result[1].indexOf('d') >= 0 ? result[1] : result[1] + 'd';
-        // keep the pattern's encoding on the shown source, as CRuby's
-        // Regexp carries the encoding of its pattern string
-        var shown = $str($escape_metacharacters(regexp), regexp['$encoding']());
-        return Opal.annotate_regexp(new RegExp(result[0], eflags), shown, options);
+        return re;
       }
     end
 
     alias compile new
     alias quote escape
+  end
+
+  # CRuby's Regexp#initialize: the pattern slots are JavaScript
+  # construction-time internals Opal cannot refill, so the factory above
+  # builds the engine pattern and this method only guards re-entry: a
+  # frozen receiver is the FrozenError, an initialized one the TypeError.
+  # An allocate'd Regexp stays uninitialized (every pattern method answers
+  # 'uninitialized Regexp' there, as has always been Opal's shape).
+  def initialize(source = '', options = 0)
+    %x{
+      $deny_frozen_access(self);
+
+      if (self.$$initializing) {
+        // the factory's call, and the super a subclass' initialize
+        // reaches on its way to its own work
+        return nil;
+      }
+
+      if (self.uninitialized === undefined || self.uninitialized === false) {
+        #{::Kernel.raise ::TypeError, 'already initialized regexp'}
+      }
+
+      nil
+    }
+  end
+
+  # CRuby's Regexp carries the encoding of its pattern: US-ASCII for a
+  # pattern of only 7-bit characters, UTF-8 once \u escapes or literal
+  # non-ASCII characters appear, else the source's own encoding.
+  def encoding
+    %x{
+      var src = #{source()},
+          text = String(src);
+
+      if (/[^\x00-\x7f]/.test(text)) {
+        var enc = typeof src.$encoding === 'function' ? src.$encoding() : nil;
+        if (enc === nil || enc === undefined) return #{::Encoding::UTF_8};
+        if (enc === #{::Encoding::US_ASCII}) return #{::Encoding::UTF_8};
+        return enc;
+      }
+      if (/\\u\{?[0-9a-fA-F]/.test(text)) return #{::Encoding::UTF_8};
+      return #{::Encoding::US_ASCII};
+    }
   end
 
   def ==(other)

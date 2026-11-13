@@ -7,6 +7,7 @@ const REGEXP_EQUIVALENTS = new Map(Object.entries({
   "\\h": "[\\dA-Fa-f]",
   "\\H": "[^\\dA-Fa-f]",
   "\\e": "\\x1b",
+  "\\a": "\\x07",
 
   // Invalid cases in JS Unicode mode
   "\\_": "_",
@@ -468,6 +469,231 @@ export function stripExtended(regexp) {
   return out;
 }
 
+// Validates a Ruby pattern the way Onigmo does before compiling, answering
+// null or the RegexpError message ("<detail>: /<pattern>/"). The factory
+// paths (Regexp.new/compile, interpolated literals through Opal.regexp)
+// call this so a broken pattern answers a Ruby RegexpError instead of a raw
+// JavaScript SyntaxError. It checks the escape forms Onigmo rejects, the
+// parenthesis stack, an unterminated character class, and a quantifier with
+// no target; Onigmo's looser cases (an escape of an ordinary letter, a
+// stray "{") pass through and the engine builder deals with them.
+export function validateRegexp(pattern) {
+  const length = pattern.length;
+  let i = 0;
+  // where a quantifier (*, +, ?, {n,m}) finds no target to repeat
+  let expectTarget = true;
+  const groups = [];
+  let inCharClass = false;
+
+  const fail = (detail) => detail + ": /" + pattern + "/";
+
+  while (i < length) {
+    const c = pattern[i];
+
+    if (inCharClass) {
+      if (c === "\\") {
+        if (i + 1 >= length) return fail("too short escape sequence");
+        // the escape forms are checked by the main pass when the class ends;
+        // inside a class Onigmo relaxes most of them, but \x and \u still
+        // parse their digits, so run those two here too
+        const e = pattern[i + 1];
+        if (e === "x") {
+          const msg = checkHexEscape(pattern, i + 2);
+          if (msg !== null) return fail(msg);
+          i = skipHexEscape(pattern, i + 2);
+          continue;
+        } else if (e === "u") {
+          const msg = checkUnicodeEscape(pattern, i + 2);
+          if (msg !== null) return fail(msg);
+          i = skipUnicodeEscape(pattern, i + 2);
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+      if (c === "]") {
+        // "[]" at the class start is a literal ']' (except when the class
+        // is only "[]", which Onigmo rejects; the trailing-bracket scan
+        // below then simply ends the class, matching Onigmo for [x]] too)
+        if (i > classStart + 1) {
+          inCharClass = false;
+          expectTarget = false;
+        }
+        i++;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    if (c === "\\") {
+      if (i + 1 >= length) return fail("too short escape sequence");
+      const e = pattern[i + 1];
+      if (e === "x") {
+        const msg = checkHexEscape(pattern, i + 2);
+        if (msg !== null) return fail(msg);
+        i = skipHexEscape(pattern, i + 2);
+        expectTarget = false;
+        continue;
+      } else if (e === "u") {
+        const msg = checkUnicodeEscape(pattern, i + 2);
+        if (msg !== null) return fail(msg);
+        i = skipUnicodeEscape(pattern, i + 2);
+        expectTarget = false;
+        continue;
+      }
+      i += 2;
+      expectTarget = false;
+      continue;
+    }
+
+    if (c === "[") {
+      inCharClass = true;
+      var classStart = i; // eslint-disable-line no-var
+      i++;
+      continue;
+    }
+
+    if (c === "(") {
+      groups.push(i);
+      i++;
+      expectTarget = true;
+      continue;
+    }
+
+    if (c === ")") {
+      if (groups.length === 0) return fail("unmatched close parenthesis");
+      groups.pop();
+      i++;
+      expectTarget = false;
+      continue;
+    }
+
+    if (c === "|") {
+      i++;
+      expectTarget = true;
+      continue;
+    }
+
+    if (c === "*" || c === "+" || c === "?") {
+      // (?X groups open with "(?" - the flag letters or the name are not
+      // quantifier positions, and an empty (?| alternation keeps expecting
+      if (expectTarget && !insideGroupOpen(pattern, i))
+        return fail("target of repeat operator is not specified");
+      i++;
+      expectTarget = false;
+      continue;
+    }
+
+    if (c === "{") {
+      const quant = /^(?:\{\d+(?:,\d*)?\}|\{,\d+\})/.exec(pattern.slice(i));
+      if (quant) {
+        if (expectTarget) return fail("target of repeat operator is not specified");
+        i += quant[0].length;
+        continue;
+      }
+      // a "{" that forms no quantifier is a literal in Onigmo
+      i++;
+      expectTarget = false;
+      continue;
+    }
+
+    i++;
+    expectTarget = false;
+  }
+
+  if (inCharClass) return fail("premature end of char-class");
+  if (groups.length > 0) return fail("end pattern with unmatched parenthesis");
+  return null;
+}
+
+// True when a "?"/"+" at position i is part of a group opening "(?" rather
+// than a quantifier: the only such spot is a "?" right after a "(".
+function insideGroupOpen(pattern, i) {
+  return i > 0 && pattern[i - 1] === "(";
+}
+
+// \x: either {hex+} or exactly two hex digits. Answers null or the detail.
+function checkHexEscape(pattern, at) {
+  if (pattern[at] === "{") {
+    let j = at + 1;
+    while (j < pattern.length && /[0-9a-fA-F]/.test(pattern[j])) j++;
+    const digits = j - (at + 1);
+    if (pattern[j] !== "}" || digits < 1 || digits > 8)
+      return "invalid hex escape";
+    return null;
+  }
+  if (!/^[0-9a-fA-F]{2}$/.test(pattern.substr(at, 2)))
+    return "invalid hex escape";
+  return null;
+}
+
+function skipHexEscape(pattern, at) {
+  if (pattern[at] === "{") {
+    let j = at + 1;
+    while (j < pattern.length && pattern[j] !== "}") j++;
+    return j + 1;
+  }
+  return at + 2;
+}
+
+// \u: either a {list} of space separated hex codepoints, or exactly four
+// hex digits. Answers null or the detail.
+function checkUnicodeEscape(pattern, at) {
+  if (pattern[at] === "{") {
+    let j = at + 1;
+    if (pattern[j] === "}") return "invalid Unicode list";
+    let sawCode = false;
+    while (j < pattern.length && pattern[j] !== "}") {
+      let digits = 0;
+      while (j < pattern.length && /[0-9a-fA-F]/.test(pattern[j])) {
+        digits++;
+        j++;
+      }
+      if (digits === 0) return "invalid Unicode list";
+      if (digits > 6 || parseInt(pattern.substr(j - digits, digits), 16) > 0x10ffff)
+        return "invalid Unicode range";
+      sawCode = true;
+      // Onigmo separates the list entries with spaces only: a comma reads
+      // as a non hexadecimal digit
+      if (pattern[j] === " ") {
+        j++;
+        if (pattern[j] === "}") return "invalid Unicode list";
+      }
+    }
+    if (pattern[j] !== "}" || !sawCode) return "invalid Unicode list";
+    return null;
+  }
+  if (!/^[0-9a-fA-F]{4}$/.test(pattern.substr(at, 4)))
+    return "invalid Unicode escape";
+  return null;
+}
+
+function skipUnicodeEscape(pattern, at) {
+  if (pattern[at] === "{") {
+    let j = at + 1;
+    while (j < pattern.length && pattern[j] !== "}") j++;
+    return j + 1;
+  }
+  return at + 4;
+}
+
+// Letter escapes JavaScript's u flag rejects and Onigmo reads as the plain
+// letter (\N, \y, \V, \i, ...): drop the backslash so both engines match
+// the letter. \N{U+...} is a unicode-name escape JavaScript accepts, so an
+// escape followed by "{" stays. The letters Onigmo defines with a special
+// reading (\A \e \h \R \p ... and the JavaScript-native \b \d \s \w \k \g
+// \c \x \u ...) are kept for the equivalents maps and the engine.
+const KEPT_LETTER_ESCAPES = new Set(
+  "bBdDsSwWcxunrtvfhkpgPAZGzHRea".split("")
+);
+
+function fixLetterEscapes(regexp) {
+  return regexp.replace(/(?<!\\)((?:\\\\)*)\\([A-Za-z])(?!\{)/g, (all, pairs, letter) =>
+    KEPT_LETTER_ESCAPES.has(letter) ? all : pairs + letter
+  );
+}
+
 // Returns [jsRegexpSource, jsFlags].
 export function transformRegexp(originalRegexp, flags) {
   flags = flags || "";
@@ -491,6 +717,7 @@ export function transformRegexp(originalRegexp, flags) {
   // the \g<name> subexpression calls.
   originalRegexp = expandSubexpressions(renameDuplicateGroups(renameGroupNames(fixOctalEscapes(originalRegexp))));
   originalRegexp = fixUnicodeProperties(fixHexEscapes(originalRegexp));
+  originalRegexp = fixLetterEscapes(originalRegexp);
 
   // First step - easy replacements
   const regexp = transformByReAndHash(originalRegexp, ESCAPES_REGEXP, REGEXP_EQUIVALENTS);
