@@ -72,7 +72,7 @@ class ::Method
   end
 
   def source_location
-    `#{@method}.$$source_location` || ['(eval)', 0]
+    `#{@method}.$$source_location` || nil
   end
 
   # The name of the method definition this body came from. Aliases and
@@ -154,6 +154,12 @@ class ::Method
       proc.$$is_lambda = true;
       proc.$$arity = #{@method}.$$arity == null ? #{@method}.length : #{@method}.$$arity;
       proc.$$parameters = #{@method}.$$parameters;
+      // CRuby's Proc#source_location answers the method's own location -
+      // but nil for C-implemented core methods. Opal's corelib/runtime
+      // carries those methods in Ruby, tagged '<internal:...>'; treat that
+      // tag as the builtin marker and skip it, exactly as CRuby's nil does.
+      var msl = #{@method}.$$source_location;
+      if (msl && !/^</.test(String(msl[0]))) proc.$$source_location = msl;
       return proc;
     }
   end
@@ -162,7 +168,7 @@ class ::Method
     # CRuby 4 marks the definition-site name in parentheses right after
     # the looked-up name, but only when the two differ
     annotation = @name == original_name ? '' : "(#{original_name})"
-    "#<#{self.class}: #{@receiver.class}##{@name}#{annotation} (defined in #{@owner} in #{source_location.join(':')})>"
+    "#<#{self.class}: #{@receiver.class}##{@name}#{annotation} (defined in #{@owner} in #{(source_location || ['(unknown)', 0]).join(':')})>"
   end
 
   # CRuby aliases to_s to this format.
@@ -198,7 +204,7 @@ class ::UnboundMethod
   end
 
   def source_location
-    `#{@method}.$$source_location` || ['(eval)', 0]
+    `#{@method}.$$source_location` || nil
   end
 
   # As Method#original_name: the definition-site name of the body this
@@ -265,7 +271,7 @@ class ::UnboundMethod
     # As Method#inspect: the definition-site name in parentheses when it
     # differs from the looked-up one.
     annotation = @name == original_name ? '' : "(#{original_name})"
-    "#<#{self.class}: #{@source}##{@name}#{annotation} (defined in #{@owner} in #{source_location.join(':')})>"
+    "#<#{self.class}: #{@source}##{@name}#{annotation} (defined in #{@owner} in #{(source_location || ['(unknown)', 0]).join(':')})>"
   end
 
   # CRuby aliases to_s to this format.

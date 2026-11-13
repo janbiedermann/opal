@@ -775,6 +775,23 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `[]` send), and naming a body-local JS var inside `#{}` parses as a Ruby
   call - build the Method/UnboundMethod through `Opal.Method.$new(...)` in
   the JS body instead.
+- `source_location` stamps (def.mjs, `--enable-source-location`): the file
+  part is the compiler's `file` - the requirable name, the same string as
+  `__FILE__` - for defs AND blocks (the iter path stamps blockopts too). Do
+  NOT root it with the Builder's `absolute_path`: CRuby stamps are the
+  load-name string, and ruby/spec's Proc#to_s and Proc-same-line pins spell
+  the file as the relative require name (their regexes absorb only the
+  address token), while Method/UnboundMethod/Proc "sets the first value"
+  expect `File.realpath` of a require_relative'd fixture - CRuby's load of
+  it IS absolute; that spelling gap stays filtered (3 lines) rather than
+  splitting the stamp from `__FILE__`. `__OPAL_COMPILER_CONFIG__` carries
+  `arity_check` + `enable_source_location` so a def inside eval is stamped
+  like any other; Kernel#eval (opal-parser) pads the string with
+  `"\n" * (line - 1)` because the compiler takes no line offset. Method/UM
+  `source_location` has NO `['(eval)', 0]` fallback (the respond_to_missing?
+  -generated Methods answer nil); `Method#to_proc` copies the method's stamp
+  but skips the `<internal:`/`<js:` tag - Opal's corelib is CRuby's C
+  builtin analogue and answers nil there.
 - Hash#inspect's CRuby 3.4+ form is `{k => v}` (spaces around the
   arrow); `stdlib/pp.rb`'s pp_hash carries the arrow too and ruby/spec's
   "PP.pp correctly prints a Hash" builds its expectation from
