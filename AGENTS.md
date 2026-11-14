@@ -700,17 +700,43 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   ivars in x-strings as their plain JS properties (`self.message`), not
   `self["@message"]`. A stale `~/.cache/opal-js` entry served an old
   corelib through a drill rebuild once: wipe it before chasing ghosts.
-- Opal's backtrace frame strings differ from CRuby's in three ways, and the
-  whole frame-format family hangs on them (`Kernel#caller`'s offset/at_exit
-  examples, `Exception#backtrace` shapes, `Kernel#warn uplevel:`,
-  TracePoint#path): (a) they carry a column - V8 answers
-  `file:line:col:in \`name'`, so two call sites on one line never compare
-  equal and any spec pinning `file:line:in` fails; (b) the name is the bare
-  jsid (`\`tap'`) where CRuby 4 writes `in 'Kernel#tap'`, and the compiled
-  dispatch frames (`send2`, `instance_exec`, `yieldX`) sit in the list where
-  CRuby elides its own, so any positional index into a backtrace lands
-  somewhere else; (c) `Kernel#caller` drops `<internal:runtime/*>` frames
-  only. CRuby's `caller` counts start/length over the *visible* list, so it
+- Backtrace frames (the `Exception#backtrace`/`caller`/`warn uplevel:`/
+  TracePoint#path family, the shape-critical seam): Ruby frames are
+  `path:line:in 'label'` - no column, single quotes - built by
+  `correct_backtrace` (corelib/error.rb), which also parses the
+  source-map-support rendering drill installs (under exe/drill every
+  `.stack` read arrives pre-formatted as `  from file:line:col:in \`name'`,
+  source-mapped - those Ruby-ish stderr frames ARE that rendering, not
+  Ruby frames). It drops `<internal:runtime/*` + the legacy
+  corelib/runtime.rb + the Kernel#raise/fail/caller/caller_locations def
+  frames, and qualifies plain corelib method names through the
+  `OPAL_BT_CORELIB_CLASS` map (`Array#each`); block/dispatch functions
+  (`$$17`, `yieldX`, `send2`) keep the JS name - compiled-function naming
+  for CRuby's `block (2 levels) in Object#m` labels is the residue that
+  keeps the two language `does not introduce extra backtrace entries`
+  names and caller's offset/at_exit/public_send names filtered, and any
+  positional index into a backtrace still lands on the dispatch-frame
+  list. Exceptions carry NO backtrace until raised: Kernel#raise stamps
+  `$$bt_live` (copied by `copy_instance_variables`, so dup/clone answer
+  the raise's trace), and `backtrace`/`backtrace_locations` fill lazily
+  from `exception.stack`. CRuby's two slots stay separate: a String
+  `set_backtrace` leaves `backtrace_locations` nil, a Locations array
+  fills both (converted into a COPY - CRuby never rewrites the caller's
+  array), and both slots reset with JS `delete` - an Exception's ivars
+  reach `Marshal.dump`, and CRuby's stream has no `@backtrace_locations`
+  key for nil (assigning nil added a junk ivar and broke the Exception
+  dump specs). `Exception#==` is class+message+backtrace (nil==nil makes
+  the no-backtrace examples hold). `caller` cuts its own def frame and
+  its splat-dispatch helpers from the RAW stack lines (everything up to
+  the first line labelled `caller`) - the mis-mapped helper frame arrives
+  as `kernel.rb:<def line>:in 'send2'` under drill, so name-based hiding
+  cannot catch it, and `start` must count over CRuby's visible list
+  (caller(0) answers the frame that called caller). Trap that cost a
+  cycle: a bare `raise` outside a rescue re-threw `$!` even when
+  popped-empty JS **undefined** (not Opal nil) and died in
+  `$uncaught_exception` as `Cannot read properties of undefined (reading
+  'toString')` - guard `exception != null && exception !== nil`.
+  CRuby's `caller` counts start/length over the *visible* list, so it
   builds the filtered list first - and then a start past the end answers NIL
   (exactly at it []), which consumers must guard: `Kernel#warn(uplevel:)`
   prepends nothing, `caller_locations` forwards nil (it also adds its own
