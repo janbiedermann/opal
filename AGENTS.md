@@ -843,6 +843,59 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   var need backticks (`"#{`elem`} out of range"`), and a multiline %x{}
   cannot be an if/elsif branch's value - read values back with
   single-expression backticks instead.
+- Enumerable/Lazy value packing (the `spec/ruby/core/{enumerable,enumerator}`
+  family close): CRuby's Enumerable consumers take each source yield as ONE
+  entry - `Opal.enum_entry(args)` (zero yields -> nil, one -> itself,
+  several -> Array copy) at every Enumerable iterator boundary,
+  `lazy_pack_values` at every Lazy stage's yield. Exceptions forward the
+  yields raw: map/collect, collect_concat, count-with-a-block, and
+  take_while/drop_while tests (a zero-value yield reaches those as one nil
+  through `lazy_raw_values`), while select/reject/uniq/chunk/grep/zip stage
+  values pass PACKED to their blocks. Enumerable's no-block
+  each/first/to_a-style walks pack; `Enumerator#each` itself keeps
+  block-arity semantics (ruby/spec's :enum_each family).
+- `Regexp#===` records `$~`/`$1` (match or nil; a non-string without to_str
+  clears $~ too): `case arch when /re/` bodies read `$1`, and
+  `stdlib/rubygems/platform.rb` boots on exactly that - a non-recording
+  `===` kills exe/ruby and exe/gem at boot, and drill probes never see it
+  because the bundles boot corelib compiled *into* the bundle (rebuild
+  `node tasks/{ruby,gem,drill}.mjs` after corelib edits before spawning
+  exes). CRuby's grep/grep_v split: with a block the Regexp match is
+  recorded (nil for a failure and for a non-string element), WITHOUT a
+  block the walk must not touch `$~` - so grep matches Regexp patterns
+  through `exec` directly, never through the (recording) `===`. Lazy
+  grep/grep_v record in both shapes. `Enumerable#count(pattern)` compares
+  with `==`, not `===`.
+- Enumerator::Lazy stage state lives on the stage Lazy itself: `$$reset_walk`
+  (run by the generator body at the top of every walk) and `$$flush_w`
+  (run by `lazy_end_of_walk` only when the source ended on its own - a
+  take/first StopLazyError stop drops the pending buffered group). `take`
+  raises StopLazyError *after* handing the last value over; `take(0)` wraps
+  `Enumerator.for([], :each)`. `Lazy#to_enum(:m)` wraps a `Dispatcher` that
+  sends the stage method and walks a returned stage with `{ nil }`
+  (reproduces CRuby's to_enum(:map) identity / to_enum(:select) all /
+  to_enum(:take,1) empty). `Lazy#each(*args, &block)` answers self with a
+  block; `peek_values` pulls `take(cursor+1).force` because Opal's
+  Enumerator#peek_values materializes the whole walk.
+- The Delegator `equal?/==` recursion (why "SimpleDelegator can be
+  marshalled" and the `Delegator#==/!=` names stay filtered): corelib
+  aliases `String#equal?` to `===` (primitive Strings carry no object
+  identity), so `Delegator#=='s `obj.equal?(self)` takes `String#=='s
+  to_str back-comparison through the delegator and the pair recurses to a
+  JS stack overflow. Replacing the alias with a JS-identity
+  `` def equal?(other); `self === other`; end `` fixes delegate+marshal but
+  FAILS two `spec/ruby/core/method` names ("returns true if the two core
+  methods are aliases", "Method#receiver returns the receiver"): their
+  `receiver.equal?` compares *boxed* String literals, which the old alias
+  answered true by value - the identity model gap again. Filter it, do not
+  fix it through equal?.
+- The `exe/drill` bundle embeds the *Ruby sources* of opal/ and stdlib/ as
+  `globalThis.OPAL_DRILL_SOURCES`, a gzip->base64 JSON map keyed by
+  `opal/corelib/...` paths. If a bisect or checkout accident reverts an
+  uncommitted file, a drill exe built *after* the edits restores it exactly:
+  match the constant in the exe, `zlib.gunzipSync`, `JSON.parse`, write the
+  entries back. (Plain `git checkout HEAD -- <file>` destroys uncommitted
+  work with no git object to recover from - back files up under tmp/ first.)
 - Hash#inspect's CRuby 3.4+ form is `{k => v}` (spaces around the
   arrow); `stdlib/pp.rb`'s pp_hash carries the arrow too and ruby/spec's
   "PP.pp correctly prints a Hash" builds its expectation from
