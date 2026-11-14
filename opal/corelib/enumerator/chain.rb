@@ -42,6 +42,9 @@ class ::Enumerator
     end
 
     def inspect
+      # Enumerator::Chain.allocate answers the uninitialized form
+      return "#<Enumerator::Chain: uninitialized>" unless @enums
+
       "#<Enumerator::Chain: #{@enums.inspect}>"
     end
   end

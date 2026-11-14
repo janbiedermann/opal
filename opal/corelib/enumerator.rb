@@ -82,33 +82,45 @@ class ::Enumerator
   def initialize(*, &block)
     `$deny_frozen_access(self)`
 
-    @cursor = 0
-    if block
-      @object = Generator.new(&block)
-      @method = :each
-      @args   = []
-      @size   = `arguments[0] || nil`
-
-      if @size && !@size.respond_to?(:call)
-        @size = `$coerce_to(#{@size}, Opal.Integer, 'to_int')`
-      end
-    else
-      @object = `arguments[0]`
-      @method = `arguments[1] || "each"`
-      @args   = `$slice(arguments, 2)`
-      @size   = nil
+    unless block
+      # Ruby 4.0 removed the constructor without a block (the delegating
+      # form is built by Enumerator.for / Kernel#to_enum instead)
+      ::Kernel.raise ::ArgumentError, 'tried to create Proc object without a block'
     end
+
+    @cursor = 0
+    @object = Generator.new(&block)
+    @method = :each
+    @args   = []
+    @size   = `arguments.length > 0 ? arguments[0] : nil`
+
+    # a callable size stays as-is, Infinity stays (CRuby does not run
+    # to_int over it), anything else is coerced to an Integer
+    if `self.size !== nil && self.size !== undefined && self.size !== Infinity` && !@size.respond_to?(:call)
+      @size = `$coerce_to(#{@size}, Opal.Integer, 'to_int')`
+    end
+
+    self
   end
 
   def each(*args, &block)
     %x{
-      if (block === nil && args.length === 0) return self;
-
       // @args + args, but args is already a fresh array when @args is empty
       if (self.args.length !== 0) args = [...self.args, ...args];
 
       if (block === nil) {
-        return $send(self.$class(), 'new', [self.object, self.method, ...args]);
+        // no new arguments: the enumerator answers itself; with new
+        // arguments CRuby builds a fresh one (through allocate - the
+        // Ruby 4.0 constructor always needs a block), sized nil
+        if (args.length === self.args.length) return self;
+
+        var obj = self.$class().$allocate();
+        obj.object = self.object;
+        obj.method = self.method;
+        obj.args   = args;
+        obj.cursor = 0;
+        obj.size   = nil;
+        return obj;
       }
 
       return $send(self.object, self.method, args, block);
@@ -152,8 +164,20 @@ class ::Enumerator
   def each_with_index(&block)
     return enum_for(:each_with_index) { size } unless block_given?
 
-    super
-    @object
+    # CRuby walks through Enumerator#each, which re-dispatches the source
+    # method with the wrapper block, and answers THAT call's result
+    # (select.each_with_index { true } answers the selected Array); the
+    # wrapper takes each yield as one entry (multi-value yields pack).
+    %x{
+      var index = 0;
+
+      function ewi_wrapper() {
+        index++;
+        return block(Opal.enum_entry(arguments), index - 1);
+      }
+
+      return $send(self, 'each', [], ewi_wrapper);
+    }
   end
 
   def rewind
@@ -166,7 +190,8 @@ class ::Enumerator
     %x{
       if (self.values === undefined || self.values === nil) {
         // @values ||= map { |*i| i }, with the block as a JS function so the
-        // walk doesn't pay a Ruby block call per element
+        // walk doesn't pay a Ruby block call per element (the JS function
+        // sees the raw yielded values, as next_values needs them)
         const values = [];
         self.$each.$$p = function () { values.push(Array.prototype.slice.call(arguments)); };
         self.$each();
@@ -182,7 +207,7 @@ class ::Enumerator
   def peek
     %x{
       const values = self.$peek_values();
-      return (values.length <= 1 ? values[0] : values);
+      return values.length === 0 ? nil : (values.length === 1 ? values[0] : values);
     }
   end
 
@@ -197,7 +222,7 @@ class ::Enumerator
   def next
     %x{
       const values = self.$next_values();
-      return (values.length <= 1 ? values[0] : values);
+      return values.length === 0 ? nil : (values.length === 1 ? values[0] : values);
     }
   end
 
@@ -210,6 +235,10 @@ class ::Enumerator
   end
 
   def inspect
+    # an Enumerator.allocate has had no slots set yet (CRuby answers
+    # "uninitialized"; undefined ivars are falsy through $truthy)
+    return "#<#{self.class}: uninitialized>" unless @object && @method
+
     result = "#<#{self.class}: #{@object.inspect}:#{@method}"
 
     if @args.any?
@@ -221,9 +250,28 @@ class ::Enumerator
 
   alias with_object each_with_object
 
+  # Enumerator.product(*elements) - the Cartesian product walked through
+  # each argument's #each_entry, the last argument cycling fastest
+  def self.product(*args, **kwargs, &block)
+    unless kwargs.empty?
+      names = kwargs.keys.map { |name| ":#{name}" }
+      ::Kernel.raise ::ArgumentError, "unknown keyword#{'s' if kwargs.size > 1}: #{names.join(', ')}"
+    end
+
+    product = Product.new(args)
+
+    if block
+      product.each(&block)
+      return nil
+    end
+
+    product
+  end
+
   autoload :ArithmeticSequence, 'corelib/enumerator/arithmetic_sequence'
   autoload :Chain, 'corelib/enumerator/chain'
   autoload :Generator, 'corelib/enumerator/generator'
+  autoload :Product, 'corelib/enumerator/product'
   autoload :Lazy, 'corelib/enumerator/lazy'
   autoload :Yielder, 'corelib/enumerator/yielder'
 end
