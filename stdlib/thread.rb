@@ -118,9 +118,9 @@ class Thread
       def initialize(str)
         @str = str
 
-        str =~ /^(.*?):(\d+):(\d+):in `(.*?)'$/
+        str =~ /^(.*?):(\d+)(?::\d+)?:in [`'](.*)'$/
         @path = Regexp.last_match(1)
-        @label = Regexp.last_match(4)
+        @label = Regexp.last_match(3)
         @lineno = Regexp.last_match(2).to_i
 
         @label =~ /(\w+)$/

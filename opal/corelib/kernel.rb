@@ -339,18 +339,31 @@ module ::Kernel
   def caller(start = 1, length = nil)
     # Returns the current execution stack—an array containing strings in the form file:line or file:line: in `method'.
     %x{
-      var stack, frames, i, ii, s, len, en, rg;
+      var stack, frames, s, len, en, rg;
 
-      stack = new Error().$backtrace();
-      frames = [];
-      for (i = 0, ii = stack.length; i < ii; i++) {
-        if (!stack[i].match(/runtime\//)) frames.push(stack[i]);
+      // the capture point: mark the probe error live, Exception#backtrace
+      // answers nil for never-raised errors now
+      var err = new Error();
+      err.$$bt_live = true;
+      // CRuby's C caller is absent from its visible list; Opal's JS def is
+      // not, and splat calls add send-helper frames on top of it. V8 lists
+      // the innermost frames first: drop everything up to and including the
+      // frame labelled `caller` (the def's body, or Opal's send helper for
+      // it, which carries the same label), so what remains starts at the
+      // frame that called caller - CRuby's caller(0) entry point
+      var raw = String(err.stack).split("\n");
+      for (var ri = 1; ri < raw.length; ri++) {
+        if (raw[ri].match(/(?:in [`']|at\s+|^\s*)\$?caller(?=[`'@\s(]|$)/)) {
+          err.stack = raw[0] + "\n" + raw.slice(ri + 1).join("\n");
+          break;
+        }
       }
-      // stack[0] is this method's own frame (it survives the runtime/
-      // filter as a corelib frame): CRuby's caller(0) answers everything
-      // after it, and that list is what start/length count over
-      if (frames.length > 0 && !stack[0].match(/runtime\//))
-        frames.shift();
+      stack = err.$backtrace();
+      // correct_backtrace has already dropped the runtime machinery, the
+      // Kernel#raise/fail defs and this method's own frame: the list is
+      // CRuby's visible list, and start/length count over it (caller(0)
+      // answers the frame that called caller, as CRuby's caller(0) does)
+      frames = stack;
 
       if (start.$$is_range) {
         // CRuby's Range form resolves the endpoints against the available
@@ -679,7 +692,10 @@ module ::Kernel
         // catch, paired with Kernel#raise's push below; a re-raise that also
         // pushed would leave that entry to keep a stale $! alive forever
         exception = $gvars['!'];
-        if (exception !== nil) throw exception;
+        // outside a rescue $! can be JS undefined as well as Opal nil (the
+        // exception stack popping empty); CRuby starts a fresh RuntimeError
+        // for a bare raise that has nothing to re-throw
+        if (exception != null && exception !== nil) throw exception;
         exception = Opal.RuntimeError.$new('');
       } else {
         var first = args[0];
@@ -747,6 +763,9 @@ module ::Kernel
       }
 
       var bt = args.length > 2 ? args[2] : undefined;
+      // the raise marker: from here on Exception#backtrace answers the
+      // stack (CRuby's exceptions carry nil until raised)
+      exception.$$bt_live = true;
       if (bt !== undefined && bt !== nil) {
         exception.$set_backtrace(bt);
       }
@@ -759,7 +778,10 @@ module ::Kernel
         // a source-map footer in the program text)
         exception.stack = _opal_raise_stack_();
         exception.backtrace = undefined;
-        if (exception.backtrace_locations) exception.backtrace_locations = undefined;
+        // the Locations slot refills from the fresh trace too; delete keeps
+        // it out of Marshal's ivar view until it is read (see #set_backtrace)
+        delete exception.backtrace_locations;
+        exception.$$bt_locs_set = false;
       }
 
       if ($gvars['!'] !== nil) {
@@ -1004,7 +1026,7 @@ module ::Kernel
       ::Kernel.raise ::ArgumentError, "negative level (#{uplevel})" if uplevel < 0
       # caller answers nil for a level past the stack, and warn then simply
       # prepends nothing (CRuby's rb_warn with an out-of-range uplevel)
-      location = caller(uplevel + 1, 1)&.first&.split(':in `')&.first
+      location = caller(uplevel + 1, 1)&.first&.split(':in ')&.first
       location = "#{location}: " if location
       strs = strs.map { |s| "#{location}warning: #{s}" }
     end

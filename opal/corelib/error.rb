@@ -62,68 +62,153 @@ class ::Exception < `Error`
       // only when the source carries one: an undefined own 'cause' would
       // block Kernel#raise's implicit cause attach on the copy
       if (other.hasOwnProperty('cause')) self.cause = other.cause;
+      // the raised marker: a copy of a raised exception answers its
+      // backtrace, as CRuby's dup shares the raise's trace
+      if (other.$$bt_live) self.$$bt_live = true;
       self.stack = other.stack;
     }
   end
 
   %x{
-    // Convert backtrace from any format to Ruby format
+    // Convert backtrace from any format to Ruby format - CRuby 4's
+    // `path:line:in 'label'` shape: no column (Ruby frames never carry one)
+    // and single quotes since Ruby 3.4. Opal's own machinery frames
+    // (<internal:runtime/*, the legacy corelib/runtime.rb, and the
+    // Kernel#raise/fail/caller/caller_locations defs) are dropped: CRuby
+    // hides its C-level specials, and the raise position lands on the
+    // caller's frame. Methods that CRuby 4 defines in Ruby or C keep their
+    // frames (Kernel#tap, Array#each, BasicObject#instance_exec), and
+    // corelib frames get CRuby 4's Class#method label.
+    var OPAL_BT_HIDDEN_KERNEL = { raise: 1, fail: 1, caller: 1, caller_locations: 1 };
+
+    var OPAL_BT_CORELIB_CLASS = {
+      'argf': 'ARGF', 'array': 'Array', 'basic_object': 'BasicObject',
+      'binding': 'Binding', 'class': 'Class', 'comparable': 'Comparable',
+      'complex': 'Complex', 'data': 'Data', 'dir': 'Dir',
+      'enumerable': 'Enumerable', 'enumerator': 'Enumerator', 'env': 'ENV',
+      'error': 'Exception', 'file': 'File', 'file_test': 'FileTest',
+      'hash': 'Hash', 'io': 'IO', 'kernel': 'Kernel', 'marshal': 'Marshal',
+      'math': 'Math', 'method': 'Method', 'module': 'Module',
+      'numeric': 'Numeric', 'object': 'Object', 'object_space': 'ObjectSpace',
+      'proc': 'Proc', 'process': 'Process', 'random': 'Random',
+      'range': 'Range', 'rational': 'Rational', 'regexp': 'Regexp',
+      'struct': 'Struct', 'time': 'Time', 'trace_point': 'TracePoint',
+      'warning': 'Warning', 'opal/set': 'Set',
+      'string/encoding': 'Encoding'
+    };
+
     function correct_backtrace(backtrace) {
-      var new_bt = [], m;
+      var new_bt = [], m, name, loc, file, lineno;
 
       for (var i = 0; i < backtrace.length; i++) {
-        var loc = backtrace[i];
-        if (!loc || !loc.$$is_string) {
-          /* Do nothing */
-        }
+        var line = backtrace[i];
+        if (!line || !line.$$is_string) continue;
+
+        name = undefined;
+        loc = undefined;
+
         /* Chromium format */
-        else if ((m = loc.match(/^    at (.*?) \((.*?)\)$/))) {
-          new_bt.push(m[2] + ":in `" + m[1] + "'");
+        if ((m = line.match(/^    at (.*?) \((.*?)\)$/))) {
+          name = m[1]; loc = m[2];
         }
-        else if ((m = loc.match(/^    at (.*?)$/))) {
-          new_bt.push(m[1] + ":in `undefined'");
+        else if ((m = line.match(/^    at (.*?)$/))) {
+          loc = m[1];
         }
-        /* Node format */
-        else if ((m = loc.match(/^  from (.*?)$/))) {
-          new_bt.push(m[1]);
+        /* Node marker (set_backtrace's stored form) and source-map-support's
+           rendering (drill's bundle installs prepareStackTrace, so a read of
+           .stack arrives pre-formatted, source-mapped, with a column and a
+           backtick label): parse both instead of passing the rendering
+           through, so the frames still get CRuby 4's shape and filtering */
+        else if ((m = line.match(/^  from (.*?)$/))) {
+          var rest = m[1], lm;
+          if ((lm = rest.match(/^(.*?(?:\d+|unknown))(?::in [`'](.*)')?$/))) {
+            loc = lm[1]; name = lm[2];
+          } else {
+            new_bt.push(rest); continue;
+          }
         }
         /* Mozilla/Apple format */
-        else if ((m = loc.match(/^(.*?)@(.*?)$/))) {
-          new_bt.push(m[2] + ':in `' + m[1] + "'");
+        else if ((m = line.match(/^(.*?)@(.*?)$/))) {
+          name = m[1]; loc = m[2];
         }
+        else continue;
+
+        // split the file from the line (and V8's column, which Ruby
+        // frames never print)
+        file = loc; lineno = null;
+        if ((m = loc.match(/^(.*?):(\d+)(?::\d+)?$/))) { file = m[1]; lineno = m[2]; }
+
+        if (file.match(/^(<internal:runtime\/|<internal:corelib\/runtime\.rb)/)) continue;
+        if (file === '<internal:corelib/kernel.rb>' && OPAL_BT_HIDDEN_KERNEL[name]) continue;
+
+        // a plain method name from a corelib file answers CRuby 4's
+        // qualified label; block/helper functions ($$, Opal.modules.x)
+        // keep the JS name - the format specs leave the label open
+        var cm = file.match(/^<internal:(?:corelib|opal)\/([\w/]+)\.rb>$/);
+        if (name !== undefined && cm !== null && OPAL_BT_CORELIB_CLASS[cm[1]] &&
+            name.match(/^[\w?!]+$/)) {
+          name = OPAL_BT_CORELIB_CLASS[cm[1]] + '#' + name;
+        }
+        if (name === undefined) name = 'undefined';
+
+        new_bt.push(file + (lineno !== null ? ':' + lineno : '') + ":in '" + name + "'");
       }
 
       return new_bt;
+    }
+
+    // the raise-captured stack (raw V8 lines, or source-map-support's
+    // rendering under drill) into Ruby frame Strings
+    function backtrace_frames(self) {
+      var stack = self.stack;
+      if (stack !== undefined && stack.$$is_string) return correct_backtrace(stack.split("\n"));
+      if (stack) return correct_backtrace(stack);
+      return [];
     }
   }
 
   def backtrace
     %x{
-      if (self.backtrace) {
+      if (self.backtrace !== undefined) {
         // nil is a valid backtrace
         return self.backtrace;
       }
 
-      var backtrace = self.stack;
+      // an exception that was never raised (and never given a backtrace)
+      // answers nil, as CRuby does: the JS Error's .stack is born with the
+      // object and cannot mark "has a backtrace" by itself
+      if (!self.$$bt_live) { return nil; }
 
-      if (typeof(backtrace) !== 'undefined' && backtrace.$$is_string) {
-        return self.backtrace = correct_backtrace(backtrace.split("\n"));
-      }
-      else if (backtrace) {
-        return self.backtrace = correct_backtrace(backtrace);
-      }
-
-      return [];
+      // lazy fill from the raise's captured trace
+      return self.backtrace = backtrace_frames(self);
     }
   end
 
   def backtrace_locations
     %x{
-      if (self.backtrace_locations) return self.backtrace_locations;
-      self.backtrace_locations = #{backtrace&.map do |loc|
-        ::Thread::Backtrace::Location.new(loc)
-      end}
-      return self.backtrace_locations;
+      // CRuby's two-slot model: the exception carries frame Strings and
+      // Locations separately. Locations exist only when the exception was
+      // raised (filled from the raise's captured trace, like the Strings)
+      // or when set_backtrace was given Locations; a backtrace written as
+      // plain Strings leaves this slot nil. The array is memoized, so the
+      // spec's mutation of it (unshift) persists.
+      if (self.$$bt_locs_set) return self.backtrace_locations;
+      if (!self.$$bt_live) return nil;
+
+      var frames = self.backtrace !== undefined ? self.backtrace : backtrace_frames(self);
+      if (frames === nil || frames === undefined || frames === null) return nil;
+      // the Location class only exists once stdlib/thread loaded; without
+      // it there is nothing to build (as before)
+      var $Thread = Opal.const_get_relative([], 'Thread', true);
+      if (!$Thread) return nil;
+
+      var locs = [];
+      for (var i = 0; i < frames.length; i++) {
+        locs.push(#{::Thread::Backtrace::Location.new(`frames[i]`)});
+      }
+      self.backtrace_locations = locs;
+      self.$$bt_locs_set = true;
+      return locs;
     }
   end
 
@@ -231,7 +316,9 @@ class ::Exception < `Error`
       bold_underline = bold = reset = ''
     end
 
-    bt = `Array.from(#{backtrace})`
+    # a native JS error (never through Kernel#raise) has no live backtrace:
+    # fall back to caller before trying to copy the nil
+    bt = `#{backtrace} == nil || #{backtrace} === undefined ? null : Array.from(#{backtrace})`
     bt = caller if `bt == null || bt == nil || bt == ''`
     first = bt.shift
 
@@ -247,7 +334,13 @@ class ::Exception < `Error`
     elsif `typeof dm !== 'string'`
       dm = String(dm)
     end
-    msg = "#{first}: #{dm}\n"
+    # an empty visible stack (a native error caught at an async boundary):
+    # print just the message line, there is no location to prefix it with
+    if `first === undefined`
+      msg = "#{dm}\n"
+    else
+      msg = "#{first}: #{dm}\n"
+    end
 
     msg += `bt.map((loc) => "\tfrom "+loc+"\n").join("")`
 
@@ -273,6 +366,14 @@ class ::Exception < `Error`
     %x{
       var valid = true, i, ii;
 
+      // CRuby's two slots reset together: a written backtrace leaves the
+      // Locations nil unless the argument itself carried Locations. Delete
+      // rather than assign nil: an Exception's ivars are visible to
+      // Marshal.dump, and CRuby's stream has no @backtrace_locations slot
+      // for a plain String backtrace.
+      delete self.backtrace_locations;
+      self.$$bt_locs_set = false;
+
       if (backtrace === nil) {
         self.backtrace = nil;
         self.stack = '';
@@ -283,17 +384,24 @@ class ::Exception < `Error`
         if (backtrace.$$is_array) {
           // CRuby also accepts an Array of Thread::Backtrace::Location; the
           // marker property is set by stdlib/thread.rb, and such an object
-          // cannot exist unless that file loaded, so a duck check is enough
+          // cannot exist unless that file loaded, so a duck check is enough.
+          // Convert into a copy: CRuby never rewrites the caller's array,
+          // and the specs keep using the Locations after setting them
+          var converted = null;
           for (i = 0, ii = backtrace.length; i < ii; i++) {
             if (!backtrace[i].$$is_string) {
               if (backtrace[i].$$is_location) {
-                backtrace[i] = backtrace[i].$to_s();
+                if (converted === null) { converted = backtrace.slice(0); }
+                converted[i] = backtrace[i].$to_s();
+                self.$$bt_locs_set = true;
+                self.backtrace_locations = backtrace;
               } else {
                 valid = false;
                 break;
               }
             }
           }
+          if (converted !== null) backtrace = converted;
         } else {
           valid = false;
         }
@@ -308,6 +416,15 @@ class ::Exception < `Error`
 
       return backtrace;
     }
+  end
+
+  # CRuby's exc_equal: identity, or the same class plus message and backtrace
+  # compared. Two never-raised exceptions carry nil backtraces, which is what
+  # makes the no-backtrace examples hold.
+  def ==(other)
+    return true if `self === other`
+    return false unless self.class == other.class
+    message == other.message && backtrace == other.backtrace
   end
 
   def to_s
