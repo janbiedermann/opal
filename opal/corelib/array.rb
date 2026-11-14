@@ -1,4 +1,4 @@
-# helpers: truthy, falsy, yield1, hash_get, hash_put, hash_delete, coerce_to, coerce_to_or_nil, coerce_to_or_raise, respond_to, deny_frozen_access, freeze, opal32_init, opal32_add, hash_ids, cyclic_hash, has_own, eqeq, find_super, send2
+# helpers: truthy, falsy, yield1, hash_get, hash_put, hash_delete, coerce_to, coerce_to_or_nil, coerce_to_or_raise, respond_to, deny_frozen_access, freeze, opal32_init, opal32_add, hash_ids, cyclic_hash, has_own, eqeq, find_super, send2, raise
 # backtick_javascript: true
 
 require 'corelib/enumerable'
@@ -2642,10 +2642,17 @@ class ::Array < `Array`
           others[j] = o.$take(size);
           continue;
         }
-        others[j] = #{(
-          ::Opal.coerce_to?(`o`, ::Array, :to_ary) ||
-          ::Opal.coerce_to!(`o`, ::Enumerator, :to_enum, :each)
-        ).to_a};
+        let coerced = #{::Opal.coerce_to?(`o`, ::Array, :to_ary)};
+        if (coerced === nil || coerced === undefined) {
+          // CRuby names the type it cannot walk: to_ary failed and the
+          // object does not respond to :each, so to_enum(:each) is out
+          if (!(o['$respond_to?'] && o['$respond_to?']('each'))) {
+            $raise(Opal.TypeError,
+              'wrong argument type ' + #{`o`.class.name} + ' (must respond to :each)');
+          }
+          coerced = #{::Opal.coerce_to!(`o`, ::Enumerator, :to_enum, :each)};
+        }
+        others[j] = coerced.$to_a();
       }
 
       for (i = 0; i < size; i++) {

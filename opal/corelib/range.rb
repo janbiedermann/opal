@@ -121,11 +121,15 @@ class ::Range
       var i, limit;
 
       if (#{@begin}.$$is_number && #{@end}.$$is_number) {
-        if (#{@begin} % 1 !== 0 || #{@end} % 1 !== 0) {
+        if (#{@begin} % 1 !== 0) {
           #{::Kernel.raise ::TypeError, "can't iterate from Float"}
         }
 
-        for (i = #{@begin}, limit = #{@end} + #{@excl ? 0 : 1}; i < limit; i++) {
+        // CRuby walks an Integer start up to a Float end; an Infinity end
+        // walks forever (floor(Infinity) + 1 is Infinity)
+        limit = #{@end} % 1 === 0 ? #{@end} + #{@excl ? 0 : 1} : Math.floor(#{@end}) + 1;
+
+        for (i = #{@begin}; i < limit; i++) {
           block(i);
         }
 
