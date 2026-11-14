@@ -34,12 +34,10 @@ opal_filter "Kernel" do
   fails "Kernel#autoload? is a private method" # Expected Kernel to have private instance method 'autoload?' but it does not
   fails "Kernel#autoload? returns nil if no file has been registered for a constant" # NoMethodError: undefined method `autoload?' for #<MSpecEnv:0x4b3b4 @loaded_features=["corelib/runtime", "opal", "opal/base"...]>
   fails "Kernel#autoload? returns the name of the file that will be autoloaded" # NoMethodError: undefined method `autoload?' for #<MSpecEnv:0x4b3b4 @loaded_features=["corelib/runtime", "opal", "opal/base"...]>
-  fails "Kernel#caller can be called with `nil` length" # Opal frames carry a column (file:line:col:in `name'), so two calls on one line answer different strings
   fails "Kernel#caller does not include core library methods defined in Ruby" # Opal names the stub frame (send2), not "in 'Kernel#tap'": CRuby 4 backtrace format plus its own frame elisions
   fails "Kernel#caller is a private method" # Kernel.private_instance_methods(false) answers []: the Kernel-singleton/visibility family
   fails "Kernel#caller returns an Array of caller locations using a custom offset" # Opal backtraces carry the compiled dispatch frames (send2, instance_exec), so index 2 is not mspec.rb
   fails "Kernel#caller returns an Array with the block given to #at_exit at the base of the stack" # same dispatch-frame pollution: the printed backtrace has 16 lines where CRuby prints 2
-  fails "Kernel#caller returns the locations as String instances" # the frame string ends file:line:col:in `name', so "caller_spec.rb:32:in" never matches: the frame column
   fails "Kernel#class returns the class of the object" # Expected Number to be identical to Integer
   fails "Kernel#clone uses the internal allocator and does not call #allocate" # RuntimeError: allocate should not be called
   fails "Kernel#clone with freeze: anything else raises ArgumentError when passed not true/false/nil" # Expected ArgumentError (unexpected value for freeze: Integer) but got: ArgumentError (unexpected value for freeze: Number)
@@ -170,8 +168,6 @@ opal_filter "Kernel" do
   fails "Kernel#trap is a private method" # Expected Kernel to have private instance method 'trap' but it does not
   fails "Kernel#warn :uplevel keyword argument converts first arg using to_s" # Expected:   $stderr: /core\/kernel\/fixtures\/classes.rb:453: warning: false/       got:   $stderr:  "ruby/core/kernel/fixtures/classes.rb:453:7: warning: false "
   fails "Kernel#warn :uplevel keyword argument converts value to Integer" # TypeError: no implicit conversion of Number into Integer
-  fails "Kernel#warn :uplevel keyword argument prepends a message with specified line from the backtrace" # Expected:   $stderr: /core\/kernel\/fixtures\/classes.rb:453: warning: foo/       got:   $stderr:  "ruby/core/kernel/fixtures/classes.rb:453:7: warning: foo "
-  fails "Kernel#warn :uplevel keyword argument prepends even if a message is empty or nil" # Expected:   $stderr: /core\/kernel\/fixtures\/classes.rb:453: warning: \n$/       got:   $stderr:  "ruby/core/kernel/fixtures/classes.rb:453:7: warning:  "
   fails "Kernel#warn :uplevel keyword argument raises if :category keyword is not nil and not convertible to symbol" # Expected TypeError but no exception was raised (nil was returned)
   fails "Kernel#warn :uplevel keyword argument shows the caller of #require and not #require itself with RubyGems loaded" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0xa4104 @before_verbose=nil @before_separator="\n">
   fails "Kernel#warn :uplevel keyword argument shows the caller of #require and not #require itself without RubyGems" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0xa4104 @before_verbose=nil @before_separator="\n">

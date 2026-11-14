@@ -11,7 +11,6 @@ opal_unsupported_filter "predefined globals" do
   fails "Predefined global $/ makes a new frozen String from the assigned String" # no $/ setter hook
   fails "Predefined global $/ makes a new frozen String if it's not frozen" # no $/ setter hook
   fails "Predefined global $/ warns if assigned non-nil" # no $/ setter hook
-  fails "Predefined global $@ allows the user to set backtrace locations from a rescued exception" # no backtrace_locations model
   fails "Predefined global $@ is Fiber-local" # no Fiber
   fails "Predefined global $@ raises a TypeError when passed a Symbol" # Symbol == String
   fails "Predefined global $@ raises a TypeError when the Array contains a Symbol" # Symbol == String
