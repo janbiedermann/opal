@@ -549,7 +549,7 @@ export function validateRegexp(pattern) {
 
     if (c === "[") {
       inCharClass = true;
-      var classStart = i; // eslint-disable-line no-var
+      var classStart = i;
       i++;
       continue;
     }
