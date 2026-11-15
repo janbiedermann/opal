@@ -632,7 +632,12 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   names, and a file that dies mid-describe leaks its mocks and hooks into
   the *later files* of the same process (`Mock.verify_count`, `before
   :each`, `after :each` names - fix the dying file, not the reported
-  name). stdlib/uri: `library/uri/parser/parse_spec.rb` guards example
+  name). An unrescued raise in one example can also be reported under
+  *another* family's name once the shuffle makes them neighbors (a
+  `'|'`-pipe NotImplementedError escaping `ruby/core/io/write_spec.rb`
+  showed up as a new `Exception#set_backtrace ...` name): run any "new"
+  full-run name isolated before calling it a regression. stdlib/uri:
+  `library/uri/parser/parse_spec.rb` guards example
   registration with `URI::DEFAULT_PARSER == URI::RFC2396_Parser` - a
   NameError here killed the file and contaminated `URI#select`'s MatzRuby
   example; CRuby 4.0.9 still ships `RFC2396_Parser`/`RFC2396_PARSER`, so
@@ -968,6 +973,38 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   matrices; ErrDimensionMismatch for rectangular). `unitary?`'s sum is
   `rows[k][i].conj * rows[k][j]` (conj of the COLUMN, i.e. A^dagger A);
   conj-ing the row was port drift and answers false for Complex unitaries.
+- `stdlib/date.rb` + `stdlib/date/date_time.rb` traps (the Date/DateTime
+  family close): the JD core is the class-body x-string `Opal.dateJd` in
+  date.rb — its `jsd_strptime` mirrors ext/date's `date_strptime.c`, the
+  completion table CRuby's `rt_complete_frags` 11 groups, and
+  `jsd_frags_to_jd` carries the `%U`/`%W` weeknum arms; `Date._strptime`
+  converts the JS frag object through `Object.keys`, `Date.strptime` defaults
+  to `'%F'`. `Date._parse_rules` returns a Ruby fragment Hash
+  (`Opal.hash(h)`, NOT `Opal.hash2` — that factory is gone) which
+  `_frag_to_jd` validates: an invalid civil part raises Date::Error where the
+  old JS-`new Date()` consumer silently ROLLED over (DateTime.parse runs the
+  same pipeline plus the ISO regex plus `_zone_offset`; the old Time.parse
+  fallback recursed back into DateTime.parse — stack overflow). `_dt_new`
+  keeps CRuby's argc-aware `num2int_with_frac` fall-through: a RATIONAL slot
+  argument is split Ruby-side (integer part for the Double scan, the exact
+  `[num, den]` fraction at the slot's SECOND scale) — day/month-scale slots
+  must NOT be pre-floored (their Double fraction feeds the invalid-fraction
+  guard); Float fractions sum at whole-µs resolution (`Math.round`) before
+  Time sees them (a plain Double sum makes `29.000001` land at
+  29.000000999... and Time's usec seam truncates to 0), while exact Rationals
+  reach Time as `Rational.reduce` seconds so `%N/%9N/%12N` keep ns. The exact
+  fractions ride in a JS `({})` object: a Ruby Array's unfilled slots hold
+  Opal nil, which is JS-TRUTHY (the slot guards all fired). ajd differences
+  decompose into `_ajd_day`/`_ajd_secs_of_day`/`_ajd_usecs` and recombine as
+  `days + Rational(secs*1e6+us, 86_400_000_000)`: corelib's `Integer+Rational`
+  sums past 2**53 answer double-rationalized garbage (the arithmetic goes
+  through a JS Number), so a whole ajd in seconds is never formed. CRuby's
+  `Date#jd` answers the day NUMBER even for a fractional date (a `df` JS
+  field carries the fraction; `<=>`/`-` add it — the Comparable-based `==`
+  then keeps CRuby's `Date.jd(2451545.5) != Date.new(2000,1,1)`).
+  `DateTime#to_s` was hidden by mspec's `with_timezone` skip (Date's day-only
+  to_s was inherited); `%Z`/`%+`/`%Q`/`%:z` are ext/date extras patched onto
+  corelib Time's strftime.
 - corelib boot-order trap in `String#tr` (cost two debug cycles): the
   `# encoding` attribute reader compiles to a *property* `encoding` on
   String.prototype, and before corelib/string/encoding.rb finishes its
@@ -1023,7 +1060,12 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (`PATTERN=spec/ruby/core/time`) dies with MissingRequire on the directory.
   Use `PATTERN='spec/ruby/core/time/*_spec.rb'`; under PATTERN the
   `Time#_dump`/`Time._load` marshal specs fail (they are excluded by the normal
-  selection) - pre-existing, not a regression. PATTERN also bypasses the `!`
+  selection) - pre-existing, not a regression. A directory line in
+  `spec/selection/common` expands NON-recursively (`spec/<dir>/*.rb`), so the
+  files under its subdirectories (like `spec/ruby/library/date/format/` or
+  `.../date/infinity/`) are not in the matrix at all, and a
+  `.../library/<dir>/*_spec.rb` PATTERN harvest is complete coverage of what
+  the matrix runs for that family. PATTERN also bypasses the `!`
   exclusions in `spec/selection/common`, and some of those files break the
   *build* when selected (`PATTERN=spec/ruby/core/module/*_spec.rb` dies with
   MissingRequire from `autoload_spec`'s fixtures): check the selection before
