@@ -1218,17 +1218,22 @@ if (Opal.platform.name == "node") {
     let directories = { __proto__: null, last: 0 };
     platform.dir_close = (fd) => {
       let dir = directories[fd];
-      if (!dir) {
-        return;
+      if (!dir || dir.dirp.closed) {
+        // already gone (or a for_fd twin closed the shared DIR*): CRuby's
+        // closedir answers EBADF, which the corelib close raises
+        return null;
       }
       dir.handle.closeSync();
+      dir.dirp.closed = true;
       delete directories[fd];
+      return true;
     };
     platform.dir_home = () => os.homedir();
     platform.dir_open = (dir_name) => {
       let handle = action(fs.opendirSync, dir_name),
         fd = ++directories.last;
-      directories[fd] = { __proto__: null, handle: handle, eof: false, dot: false, dotdot: false };
+      // the dirp object is the DIR* the fd stands for: Dir.for_fd shares it
+      directories[fd] = { __proto__: null, handle: handle, dirp: { closed: false }, eof: false, dot: false, dotdot: false };
       return fd;
     };
     platform.dir_next = (fd) => {
@@ -1246,7 +1251,38 @@ if (Opal.platform.name == "node") {
         return "..";
       }
     };
-    platform.dir_path = (fd) => directories[fd].handle.path;
+    platform.dir_dup = (fd) => {
+      // Dir.for_fd: like CRuby's dir_fd, the new Dir shares the DIR* - the
+      // position state and the close are one object.
+      let dir = directories[fd];
+      if (!dir) return null;
+      let fd2 = ++directories.last;
+      directories[fd2] = { __proto__: null, handle: dir.handle, dirp: dir.dirp, eof: dir.eof, dot: dir.dot, dotdot: dir.dotdot };
+      return fd2;
+    };
+    platform.dir_path = (fd) => {
+      // Dir.fchdir/for_fd need the path behind an fd. Node has no fchdir, so
+      // the emulated Dir fds answer from the table above and real fds are
+      // resolved through fstat + /proc. The errors carry the bare "fchdir"
+      // subject: SystemCallError prepends strerror itself.
+      let dir = directories[fd];
+      if (dir) return dir.handle.path;
+      // (Errno is autoloaded: reach it the way action() does)
+      const Errno = Opal.Object.$const_get("Errno");
+      let target = null, stat_ok = false, is_dir = false;
+      try {
+        let st = fs.fstatSync(fd);
+        stat_ok = true;
+        is_dir = st.isDirectory();
+        if (is_dir) target = fs.realpathSync(`/proc/self/fd/${fd}`);
+      } catch { /* fstat failed: EBADF below */ }
+      if (stat_ok && !is_dir) {
+        // fstat answered, but the fd is a regular file, pipe or socket
+        Opal.Kernel.$raise(Errno.$const_get("ENOTDIR").$new("fchdir"));
+      }
+      if (target) return target;
+      Opal.Kernel.$raise(Errno.$const_get("EBADF").$new("fchdir"));
+    };
     platform.dir_rewind = (fd) => {
       let dir = directories[fd];
       dir.handle = action(fs.opendirSync, dir.handle.path);

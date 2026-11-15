@@ -109,13 +109,46 @@ class ::Dir
         # When passing a file descriptor over a UNIX socket or to a child process, using fchdir instead of
         # chdir avoids the time-of-check to time-of-use vulnerability. With no block,
         # changes to the directory given by fd.
-        chdir(`$platform.dir_path(fd)`)
+        #
+        # (node has no fchdir: the platform seam resolves the fd to its path -
+        # the emulated Dir fds through the open table, real fds through
+        # fstat + /proc - and answers CRuby's EBADF/ENOTDIR itself)
+        fd = fd.fileno if fd.respond_to?(:fileno)
+        path = `$platform.dir_path(#{fd})`
+        unless block_given?
+          `$platform.chdir(String(path))`
+          return 0
+        end
+        cwd = pwd
+        begin
+          `$platform.chdir(String(path))`
+          yield
+        ensure
+          `$platform.chdir(String(cwd))`
+        end
       end
 
       def for_fd(fd)
         # Returns a new Dir object representing the directory specified by the given integer directory
         # file descriptor fd.
-        new(`$platform.dir_path(fd)`)
+        # (CRuby's dir_fd dup()s the fd: the new Dir shares the position and
+        # the close with the original, so the seam dups the table entry when
+        # the fd is one of our emulated Dir fds and only falls back to
+        # re-opening the resolved path for a real one)
+        fd = fd.fileno if fd.respond_to?(:fileno)
+        nfd = `$platform.dir_dup(#{fd})`
+        if nfd
+          # (the entry shares its DIR*-like handle with fd: allocate skips
+          # initialize, the slots mirror what initialize would have set)
+          dir = allocate
+          dir.instance_variable_set(:@fileno, nfd)
+          dir.instance_variable_set(:@closed, false)
+          dir.instance_variable_set(:@path, `Opal.platform.dir_path(#{fd})`)
+          dir.instance_variable_set(:@pos, 0)
+          dir
+        else
+          new(`$platform.dir_path(#{fd})`)
+        end
       end
     else
       alias fchdir __not_implemented__
@@ -598,6 +631,9 @@ class ::Dir
 
           // just like in ruby/dir.c
           function push_pattern(path, arg) {
+            // (CRuby builds each entry in the pattern's encoding; Opal strings
+            // are UTF-8 internally, so a tagged pattern's tag rides along)
+            if (arg.patenc) path = Opal.str(path, arg.patenc);
             arg.res.push(path);
             return false; // indicating no error
           }
@@ -620,6 +656,7 @@ class ::Dir
                   base: base,
                   flags: flags | glob_verboseC,
                   res: res,
+                  patenc: pattern.encoding,
                   match_func: push_pattern,
                   err_func: rb_glob_error
                 };
@@ -774,8 +811,12 @@ class ::Dir
   if `$platform.dir_close`
     def close
       # Closes the stream in self, if it is open, and returns nil; ignored if self is already closed.
-      `$platform.dir_close(self.fileno)` unless @closed
-      @closed = true
+      unless @closed
+        # (a shared fd - Dir.for_fd - that another instance already closed
+        # answers CRuby's EBADF from closedir(3))
+        `$platform.dir_close(self.fileno)` || raise(::Errno::EBADF, 'closedir')
+        @closed = true
+      end
       nil
     end
   else
@@ -786,6 +827,9 @@ class ::Dir
     # Calls the block with each entry name in self.
     `check_open(self)`
     return enum_for :each unless block_given?
+    # (CRuby rewinds the stream first: entries called twice answers the
+    # same list even after read has advanced it)
+    rewind
     while (name = read)
       yield name
     end
@@ -796,6 +840,7 @@ class ::Dir
     # Calls the block with each entry name in self except '.' and '..'.
     `check_open(self)`
     return enum_for :each_child unless block_given?
+    rewind
     while (name = read)
       next if name == '.' || name == '..'
       yield name
@@ -803,8 +848,12 @@ class ::Dir
     self
   end
 
-  # Returns the file descriptor used in dir.
-  attr_reader :fileno
+  def fileno
+    # Returns the file descriptor used in dir; CRuby names the closed state
+    # "closed directory" here (unlike IO's "closed stream").
+    raise IOError, 'closed directory' if @closed
+    @fileno
+  end
 
   def inspect
     # Returns a string description of self. Dir.new('example').inspect # => "#<Dir:example>"
