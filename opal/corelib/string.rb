@@ -85,6 +85,96 @@ class ::String < `String`
       return boxed;
     }
 
+    // The mutable character data of a boxed String: the [[StringData]] slot
+    // of a String object cannot be rewritten (its index properties are
+    // non-writable), so a boxed string that mutates (String#<<, #concat,
+    // #clear, ...) keeps its characters here instead. A boxed string must
+    // carry the slot from its first mutation: with a stale slot already
+    // present (an index written by outside JS) the primitive base and the
+    // slot would disagree.
+    function string_data(string) {
+      return typeof string === "string" ? string : (string.$$chars ?? string.valueOf());
+    }
+
+    function set_string_data(string, chars) {
+      if (string.$$chars !== undefined) {
+        string.$$chars = chars;
+      } else {
+        Opal.prop(string, '$$chars', chars);
+        // (the base value and the length/index views of the String object
+        // stay stale from here on: they are non-configurable and cannot be
+        // rewritten. Every corelib reader goes through valueOf, the note at
+        // the top of this file is what makes that hold)
+      }
+    }
+
+    // Every reader in corelib goes through valueOf (see the note at the top
+    // of this file), so the override gives the mutating methods one place
+    // to write. Primitives reach here through the boxing of `this`: they
+    // carry no $$chars and answer themselves. (The native valueOf is
+    // captured and called for the unmutated case: `+this` inside valueOf
+    // would run ToPrimitive, which calls this very valueOf again on a
+    // boxed string, and the compiler emits `switch (x.valueOf())` for
+    // case/when, where the answer must be a primitive, not the object.)
+    const native_value_of = String.prototype.valueOf;
+    const native_to_string = String.prototype.toString;
+    $prop(#{self}.$$prototype, 'valueOf', function () {
+      return this.$$chars !== undefined ? this.$$chars : native_value_of.call(this);
+    });
+
+    // String.prototype.toString is the other base-value reader (String#==
+    // and many JS/Node paths call it); native toString reads the
+    // [[StringData]] slot directly rather than going through valueOf, so it
+    // needs the same redirect. (The natives are captured above, before the
+    // overrides: naming String.prototype.toString after an override would
+    // resolve to the override itself and recurse.)
+    $prop(#{self}.$$prototype, 'toString', function () {
+      return this.$$chars !== undefined ? this.$$chars : native_to_string.call(this);
+    });
+
+    // The body of String#<< and String#concat: append one argument (a
+    // String-like object, or an Integer codepoint) to a boxed receiver.
+    // CRuby keeps the receiver's tag, except that an untagged receiver
+    // adopts the argument's tag ("".encode(US_ASCII) << "x".encode(UTF_8)
+    // is UTF-8); two non-empty different tags go through the same
+    // Encoding.compatible? check the other multi-string operations use.
+    function string_append(self, arg) {
+      // (Opal.deny_frozen_access is the corelib's shared frozen guard; it is
+      // not one of this file's # helpers: bindings, so name it through Opal)
+      if (typeof self === "string")
+        $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + self + '"', new Map([["receiver", self]]));
+      Opal.deny_frozen_access(self);
+
+      let chars;
+      if (typeof arg === "number") {
+        if (arg < 0 || arg > 0x10FFFF || (arg >= 0xD800 && arg <= 0xDFFF) ||
+            (self.encoding && self.encoding.name !== "UTF-8" &&
+             self.encoding.name !== "ASCII-8BIT" && self.encoding.name !== "US-ASCII" && arg > 0xFF))
+          $raise(Opal.RangeError, arg + " out of char range");
+        chars = String.fromCodePoint(arg);
+      } else {
+        arg = $coerce_to(arg, Opal.String, 'to_str');
+        chars = string_data(arg);
+        const self_enc = resolved_encoding(self), arg_enc = resolved_encoding(arg);
+        if (self_enc && arg_enc && self_enc !== arg_enc &&
+            string_data(self).length !== 0 && chars.length !== 0 &&
+            #{::Encoding}['$compatible?'](self, arg) === nil) {
+          $raise(Opal.Encoding['$const_get']('CompatibilityError'),
+            'incompatible character encodings: ' + self_enc.name + ' and ' + arg_enc.name);
+        }
+      }
+
+      const before = string_data(self);
+      set_string_data(self, before + chars);
+      if (self.encoding === undefined && arg.encoding !== undefined) {
+        self.encoding = arg.encoding;
+        self.binary_encoding = arg.binary_encoding;
+      }
+      return self;
+    }
+    // the def bodies below are separate x-strings, they reach it through Opal
+    Opal.string_append = string_append;
+
     let UTF8_ENCODING; // the Encoding::UTF-8 object, taken on first use
 
     // The Encoding::UTF-8 object, taken once. A plain JavaScript string is one,
@@ -993,7 +1083,23 @@ class ::String < `String`
     }
   end
 
-  # << - not supported, mutates string
+  # Ruby 3.x+ alias: String#dedup is String#-@ (CRuby keeps one definition
+  # site, so instance_method(:dedup) == instance_method(:-@) holds through
+  # the alias's shared body).
+  alias dedup -@
+
+  def <<(string)
+    # Appends the given argument to self, returning self; an Integer arg
+    # is appended as its codepoint. Frozen receivers raise FrozenError -
+    # a String literal is frozen, so this lands on boxed strings (+"x",
+    # String.new, dup, and literals in files with
+    # # frozen_string_literal: false).
+    %x{
+      if (arguments.length !== 1)
+        $raise(Opal.ArgumentError, "wrong number of arguments (given " + arguments.length + ", expected 1)");
+      return Opal.string_append(self, string);
+    }
+  end
 
   def <=>(other)
     if other.respond_to? :to_str
@@ -1041,6 +1147,15 @@ class ::String < `String`
   end
 
   def [](index, length = undefined)
+    # (CRuby runs the Integer through rb_big2long in the index, length form:
+    # anything outside the signed long range raises before slicing)
+    %x{
+      if (typeof index === "number" && Number.isFinite(index) && (index >= Math.pow(2, 63) || index < -Math.pow(2, 63)))
+        $raise(Opal.RangeError, "bignum too big to convert into 'long'");
+      if ((length !== undefined && length !== null) && typeof length === "number" && Number.isFinite(length) &&
+          (length >= Math.pow(2, 63) || length < -Math.pow(2, 63)))
+        $raise(Opal.RangeError, "bignum too big to convert into 'long'");
+    }
     result = `slice(self.valueOf(), index, length)`
     if result
       %x{
@@ -1259,7 +1374,12 @@ class ::String < `String`
         }
       } else {
         index = $coerce_to(index, Opal.Integer, 'to_int');
+        // (CRuby's rb_big2long refuses anything outside the signed long range)
+        if (index >= Math.pow(2, 63) || index < -Math.pow(2, 63))
+          $raise(Opal.RangeError, "bignum too big to convert into 'long'");
         if (length != null) length = $coerce_to(length, Opal.Integer, 'to_int');
+        if (length != null && (length >= Math.pow(2, 63) || length < -Math.pow(2, 63)))
+          $raise(Opal.RangeError, "bignum too big to convert into 'long'");
         if (length < 0) return nil;
         if (length == null || length === nil) {
           if (self.length === 0) return nil; // no match possible
@@ -1607,7 +1727,17 @@ class ::String < `String`
     }
   end
 
-  # clear - not supported, mutates string
+  def clear
+    # Empties self, returning self; see String#<< for the boxed-receiver
+    # note. The encoding tags survive.
+    %x{
+      if (typeof self === "string")
+        $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + self + '"', new Map([["receiver", self]]));
+      Opal.deny_frozen_access(self);
+      set_string_data(self, "");
+      return self;
+    }
+  end
 
   %x{
     (function() {
@@ -1655,7 +1785,13 @@ class ::String < `String`
     }
   end
 
-  # concat - not supported, mutates string
+  def concat(*args)
+    # Appends each argument to self, returning self; see String#<<.
+    %x{
+      for (const arg of args) Opal.string_append(self, arg);
+      return self;
+    }
+  end
 
   def count(*sets)
     %x{
@@ -1912,7 +2048,9 @@ class ::String < `String`
           if (a[i] || a[i + 1]) {
             value = (a[i] || "") + (a[i + 1] || "");
             if (chomp) {
-              value = #{`value`.chomp("\n")};
+              // (the whole separator group goes away: chomp of one "\n" would
+              // leave the second newline of the paragraph separator on)
+              value = a[i + 1] ? #{`value`.chomp(`a[i + 1]`)} : value;
             }
             Opal.yield1(block, $str(value, self.encoding));
           }
@@ -2470,6 +2608,10 @@ class ::String < `String`
         #{::Kernel.raise ::TypeError, "wrong argument type #{pattern.class} (expected Regexp)"}
       }
 
+      // (CRuby passes only the string when no position was given, so a mock
+      // Regexp#match sees one argument, not a trailing nil)
+      if (pos === undefined || pos === null)
+        return $send(pattern, 'match', [self], block);
       return $send(pattern, 'match', [self, pos], block);
     }
   end
