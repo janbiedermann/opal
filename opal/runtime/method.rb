@@ -233,6 +233,9 @@ module ::Opal
       alias.displayName  = name;
       alias.$$alias_of   = body;
       alias.$$alias_name = name;
+      // the slot name the alias was made from (UnboundMethod#super_method
+      // searches the chain by the original definition's name)
+      alias.$$source_name = old;
 
       // The definition-site name for Method#original_name: an alias chain
       // keeps the name the source slot carried (its own stamp, or the old

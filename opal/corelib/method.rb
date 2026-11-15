@@ -1,3 +1,4 @@
+# helpers: each_ivar
 # backtick_javascript: true
 
 %x{
@@ -7,10 +8,53 @@
     while (body.$$alias_of) body = body.$$alias_of;
     return body;
   }
+
+  // CRuby's super_method walks the ancestors starting strictly after the
+  // position of *this definition*. Aliases search by the original slot
+  // name and start at the position of the body they were made from - CRuby
+  // alias entries share the original definition for the super walk.
+  function method_super_lookup(chain, name, method, owner) {
+    var body = resolve_method_body(method);
+    var sname = method.$$source_name !== undefined ? method.$$source_name : name;
+    var jsid = Opal.jsid(sname);
+    var i, proto, slot, pos = -1;
+
+    for (i = 0; i < chain.length; i++) {
+      proto = chain[i].$$prototype;
+      if (!proto || !Object.hasOwn(proto, jsid)) continue;
+      slot = proto[jsid];
+      if (slot === body || (slot && slot.$$alias_of === body)) { pos = i; break; }
+    }
+    if (pos === -1) pos = chain.indexOf(owner);
+
+    for (i = pos + 1; i < chain.length; i++) {
+      proto = chain[i].$$prototype;
+      if (!proto || !Object.hasOwn(proto, jsid)) continue;
+      slot = proto[jsid];
+      if (typeof slot === 'function' && !slot.$$stub) return [chain[i], slot];
+    }
+    return null;
+  }
+
+  // CRuby's Method/UnboundMethod are C structs: their internals are not
+  // instance variables, so only the user's own ivars are listed (and the
+  // dup/clone copy inherits exactly those through the shared machinery).
+  function method_ivars(self, skip) {
+    var result = [];
+    Opal.each_ivar(self, function (name) {
+      if (name[name.length - 1] === '$') { name = name.slice(0, name.length - 1); }
+      if (!skip.includes(name)) { result.push('@' + name); }
+    });
+    return result;
+  }
 }
 
 class ::Method
   attr_reader :owner, :receiver, :name
+
+  def instance_variables
+    `method_ivars(self, ['receiver', 'owner', 'name', 'method'])`
+  end
 
   def initialize(receiver, owner, method, name)
     @receiver = receiver
@@ -28,7 +72,7 @@ class ::Method
   end
 
   def source_location
-    `#{@method}.$$source_location` || ['(eval)', 0]
+    `#{@method}.$$source_location` || nil
   end
 
   # The name of the method definition this body came from. Aliases and
@@ -45,6 +89,21 @@ class ::Method
 
   def comments
     `#{@method}.$$comments` || []
+  end
+
+  # The method that would be called by super from this one: the next slot
+  # for the name in the receiver's ancestors, strictly above this
+  # definition's position in the chain (nil when none).
+  def super_method
+    %x{
+      var recv = #{@receiver};
+      var chain = recv.$$meta ? Opal.ancestors(recv.$$meta) : Opal.ancestors(recv.$class());
+      var found = method_super_lookup(chain, #{@name}, #{@method}, #{@owner});
+      if (found === null) return nil;
+      // Opal.Method.$new from JS: naming the JS locals inside #{} would
+      // parse them as Ruby method calls
+      return Opal.Method.$new(#{@receiver}, found[0], found[1], #{@name});
+    }
   end
 
   def call(*args, &block)
@@ -95,6 +154,12 @@ class ::Method
       proc.$$is_lambda = true;
       proc.$$arity = #{@method}.$$arity == null ? #{@method}.length : #{@method}.$$arity;
       proc.$$parameters = #{@method}.$$parameters;
+      // CRuby's Proc#source_location answers the method's own location -
+      // but nil for C-implemented core methods. Opal's corelib/runtime
+      // carries those methods in Ruby, tagged '<internal:...>'; treat that
+      // tag as the builtin marker and skip it, exactly as CRuby's nil does.
+      var msl = #{@method}.$$source_location;
+      if (msl && !/^</.test(String(msl[0]))) proc.$$source_location = msl;
       return proc;
     }
   end
@@ -103,7 +168,7 @@ class ::Method
     # CRuby 4 marks the definition-site name in parentheses right after
     # the looked-up name, but only when the two differ
     annotation = @name == original_name ? '' : "(#{original_name})"
-    "#<#{self.class}: #{@receiver.class}##{@name}#{annotation} (defined in #{@owner} in #{source_location.join(':')})>"
+    "#<#{self.class}: #{@receiver.class}##{@name}#{annotation} (defined in #{@owner} in #{(source_location || ['(unknown)', 0]).join(':')})>"
   end
 
   # CRuby aliases to_s to this format.
@@ -115,6 +180,12 @@ end
 
 class ::UnboundMethod
   attr_reader :source, :owner, :name
+
+  # As Method#instance_variables: the internals are not instance variables
+  # (CRuby's are C struct slots), so only the user's own show.
+  def instance_variables
+    `method_ivars(self, ['source', 'owner', 'name', 'method'])`
+  end
 
   def initialize(source, owner, method, name)
     @source = source
@@ -133,7 +204,7 @@ class ::UnboundMethod
   end
 
   def source_location
-    `#{@method}.$$source_location` || ['(eval)', 0]
+    `#{@method}.$$source_location` || nil
   end
 
   # As Method#original_name: the definition-site name of the body this
@@ -147,6 +218,17 @@ class ::UnboundMethod
 
   def comments
     `#{@method}.$$comments` || []
+  end
+
+  # As Method#super_method: the next slot above this definition's position
+  # in the @source chain.
+  def super_method
+    %x{
+      var found = method_super_lookup(Opal.ancestors(#{@source}), #{@name}, #{@method}, #{@owner});
+      if (found === null) return nil;
+      // Opal.UnboundMethod.$new from JS (see Method#super_method)
+      return Opal.UnboundMethod.$new(#{@source}, found[0], found[1], #{@name});
+    }
   end
 
   def bind(object)
@@ -189,7 +271,7 @@ class ::UnboundMethod
     # As Method#inspect: the definition-site name in parentheses when it
     # differs from the looked-up one.
     annotation = @name == original_name ? '' : "(#{original_name})"
-    "#<#{self.class}: #{@source}##{@name}#{annotation} (defined in #{@owner} in #{source_location.join(':')})>"
+    "#<#{self.class}: #{@source}##{@name}#{annotation} (defined in #{@owner} in #{(source_location || ['(unknown)', 0]).join(':')})>"
   end
 
   # CRuby aliases to_s to this format.

@@ -1,4 +1,4 @@
-# helpers: truthy, coerce_to, eqeq, yield1, yieldX, deny_frozen_access, send, thrower
+# helpers: truthy, coerce_to, eqeq, yield1, yieldX, deny_frozen_access, send, thrower, raise
 # backtick_javascript: true
 # use_strict: true
 
@@ -17,6 +17,22 @@ module ::Enumerable
 
       return value;
     }
+
+    // CRuby's Enumerable consumers take each source yield as ONE entry
+    // (their C iterators have a single VALUE parameter, so proc block
+    // binding packs it): zero yielded values become nil, one passes
+    // through, several become an Array. Consumers that forward the
+    // yields to the user block instead (map/collect, filter_map, count
+    // with a block) keep the raw $yieldX shape.
+    Opal.enum_entry = function (args) {
+      var len = args.length;
+
+      if (len === 0) { return nil; }
+      if (len === 1) { return args[0]; }
+      if (args.$$is_array) { return args.slice(0); }
+
+      return Array.prototype.slice.call(args);
+    };
   }
 
   def all?(pattern = undefined, &block)
@@ -38,7 +54,7 @@ module ::Enumerable
           };
         } else {
           self.$each.$$p = function $$all() {
-            if (!$truthy(Opal.$destructure(arguments))) {
+            if (!$truthy(Opal.enum_entry(arguments))) {
               $return.$throw(false, $$all.$$is_lambda);
             }
           };
@@ -74,7 +90,7 @@ module ::Enumerable
           };
         } else {
           self.$each.$$p = function $$any() {
-            if ($truthy(Opal.$destructure(arguments))) {
+            if ($truthy(Opal.enum_entry(arguments))) {
               $return.$throw(true, $$any.$$is_lambda);
             }
           };
@@ -100,11 +116,14 @@ module ::Enumerable
 
         function releaseAccumulate() {
           if (accumulate.length > 0) {
-            #{yielder.yield(`previous`, `accumulate`)}
+            // CRuby's chunk enumerator yields one value: the [key, array]
+            // pair (ruby/spec's map(&:last) example binds the pair)
+            #{yielder.yield(`[previous, accumulate]`)}
           }
         }
 
-        self.$each.$$p = function(value) {
+        self.$each.$$p = function() {
+          let value = Opal.enum_entry(arguments);
           let key = $yield1(block, value);
 
           if (key === nil) {
@@ -138,17 +157,27 @@ module ::Enumerable
     slice_when { |before, after| !(yield before, after) }
   end
 
+  # Enumerator::Chain over self and the given enumerables
+  def chain(*enums)
+    ::Enumerator::Chain.new(self, *enums)
+  end
+
   def collect(&block)
     return enum_for(:collect) { enumerator_size } unless block_given?
 
     %x{
       let result = [];
 
-      self.$each.$$p = function() {
+      // ruby/spec pins that the block handed to #each reports the same
+      // arity as the caller's block
+      let wrapper = function() {
         let value = $yieldX(block, arguments);
 
         result.push(value);
       };
+      wrapper.$$arity = (block.$$arity != null) ? block.$$arity : block.length;
+
+      self.$each.$$p = wrapper;
 
       self.$each();
 
@@ -163,7 +192,7 @@ module ::Enumerable
       let result = [];
 
       self.$each.$$p = function () {
-        let value = $yield1(block, arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments)),
+        let value = $yield1(block, Opal.enum_entry(arguments)),
             ary = Opal.coerce_to_or_nil(value, Opal.Array, "to_ary");
 
         if (ary !== nil) {
@@ -195,7 +224,7 @@ module ::Enumerable
 
       if (object != null) {
         self.$each.$$p = function () {
-          if ($eqeq(arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments), object)) {
+          if ($eqeq(Opal.enum_entry(arguments), object)) {
             result++;
           }
         };
@@ -220,11 +249,21 @@ module ::Enumerable
   def cycle(n = nil, &block)
     unless block_given?
       return enum_for(:cycle, n) do
-        if n.nil?
-          respond_to?(:size) ? ::Float::INFINITY : nil
+        # CRuby's cycle_size: a receiver whose size answers 0 gives a
+        # cycle of 0; a sized receiver with n given gives size*n (0 for
+        # n <= 0); no size information answers nil (Infinity for n nil
+        # when sized)
+        base = respond_to?(:size) ? size : nil
+
+        if `base === 0`
+          0
+        elsif n.nil?
+          `base === nil || base === undefined` ? nil : ::Float::INFINITY
+        elsif `base === nil || base === undefined`
+          nil
         else
           n = `Opal.coerce_to_or_raise(n, Opal.Integer, "to_int")`
-          n > 0 ? enumerator_size * n : 0
+          n > 0 ? base * n : 0
         end
       end
     end
@@ -239,7 +278,7 @@ module ::Enumerable
       let all = [], i, length, value;
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let param = Opal.enum_entry(arguments),
             value = $yield1(block, param);
 
         all.push(param);
@@ -278,7 +317,7 @@ module ::Enumerable
 
       try {
         self.$each.$$p = function $$detect() {
-          let value = Opal.$destructure(arguments);
+          let value = Opal.enum_entry(arguments);
 
           if ($truthy($yield1(block, value))) {
             $return.$throw(value, $$detect.$$is_lambda);
@@ -294,11 +333,12 @@ module ::Enumerable
       }
 
       if (ifnone !== undefined) {
-        if (typeof(ifnone) === 'function') {
-          return ifnone();
-        } else {
-          return ifnone;
+        // CRuby answers nil for the nil ifnone and sends #call to
+        // anything else (NoMethodError when it has none)
+        if (ifnone !== nil) {
+          return $send(ifnone, 'call');
         }
+        return nil;
       }
 
       return nil;
@@ -318,7 +358,7 @@ module ::Enumerable
 
       self.$each.$$p = function() {
         if (number <= current) {
-          result.push(arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments));
+          result.push(Opal.enum_entry(arguments));
         }
 
         current++;
@@ -338,7 +378,7 @@ module ::Enumerable
           dropping = true;
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+        let param = Opal.enum_entry(arguments);
 
         if (dropping) {
           let value = $yield1(block, param);
@@ -387,7 +427,7 @@ module ::Enumerable
       let buffer = [];
 
       self.$each.$$p = function() {
-        let element = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+        let element = Opal.enum_entry(arguments);
         buffer.push(element);
         if (buffer.length > n) {
           buffer.shift();
@@ -410,7 +450,7 @@ module ::Enumerable
 
     %x{
       self.$each.$$p = function() {
-        let item = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+        let item = Opal.enum_entry(arguments);
 
         $yield1(block, item);
       }
@@ -434,7 +474,7 @@ module ::Enumerable
       let slice = []
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+        let param = Opal.enum_entry(arguments);
 
         slice.push(param);
 
@@ -458,21 +498,29 @@ module ::Enumerable
   def each_with_index(*args, &block)
     return enum_for(:each_with_index, *args) { enumerator_size } unless block_given?
 
+    # CRuby 3.4+: each_with_index answers the underlying each call's
+    # return value, and the walk re-enters each (for an Enumerator
+    # receiver that re-dispatches the source method with the block, as
+    # CRuby does) - so select.each_with_index { true } runs select over
+    # the pairs and answers the selected Array. The block's value passes
+    # through the wrapper: the re-dispatched source method sees it.
     %x{
       let index = 0;
 
-      self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
-
-        block(param, index);
+      function ewi_wrapper() {
+        let param = Opal.enum_entry(arguments);
 
         index++;
-      };
+
+        return block(param, index - 1);
+      }
+
+      self.$each.$$p = ewi_wrapper;
 
       self.$each(...args);
-    }
 
-    self
+      return self;
+    }
   end
 
   def each_with_object(object, &block)
@@ -480,7 +528,7 @@ module ::Enumerable
 
     %x{
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+        let param = Opal.enum_entry(arguments);
 
         block(param, object);
       };
@@ -496,7 +544,7 @@ module ::Enumerable
       let result = [];
 
       self.$each.$$p = function() {
-        result.push(arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments));
+        result.push(Opal.enum_entry(arguments));
       };
 
       self.$each(...args);
@@ -512,7 +560,8 @@ module ::Enumerable
       let result = [];
 
       self.$each.$$p = function () {
-        let value = $yield1(block, arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments));
+        // CRuby's filter_map forwards the yielded values to the block raw
+        let value = $yieldX(block, arguments);
 
         if ($truthy(value)) {
           result.push(value);
@@ -532,7 +581,7 @@ module ::Enumerable
       let result = [];
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let param = Opal.enum_entry(arguments),
             value = $yield1(block, param);
 
         if ($truthy(value)) {
@@ -580,10 +629,26 @@ module ::Enumerable
 
   def first(number = undefined)
     if `number === undefined`
-      each do |value|
-        return value
-      end
-      nil
+      %x{
+        // a Generator-backed (or Lazy) source packs its yielded values
+        // for Enumerable#first, as everywhere in Enumerable
+        let $return = $thrower('return');
+
+        try {
+          self.$each.$$p = function () {
+            $return.$throw(Opal.enum_entry(arguments), false);
+          };
+
+          self.$each();
+        } catch ($e) {
+          if ($e === $return) return $e.$v;
+          throw $e;
+        } finally {
+          $return.is_orphan = true;
+        }
+
+        return nil;
+      }
     else
       result = []
       number = `$coerce_to(number, Opal.Integer, 'to_int')`
@@ -599,7 +664,7 @@ module ::Enumerable
       current = 0
 
       each do |*args|
-        `result.push(#{::Opal.destructure(args)})`
+        `result.push(Opal.enum_entry(args))`
 
         if `number <= ++current`
           return result
@@ -615,7 +680,40 @@ module ::Enumerable
       let result = [];
 
       self.$each.$$p = function $$grep() {
-        if (!$truthy($send(pattern, '===', comparableForPattern(arguments)))) {
+        let matched;
+
+        // CRuby's grep matching rule: a Regexp pattern is matched directly
+        // and only the block walk records $~ (match or nil, the
+        // sets-$~ family); the no-block walk leaves $~ alone - which is
+        // why it must not route a Regexp through ===, whose match records.
+        // Non-Regexp patterns go through === as ordinary objects.
+        if (pattern.$$is_regexp) {
+          let str = Opal.coerce_to_or_nil(Opal.enum_entry(arguments), Opal.String, "to_str");
+
+          if (str === nil || str === undefined) {
+            matched = false;
+
+            // a block walk records a non-string element's failed match as
+            // nil too (the === semantics the block path follows)
+            if (block !== nil) { #{$~ = nil}; }
+          } else {
+            let m = pattern.exec(str);
+
+            if (block !== nil) {
+              if (m) {
+                #{$~ = ::MatchData.new(`pattern`, `m`)};
+              } else {
+                #{$~ = nil};
+              }
+            }
+
+            matched = m !== null;
+          }
+        } else {
+          matched = $truthy($send(pattern, '===', comparableForPattern(arguments)));
+        }
+
+        if (!matched) {
           return;
         }
 
@@ -640,7 +738,37 @@ module ::Enumerable
       let result = [];
 
       self.$each.$$p = function $$grep_v() {
-        if ($truthy($send(pattern, '===', comparableForPattern(arguments)))) {
+        let matched;
+
+        // grep's $~ rule, as in #grep above: a Regexp is matched directly,
+        // recording only when a block is given
+        if (pattern.$$is_regexp) {
+          let str = Opal.coerce_to_or_nil(Opal.enum_entry(arguments), Opal.String, "to_str");
+
+          if (str === nil || str === undefined) {
+            matched = false;
+
+            // a block walk records a non-string element's failed match as
+            // nil too (the === semantics the block path follows)
+            if (block !== nil) { #{$~ = nil}; }
+          } else {
+            let m = pattern.exec(str);
+
+            if (block !== nil) {
+              if (m) {
+                #{$~ = ::MatchData.new(`pattern`, `m`)};
+              } else {
+                #{$~ = nil};
+              }
+            }
+
+            matched = m !== null;
+          }
+        } else {
+          matched = $truthy($send(pattern, '===', comparableForPattern(arguments)));
+        }
+
+        if (matched) {
           return;
         }
 
@@ -667,7 +795,7 @@ module ::Enumerable
       let hash = Opal.hash_new();
 
       self.$each.$$p = function () {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let param = Opal.enum_entry(arguments),
             value = $yield1(block, param),
             ary = Opal.hash_get(hash, value);
 
@@ -691,7 +819,7 @@ module ::Enumerable
 
       try {
         self.$each.$$p = function $$include() {
-          if ($eqeq(Opal.$destructure(arguments), obj)) {
+          if ($eqeq(Opal.enum_entry(arguments), obj)) {
             $return.$throw(true, $$include.$$is_lambda);
           }
         };
@@ -711,9 +839,15 @@ module ::Enumerable
     %x{
       let result = object;
 
+      // CRuby's C signature is (init_or_sym, sym): no arguments at all is
+      // an arity error raised before any walking
+      if (block === nil && object === undefined) {
+        $raise(Opal.ArgumentError, 'wrong number of arguments (given 0, expected 1..2)');
+      }
+
       if (block !== nil && sym === undefined) {
         self.$each.$$p = function() {
-          let value = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+          let value = Opal.enum_entry(arguments);
 
           if (result === undefined) {
             result = value;
@@ -727,16 +861,25 @@ module ::Enumerable
       }
       else {
         if (sym === undefined) {
-          if (!#{::Symbol === object}) {
-            #{::Kernel.raise ::TypeError, "#{object.inspect} is not a Symbol"};
-          }
-
           sym    = object;
           result = undefined;
         }
 
+        // Opal has Symbol == String, so the symbol argument is checked
+        // as a String and anything else goes through to_str (CRuby's
+        // "is not a symbol nor a string" TypeError otherwise)
+        if (!(typeof sym === 'string' || (sym && sym.$$is_string))) {
+          let coerced = #{::Opal.try_convert sym, ::String, :to_str};
+
+          if (coerced === nil) {
+            #{::Kernel.raise ::TypeError, "#{sym.inspect} is not a symbol nor a string"};
+          }
+
+          sym = coerced;
+        }
+
         self.$each.$$p = function() {
-          let value = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+          let value = Opal.enum_entry(arguments);
 
           if (result === undefined) {
             result = value;
@@ -775,7 +918,7 @@ module ::Enumerable
         let result, value;
 
         self.$each.$$p = function() {
-          let item = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+          let item = Opal.enum_entry(arguments);
 
           if (result === undefined) {
             result = item;
@@ -822,7 +965,7 @@ module ::Enumerable
         }
 
         self.$each.$$p = function () {
-          let item = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+          let item = Opal.enum_entry(arguments);
 
           if (best.length < n) {
             best.push(item);
@@ -867,7 +1010,7 @@ module ::Enumerable
           by;
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let param = Opal.enum_entry(arguments),
             value = $yield1(block, param);
 
         if (result === undefined) {
@@ -895,7 +1038,7 @@ module ::Enumerable
 
         if (block !== nil) {
           self.$each.$$p = function() {
-            let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+            let param = Opal.enum_entry(arguments);
 
             if (result === undefined) {
               result = param;
@@ -915,7 +1058,7 @@ module ::Enumerable
         }
         else {
           self.$each.$$p = function() {
-            let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+            let param = Opal.enum_entry(arguments);
 
             if (result === undefined) {
               result = param;
@@ -953,7 +1096,7 @@ module ::Enumerable
         }
 
         self.$each.$$p = function () {
-          let item = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+          let item = Opal.enum_entry(arguments);
 
           if (best.length < n) {
             best.push(item);
@@ -1002,7 +1145,7 @@ module ::Enumerable
           by;
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let param = Opal.enum_entry(arguments),
             value = $yield1(block, param);
 
         if (result === undefined) {
@@ -1028,7 +1171,7 @@ module ::Enumerable
       let min = nil, max = nil, first_time = true;
 
       self.$each.$$p = function () {
-        let element = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+        let element = Opal.enum_entry(arguments);
 
         if (first_time) {
           min = max = element;
@@ -1068,7 +1211,7 @@ module ::Enumerable
           max_by;
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let param = Opal.enum_entry(arguments),
             value = $yield1(block, param);
 
         if ((min_by === undefined) || #{`value` <=> `min_by`} < 0) {
@@ -1107,7 +1250,7 @@ module ::Enumerable
           };
         } else {
           self.$each.$$p = function $$none() {
-            if ($truthy(Opal.$destructure(arguments))) {
+            if ($truthy(Opal.enum_entry(arguments))) {
               $return.$throw(false, $$none.$$is_lambda);
             }
           };
@@ -1144,7 +1287,7 @@ module ::Enumerable
           };
         } else {
           self.$each.$$p = function $$one() {
-            if ($truthy(Opal.$destructure(arguments)) && ++count > 1) {
+            if ($truthy(Opal.enum_entry(arguments)) && ++count > 1) {
               $return.$throw(false, $$one.$$is_lambda);
             }
           };
@@ -1168,7 +1311,7 @@ module ::Enumerable
       let truthy = [], falsy = [], result;
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let param = Opal.enum_entry(arguments),
             value = $yield1(block, param);
 
         if ($truthy(value)) {
@@ -1192,7 +1335,7 @@ module ::Enumerable
       let result = [];
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let param = Opal.enum_entry(arguments),
             value = $yield1(block, param);
 
         if (!$truthy(value)) {
@@ -1210,16 +1353,18 @@ module ::Enumerable
     return enum_for(:reverse_each) { enumerator_size } unless block_given?
 
     %x{
+      // CRuby packs each source yield (rb_enum_values_pack) both into the
+      // returned array and into the block calls
       let result = [];
 
       self.$each.$$p = function() {
-        result.push(arguments);
+        result.push(Opal.enum_entry(arguments));
       };
 
       self.$each();
 
       for (let i = result.length - 1; i >= 0; i--) {
-        $yieldX(block, result[i]);
+        $yield1(block, result[i]);
       }
 
       return result;
@@ -1242,7 +1387,7 @@ module ::Enumerable
         if (block !== nil) {
           if (pattern === undefined) {
             self.$each.$$p = function() {
-              let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+              let param = Opal.enum_entry(arguments),
                   value = $yield1(block, param);
 
               if ($truthy(value) && slice.length > 0) {
@@ -1255,7 +1400,7 @@ module ::Enumerable
           }
           else {
             self.$each.$$p = function() {
-              let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+              let param = Opal.enum_entry(arguments),
                   value = block(param, #{pattern.dup});
 
               if ($truthy(value) && slice.length > 0) {
@@ -1269,7 +1414,7 @@ module ::Enumerable
         }
         else {
           self.$each.$$p = function() {
-            let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+            let param = Opal.enum_entry(arguments),
                 value = #{pattern === `param`};
 
             if ($truthy(value) && slice.length > 0) {
@@ -1308,7 +1453,7 @@ module ::Enumerable
         let accumulate;
 
         self.$each.$$p = function() {
-          let element = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+          let element = Opal.enum_entry(arguments),
               end_chunk = $yield1(block, element);
 
           if (accumulate == null) {
@@ -1338,34 +1483,33 @@ module ::Enumerable
 
     ::Enumerator.new do |yielder|
       %x{
-        let slice = nil, last_after = nil;
+        // CRuby keeps a pending buffer over packed entries: block(prev,
+        // entry) answers a boundary between the two, and the walk's last
+        // element is appended when the source ends (a single-element
+        // source answers [[element]] without ever calling the block)
+        let buffer = [], have_prev = false, prev = nil;
 
-        self.$each_cons.$$p = function() {
-          let params = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
-              before = params[0],
-              after = params[1],
-              match = $yieldX(block, [before, after]);
+        self.$each.$$p = function () {
+          let entry = Opal.enum_entry(arguments);
 
-          last_after = after;
+          if (have_prev) {
+            buffer.push(prev);
 
-          if (slice === nil) {
-            slice = [];
+            if ($truthy($yieldX(block, [prev, entry]))) {
+              #{yielder.yield(`buffer`)};
+              buffer = [];
+            }
           }
 
-          if ($truthy(match)) {
-            slice.push(before);
-            #{yielder.yield(`slice`)};
-            slice = [];
-          } else {
-            slice.push(before);
-          }
-        }
+          prev = entry;
+          have_prev = true;
+        };
 
-        self.$each_cons(2);
+        self.$each();
 
-        if (slice !== nil) {
-          slice.push(last_after);
-          #{yielder.yield(`slice`)};
+        if (have_prev) {
+          buffer.push(prev);
+          #{yielder.yield(`buffer`)};
         }
       }
     end
@@ -1389,10 +1533,15 @@ module ::Enumerable
     %x{
       let pairs = [];
 
-      self.$each.$$p = function $$sort_by() {
-        let arg = Opal.$destructure(arguments);
+      // the block handed to #each answers arity -1 (ruby/spec's mock gate
+      // verifies it can be yielded anything)
+      let collect_pair = function $$sort_by() {
+        let arg = Opal.enum_entry(arguments);
         pairs.push([$yield1(block, arg), arg]);
       };
+      collect_pair.$$arity = -1;
+
+      self.$each.$$p = collect_pair;
 
       self.$each();
 
@@ -1422,7 +1571,7 @@ module ::Enumerable
           compensation = 0;
 
       self.$each.$$p = function () {
-        let item = (block !== nil) ? $yieldX(block, arguments) : arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+        let item = (block !== nil) ? $yieldX(block, arguments) : Opal.enum_entry(arguments);
 
         if (typeof item === "number") {
           if (Number.isFinite(item) && typeof result === "number" && typeof compensation === "number") {
@@ -1456,17 +1605,33 @@ module ::Enumerable
   def take_while(&block)
     return enum_for :take_while unless block
 
-    result = []
+    %x{
+      // CRuby stops the walk at the first falsy value and answers the
+      // collected entries (one per yield, packed). The block itself gets
+      // the raw yield (ruby/spec's "initial args" example), the result
+      // array carries the packed entries.
+      let result = [],
+          $return = $thrower('return');
 
-    each do |*args|
-      value = ::Opal.destructure(args)
+      try {
+        self.$each.$$p = function () {
+          if (!$truthy($yieldX(block, arguments))) {
+            $return.$throw(result, false);
+          }
 
-      unless yield(value)
-        return result
-      end
+          result.push(Opal.enum_entry(arguments));
+        };
 
-      `result.push(value)`
-    end
+        self.$each();
+      } catch ($e) {
+        if ($e === $return) return $e.$v;
+        throw $e;
+      } finally {
+        $return.is_orphan = true;
+      }
+
+      return result;
+    }
   end
 
   def uniq(&block)
@@ -1475,7 +1640,7 @@ module ::Enumerable
           result = [];
 
       self.$each.$$p = function () {
-        let value = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let value = Opal.enum_entry(arguments),
             produced = (block !== nil) ? $yield1(block, value) : value;
 
         if (Opal.hash_get(hash, produced) === undefined) {
@@ -1500,7 +1665,7 @@ module ::Enumerable
       let out = (hash !== undefined) ? hash : Opal.hash_new();
 
       self.$each.$$p = function () {
-        let item = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments),
+        let item = Opal.enum_entry(arguments),
             count = Opal.hash_get(out, item);
 
         if (count === undefined) {
@@ -1523,7 +1688,7 @@ module ::Enumerable
       let hash = #{{}};
 
       self.$each.$$p = function() {
-        let param = arguments.length === 1 ? arguments[0] : Opal.$destructure(arguments);
+        let param = Opal.enum_entry(arguments);
         let ary = Opal.coerce_to_or_nil(param, Opal.Array, "to_ary"), key, val;
         if (!ary.$$is_array) {
           #{::Kernel.raise ::TypeError, "wrong element type #{`param`.class} (expected array)"}
@@ -1558,8 +1723,13 @@ module ::Enumerable
 
   def zip(*others, &block)
     %x{
-      // the block is not forwarded, as before
+      // Array#zip does the walking; the block (which makes zip answer nil
+      // and hands it each row) is forwarded
       let ary = self.$to_a();
+
+      if (block !== nil) {
+        ary.$zip.$$p = block;
+      }
 
       return ary.$zip.apply(ary, others);
     }

@@ -6,14 +6,64 @@ class ::Proc < `Function`
   `Opal.prop(self.$$prototype, '$$is_proc', true)`
   `Opal.prop(self.$$prototype, '$$is_lambda', false)`
 
-  def self.new(&block)
+  def self.new(*args, &block)
     unless block
       ::Kernel.raise ::ArgumentError, 'tried to create a Proc object without a block'
     end
 
-    `block.$$p = nil`
-    block
+    # the JS side reads the runtime registry for this class (Opal.Proc);
+    # a subclass calling .new takes the allocation path below
+    if `self === Opal.Proc`
+      `block.$$p = nil`
+      return block
+    end
+
+    # a Proc subclass: the instance must be a new callable of this class
+    # (CRuby allocates + initializes; the block is bound by .new itself -
+    # an initialize that does not 'super' still gets a callable instance),
+    # then initialize runs with the args and the block
+    %x{
+      var klass = self,
+          proc = $proc_copy(block, klass);
+      block.$$p = nil;
+      Opal.send(proc, 'initialize', args, block);
+      return proc;
+    }
   end
+
+  # CRuby refuses to allocate a Proc: no allocator is defined (subclasses
+  # inherit that refusal).
+  def self.allocate
+    ::Kernel.raise ::TypeError, "allocator undefined for #{name}"
+  end
+
+  %x{
+    // one copy of a proc body: a wrapper delegating to the original block,
+    // stamped with the callable markers (lambda-ness, arity, parameters,
+    // scope and break/return tokens) and, for subclasses, with the class
+    // and the method-bearing prototype chain.
+    function $proc_copy(body, klass) {
+      var copy = function () {
+        return body.apply(this, arguments);
+      };
+      copy.$$original_proc = body;
+      copy.$$is_proc = true;
+      copy.$$is_lambda = !!body.$$is_lambda;
+      if (body.$$arity != null) { copy.$$arity = body.$$arity; }
+      if (body.$$parameters) { copy.$$parameters = body.$$parameters; }
+      if (body.$$source_location) { copy.$$source_location = body.$$source_location; }
+      if (body.$$s) { copy.$$s = body.$$s; }
+      if (body.$$brk) { copy.$$brk = body.$$brk; }
+      if (body.$$ret) { copy.$$ret = body.$$ret; }
+      // the wrapper takes 0 declared params; keep the body's arity visible
+      Object.defineProperty(copy, 'length', { value: body.length, configurable: true });
+      if (klass && klass !== Opal.Proc) {
+        copy.$$class = klass;
+        Object.setPrototypeOf(copy, klass.$$prototype);
+      }
+      return copy;
+    }
+  }
 
   %x{
     function $call_lambda(self, args) {
@@ -80,9 +130,6 @@ class ::Proc < `Function`
   def ruby2_keywords
     self
   end
-
-  # Proc#== is the inherited object identity test; CRuby's eql? is its alias.
-  alias eql? ==
 
   def lambda?
     # This method should tell the user if the proc tricks are unavailable,
@@ -187,23 +234,51 @@ class ::Proc < `Function`
     }
   end
 
-  def dup
+  # CRuby's Proc#== is the *block* identity: dup/clone copies are equal to
+  # their original, two separate literals are not (the wrapper functions
+  # all delegate to the same original body, so compare through it).
+  def ==(other)
+    return false unless ::Proc === other
+
     %x{
-      var original_proc = self.$$original_proc || self,
-          proc = function () {
-            return original_proc.apply(this, arguments);
-          };
-
-      $each_ivar(self, function(prop) {
-        proc[prop] = self[prop];
-      });
-
-      return proc;
+      return ((self.$$original_proc || self) ===
+              (other.$$original_proc || other));
     }
   end
 
+  alias eql? ==
+
+  def dup
+    copy = `$proc_copy(self.$$original_proc || self, self.$$class)`
+    copy.copy_instance_variables(self)
+    copy.initialize_dup(self)
+    copy
+  end
+
+  def clone
+    copy = `$proc_copy(self.$$original_proc || self, self.$$class)`
+    copy.copy_instance_variables(self)
+    copy.copy_singleton_methods(self)
+    copy.initialize_clone(self)
+    copy.freeze if frozen?
+    copy
+  end
+
+  # CRuby 4 prints '#<Proc:0x<hex> file:line (lambda)>', with the Symbol
+  # procs' '(&:name)' marker glued to the address; BINARY tagged.
+  def to_s
+    desc = if (loc = source_location)
+      " #{loc[0]}:#{loc[1]}"
+    else
+      ''
+    end
+    tag = lambda? ? ' (lambda)' : ''
+    "#<Proc:0x#{__id__.to_s(16)}#{`self.$$desc || ''`}#{desc}#{tag}>".b
+  end
+
+  alias inspect to_s
+
   alias === call
-  alias clone dup
   alias yield call
   alias [] call
 end

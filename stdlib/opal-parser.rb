@@ -197,10 +197,14 @@ module Kernel
     if `Opal.coverage_eval_on()`
       str = ::Coverage.eval_coverage(str, file, line, default_eval_options)
     end
+    # the compiler takes no line offset (as in the irb bridge above):
+    # padding newlines shifts the line table, so a def in the string stamps
+    # source_location at file + line, as CRuby reports it
+    source = line && line > 1 ? ("\n" * (line - 1)) + str : str
     compiling_options = __OPAL_COMPILER_CONFIG__.merge(default_eval_options)
     # the code can use and assign the binding's local variables
     compiling_options[:scope_variables] = binding.local_variables.map(&:to_s) if binding
-    compiler = Opal::Compiler.new(str, compiling_options)
+    compiler = Opal::Compiler.new(source, compiling_options)
     code = compiler.compile
     code += compiler.source_map.to_data_uri_comment unless compiling_options[:no_source_map]
     if binding

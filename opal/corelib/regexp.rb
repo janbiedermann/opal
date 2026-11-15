@@ -325,6 +325,10 @@ class ::Regexp < `RegExp`
   end
 
   def ===(string)
+    # CRuby's Regexp#=== matches through the recording mechanism: $~ (and
+    # $1...) are set - match or nil - which is what makes `case x when /re/`
+    # bodies see $1. A non-string goes through to_str first, and one that
+    # has none clears $~ and answers false.
     `#{match(`Opal.coerce_to_or_nil(string, Opal.String, "to_str")`)} !== nil`
   end
 
