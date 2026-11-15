@@ -1533,6 +1533,31 @@ class ::IO
       sysread(length, out_string)
     end
 
+    # @private CRuby's check for the exception: keyword of the *_nonblock methods
+    def _check_exception_kwarg(exception) # @private
+      unless exception == true || exception == false
+        ::Kernel.raise ::ArgumentError, "expected true or false as exception: #{exception.inspect}"
+      end
+    end
+
+    def read_nonblock(length, out_string = nil, exception: true)
+      # Reads up to length bytes without blocking. The node platform reads its
+      # fds synchronously, so the data is always available (or EOF); only the
+      # exception: keyword contract and the out_string model gap apply.
+      _check_exception_kwarg(exception)
+      readpartial(length, out_string)
+    end
+
+    def write_nonblock(string, _opts = nil, exception: true)
+      # Writes the string without blocking; see read_nonblock for the
+      # platform note.
+      _check_exception_kwarg(exception)
+      if _opts
+        raise NotImplementedError, 'out_string buffer is currently not supported'
+      end
+      write(string)
+    end
+
     def set_encoding_by_bom
       # If the stream begins with a BOM (byte order marker),
       # consumes the BOM and sets the external encoding accordingly;

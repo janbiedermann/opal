@@ -6,7 +6,9 @@
 
   def initialize(*args)
     %x{
-      self.argv = $is_a(args[0], #{::Array}) ? args[0] : args;
+      // (args.length guard: a hole in the rest array reads as JS
+      // undefined, not nil, and Opal.is_a would die on it)
+      self.argv = (args.length > 0 && $is_a(args[0], #{::Array})) ? args[0] : args;
       self.lineno = 0;
       self.processed = false;
       self.binmode = false;
@@ -64,15 +66,24 @@
     }
   end
 
-  def each(sep = $/, limit = nil, chomp: false)
+  def each(*args, **kwargs, &block)
     # Returns an enumerator which iterates over each line (separated by sep,
-    # which defaults to your platform’s newline character) of each file in ARGV.
+    # which defaults to your platform's newline character) of each file in ARGV.
     # If a block is supplied, each line in turn will be yielded to the block,
     # otherwise an enumerator is returned.
-    return enum_for(:each, sep, limit, chomp: chomp) unless block_given?
+    return enum_for(:each, *args, **kwargs) unless block_given?
     @processed = true
-    while (ln = gets(sep, limit, chomp: chomp))
-      yield ln
+    loop do
+      f = file
+      break if f.nil?
+      # (the arguments pass through verbatim: when $stdin is some other
+      # object CRuby forwards the original call to its each_line, and the
+      # spec mocks count that call)
+      f.each_line(*args, **kwargs, &block)
+      break if f == $stdin
+      last = f
+      close
+      break if last == file
     end
     self
   end
@@ -301,7 +312,16 @@
   end
 
   # Reads at most maxlen bytes from the ARGF stream in non-blocking mode.
-  alias_method :read_nonblock, :__not_implemented__
+  def read_nonblock(*args, **kwargs)
+    file.read_nonblock(*args, **kwargs)
+  rescue EOFError => e
+    # (the current file ended but another waits: CRuby answers the empty
+    # string once, the file advance happening on the way, and the next
+    # call reads the next file)
+    raise e if argv.empty?
+    close
+    ''
+  end
 
   def readbyte
     @processed = true
@@ -326,10 +346,32 @@
     ln
   end
 
-  def readlines(sep = $/, limit = nil, chomp: false)
-    # Reads each file in ARGF in its entirety, returning an Array containing lines from the files.
-    each(sep, limit, chomp: chomp).to_a
+  def readlines(*args, **kwargs)
+    # Reads each file in ARGF in its entirety, returning an Array containing
+    # lines from the files. The call passes through to the current file's
+    # readlines (CRuby's ARGF forwards to the IO or to a $stdin stand-in).
+    @processed = true
+    result = []
+    begin
+      loop do
+        f = file
+        break if f.nil?
+        lines = f.readlines(*args, **kwargs)
+        result.concat(lines) if lines
+        break if f == $stdin
+        last = f
+        close
+        break if last == file
+      end
+    rescue IOError => e
+      # (ARGF#read has already walked to the end and left the last file
+      # closed: the stream is over, the lines so far are the answer)
+      raise e unless e.message.include? 'closed'
+    end
+    result
   end
+
+  alias to_a readlines
 
   def readpartial(len, out_string = nil)
     # Reads at most maxlen bytes from the ARGF stream.
@@ -394,12 +436,6 @@
   end
 
   alias_method :tell, :pos
-
-  def to_a
-    each.to_a
-  rescue
-    []
-  end
 
   alias_method :to_i, :fileno
 
