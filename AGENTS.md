@@ -885,6 +885,59 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   values pass PACKED to their blocks. Enumerable's no-block
   each/first/to_a-style walks pack; `Enumerator#each` itself keeps
   block-arity semantics (ruby/spec's :enum_each family).
+- Boxed mutable String mutation (`<<`/`concat`/`clear`, the String family close):
+  a `new String(...)` object cannot rewrite its [[StringData]] slot (its index
+  properties are non-writable), so a mutating boxed string keeps its characters in
+  an own `$$chars` property that `String.prototype.valueOf`/`#toString` read. Both
+  natives must be CAPTURED before the overrides (calling `this.toString()`, or
+  `String.prototype.valueOf`, after them re-enters and overflows the stack - and
+  `+this` inside valueOf is the same ToPrimitive trap). valueOf must answer a
+  primitive: the compiler emits `switch (x.valueOf())` for case/when and a switch
+  compares with === (a boxed answer silently misses every `when` - it killed mspec's
+  boot through `SpecGuard.ruby_version`). The base value and length/index views stay
+  stale (non-configurable): every corelib reader goes through valueOf/toString, the
+  contract stated at the top of corelib/string.rb. `Opal.string_append` is the shared
+  guard body (primitive receiver -> FrozenError, Integer-codepoint RangeError,
+  to_str coercion, Encoding.compatible? check, empty receiver adopts the argument's
+  tag); `<<`/`concat`/`clear` had to be REMOVED from the corelib/unsupported.rb stub
+  list - it loads after and would redefine them. Stub pairs need a real `alias`
+  where CRuby has one (next!/succ!): the define_method loop answers two bodies and
+  the `instance_method(:x) == instance_method(:y)` pins fail. What stays unfixable:
+  CRuby 3.4+ copies "optimized" literals through +@ and Opal marks literals as
+  such nowhere (the `String#+@` no-magic-comment name is filtered as the
+  frozen-literal model gap).
+- String#[]/#byteslice "bignum too big to convert into 'long'" guards (mspec's
+  `bignum_value` is 2**64): the signed-long range check must exempt JS `Infinity` -
+  String#index slices internally with `self[offset, Infinity]`, and an unexempt
+  guard turned every offset search into that RangeError. Paragraph-mode
+  each_line/lines with `chomp:` drops the WHOLE separator group
+  (`value.chomp(a[i + 1])`): chomping one "\n" off a "\n\n" separator leaves a
+  trailing newline.
+- Dir fds are DIR* entries (the Dir family close): the node seam's `dirp` object is
+  what `Dir.for_fd` shares (new `platform.dir_dup`), so the walk position AND the
+  close are one object and the second close answers Errno::EBADF('closedir');
+  `Dir#fileno` says IOError 'closed directory' (not 'closed stream').
+  Dir.fchdir/for_fd resolve real fds through fstatSync + /proc/self/fd
+  (`platform.dir_path`) raising EBADF/ENOTDIR('fchdir') - the stat_ok flag is set
+  AFTER fstatSync succeeds, setting it before the throwing call mis-raised ENOTDIR
+  for invalid fds. node has no fchdir, so Dir.fchdir is path-based (block form
+  restores the cwd and answers the block's value; wrap the Ruby-built path in
+  `String(...)` inside the x-string). Dir.glob/Dir.[] tag each entry with the
+  pattern's encoding (`arg.patenc` + `Opal.str`).
+- ARGF passes the argument through VERBATIM to $stdin's readline/readlines (a mock
+  without public readline must get the NoMethodError, not ARGF's own reader), wraps
+  stdin only when `args.length` is empty (not on respond_to? alone), `to_a` is a
+  real alias of readlines, and read_nonblock returns '' once at a mid-stream EOF
+  before advancing - the CRuby ARGFio EOF split. IO#read_nonblock validates the
+  `exception:` kwarg (CRuby's ArgumentError wording).
+- mspec filter semantics for the name-diff gate: a plain mspec_ruby run SKIPS
+  filtered examples (they leave the `N examples` count and never appear in the
+  `fails` inventory), so the inventory is exactly the UNFILTERED failures - dropping
+  a filter line for an example that still fails turns it into an inventory name.
+  Harvesting a family's true failures means emptying that family's filter block
+  only, and a PATTERN glob is non-recursive (`spec/ruby/core/string/*_spec.rb`
+  never runs `string/unpack/*_spec.rb`), so those lines cannot be judged from the
+  leg and stay untouched.
 - `Regexp#===` records `$~`/`$1` (match or nil; a non-string without to_str
   clears $~ too): `case arch when /re/` bodies read `$1`, and
   `stdlib/rubygems/platform.rb` boots on exactly that - a non-recording
