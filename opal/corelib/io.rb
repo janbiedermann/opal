@@ -91,7 +91,6 @@ class ::IO
       let io;
       try {
         let path = $coerce_to_or_raise(p, Opal.String, "to_path");
-        if (path[0] === '|') $raise(Opal.NotImplementedError, "read with '|' is not available");
 
         let opts = o;
         let open_args = $hash_get(opts, 'open_args');
@@ -114,7 +113,6 @@ class ::IO
       let io;
       try {
         let path = $coerce_to_or_raise(p, Opal.String, "to_path");
-        if (path[0] === '|') $raise(Opal.NotImplementedError, "write with '|' is not available");
 
         let opts = o, offset = f;
         if (offset.$$is_hash && Object.keys(opts.$$s || {}).length === 0) {
