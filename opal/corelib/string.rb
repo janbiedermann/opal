@@ -107,6 +107,9 @@ class ::String < `String`
         // the top of this file is what makes that hold)
       }
     }
+    // IO#read's out_string buffer writes through these too
+    Opal.string_data = string_data;
+    Opal.set_string_data = set_string_data;
 
     // Every reader in corelib goes through valueOf (see the note at the top
     // of this file), so the override gives the mutating methods one place
@@ -1038,7 +1041,12 @@ class ::String < `String`
       }
 
       var result = '',
-          string = self.valueOf();
+          string = self.valueOf(),
+          // (CRuby's * always answers a fresh mutable String; a boxed
+          // receiver keeps that shape - the boxed $$chars model at the top
+          // of this file is what makes such a result usable as an
+          // IO read buffer)
+          boxed = typeof self === 'object';
 
       // All credit for the bit-twiddling magic code below goes to Mozilla
       // polyfill implementation of String.prototype.repeat() posted here:
@@ -1059,7 +1067,7 @@ class ::String < `String`
         string = string + string;
       }
 
-      return result;
+      return boxed ? new String(result) : result;
     }
   end
 
@@ -1073,7 +1081,15 @@ class ::String < `String`
   end
 
   def +@
-    frozen? ? dup : self
+    # (CRuby's +@ copies "optimized" literal strings and answers self for
+    # anything already mutable. A primitive String is Opal's frozen literal,
+    # so the copy becomes a boxed String object: the mutating methods carry
+    # its characters in the $$chars slot (see the note at the top of this
+    # file); boxed receivers are already mutable and answer themselves.)
+    %x{
+      if (typeof self === 'string' || self.$$frozen) return self.$dup();
+      return self;
+    }
   end
 
   def -@
@@ -2083,8 +2099,11 @@ class ::String < `String`
     self
   end
 
+  # (not `self.length`: for a boxed mutable String the native property is
+  # the stale base value; the contract at the top of this file means readers
+  # go through valueOf)
   def empty?
-    `self.length === 0`
+    `self.valueOf() === ''`
   end
 
   def encode(encoding = nil, from = nil, **options)

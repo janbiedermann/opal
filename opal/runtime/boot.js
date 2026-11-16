@@ -537,6 +537,17 @@
   Opal.last_promise = null;
   Opal.promise_unhandled_exception = false;
 
+  // CRuby flushes the stdio buffers at exit, including the plain fall-off-
+  // the-end one. The Ruby-level write buffer (IO#write with sync off) only
+  // reaches the fd through IO#flush, so the queue drain runs this hook.
+  // (misc.rb's run_end_procs_and_exit covers the Kernel#exit path.)
+  Opal.io_flush_at_queue_tail = function () {
+    var out = Opal.gvars && Opal.gvars.stdout;
+    if (out && out.$flush) {
+      try { out.$flush(); } catch { /* a broken pipe still exits */ }
+    }
+  };
+
   // Queue
   // -----
 
@@ -569,14 +580,20 @@
       // Promise(V2).
       Opal.last_promise = Opal.last_promise.then(function() {
         if (!Opal.promise_unhandled_exception) return proc(Opal);
-      }).catch($uncaught_exception);
+      }).catch($uncaught_exception).then(function () {
+        if (!Opal.promise_unhandled_exception) Opal.io_flush_at_queue_tail();
+      });
       return Opal.last_promise;
     }
     else {
       try {
         var ret = proc(Opal);
         if (ret instanceof Promise) {
-          Opal.last_promise = ret;
+          Opal.last_promise = ret.then(function () {
+            if (!Opal.promise_unhandled_exception) Opal.io_flush_at_queue_tail();
+          });
+        } else {
+          Opal.io_flush_at_queue_tail();
         }
         return ret;
       }

@@ -129,7 +129,10 @@ module UpCommand
       options[:config_ru] = ARGV[0] if ARGV[0]
 
       if options[:log]
-        options[:logger] = Logger.new(File.open(options[:log], 'a'))
+        # (CRuby's Logger LogDevice opens its file with sync = true, so log
+        # lines reach disk without a flush; our write buffer needs the same)
+        options[:logger] = Logger.new(
+          File.open(options[:log], 'a').tap { |f| f.sync = true })
       end
       if options[:pid_file]
         File.write(options[:pid_file], `process.pid.toString()`)

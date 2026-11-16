@@ -47,6 +47,16 @@ module ::Opal
       end
     end
 
+    # CRuby's exit flushes the stdio buffers (and a flush raising EPIPE on a
+    # broken pipe still runs the remaining exit cleanup); our write buffer
+    # only reaches a Ruby-level fd through IO#flush, so do it here.
+    unless $stdout.nil?
+      begin
+        $stdout.flush
+      rescue
+      end
+    end
+
     `$platform.exit(status)`
   end
 

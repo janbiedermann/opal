@@ -887,12 +887,35 @@ if (Opal.platform.name == "node") {
         this.write_pos -= max_read;
         return max_read;
       }
-      write(io_buffer, buffer_offset, count) {
+      write(io_buffer, buffer_offset, count, fd, nonblock) {
         if (count == null) count = Infinity;
         let dv = io_buffer.data_view,
           i = 0,
           max_write = Math.min(count, dv.byteLength - buffer_offset);
         if (max_write === 0) return 0; // nothing to write
+        // (OS-pipe semantics: a write to a stream whose reading end was
+        // closed answers EPIPE - CRuby's write(2) raises it too, SIGPIPE
+        // being ignored - and a full pipe answers EAGAIN where a real
+        // blocking write(2) would wait for a reader)
+        const PIPE_CAPACITY = 65536; // Linux's pipe buffer
+        if ((fd === this.rfd && this.wclosed) || (fd === this.wfd && this.rclosed))
+          Opal.Kernel.$raise(Opal.Errno.EPIPE.$new());
+        // (only an O_NONBLOCK fd answers the short write(2)/EAGAIN pair; a
+        // blocking fd would wait for a reader, which the synchronous runner
+        // cannot, so it gets the EAGAIN as the closest answer)
+        let room = PIPE_CAPACITY - this.write_pos;
+        // (a full pipe: an O_NONBLOCK fd answers the 0-length write(2) that
+        // rb_io_write turns into the partial answer or the EAGAIN, while a
+        // blocking one would wait for a reader the runner cannot pump)
+        if (room <= 0) {
+          if (nonblock) return 0;
+          Opal.Kernel.$raise(Opal.IO.EAGAINWaitWritable.$new());
+        }
+        if (nonblock) {
+          if (max_write > room) max_write = room;
+        } else if (max_write > room) {
+          Opal.Kernel.$raise(Opal.IO.EAGAINWaitWritable.$new());
+        }
         if (this.write_pos + max_write > this.data_view.byteLength) {
           let buffer = this.data_view.buffer.transfer(this.data_view.byteLength + max_write);
           this.data_view = new DataView(buffer);
@@ -941,22 +964,46 @@ if (Opal.platform.name == "node") {
       if (platform.pipes[fd]) return platform.pipes[fd].eof(fd);
       return false;
     };
+    // (CRuby's close/flush error surface asks whether the *other* end of a
+    // pipe is already gone: the reading end of a writing fd (write(2) says
+    // EPIPE) or the writing end of a reading fd (read(2) says EOF). The
+    // SpawnPipe popen ends answer through their own half-close state.)
+    platform.pipe_end_closed = (fd) => {
+      let pp = platform.pipes[fd];
+      if (!pp || !("rclosed" in pp)) return false;
+      return fd === pp.wfd ? pp.rclosed : fd === pp.rfd ? pp.wclosed : false;
+    };
 
     // IO.popen
     class SpawnPipe {
       constructor(buff_size, cmd, args, mode, options) {
         this.write_pos = 0;
         this.closed = false;
+        this.options = options;
         [this.pfd, this.ptd] = Pipe.get_fd();
         if (options.err) {
           this.err = options.err;
           delete options.err;
         }
-        [cmd, args] = shell_join_call(cmd, args);
+        if (Array.isArray(cmd)) {
+          // (a pre-split argv array from the [[cmd, argv0], args] rename
+          // form: exec it directly, the caller already built the sh -c line)
+          this.cmd = cmd[0];
+          this.args = cmd.slice(1);
+        } else {
+          [cmd, args] = shell_join_call(cmd, args);
+          this.cmd = cmd;
+          this.args = args;
+        }
+        this.mode = mode;
         if (mode == "r") {
           // simply spawnSync and read data afterwards
-          this.chpr = child_process.spawnSync(cmd, args, options);
-          if (this.chpr.pid) popen_pids[this.chpr.pid] = true;
+          if (Array.isArray(this.args)) delete options.shell; // pre-split argv
+          if (options.timeout === undefined) options.timeout = 15000;
+          // (the same hang guard the deferred run uses: a looping child
+          // cannot outlive the sync spawn)
+                    this.chpr = child_process.spawnSync(this.cmd, this.args, options);
+                    if (this.chpr.pid) popen_pids[this.chpr.pid] = true;
           if (this.chpr.stdout) {
             let length = this.chpr.stdout.byteLength;
             if (this.err == "out") length += this.chpr.stderr.byteLength;
@@ -970,43 +1017,67 @@ if (Opal.platform.name == "node") {
             this.data_view = new DataView(new ArrayBuffer(buff_size));
           }
         } else {
-          this.data_view = new DataView(new ArrayBuffer(buff_size));
-          this.tencoder = new TextEncoder();
-          let pipe = this;
-          function process_data(data) {
-            if (!data) return;
-            let i = 0,
-              uint8ary = pipe.tencoder.encode(data.toString("utf8"));
-            if (pipe.data_view.byte_length - pipe.write_pos < uint8ary.byteLength) {
-              let buffer = pipe.data_view.buffer.transfer(pipe.write_pos + uint8ary.byteLength);
-              pipe.data_view = new DataView(buffer);
-            }
-            for (; i < uint8ary.byteLength; ) {
-              pipe.data_view.setUint8(pipe.write_pos++, uint8ary[i++]);
-            }
-          }
-          this.chpr = child_process.spawn(cmd, args, options);
-          if (this.chpr.pid) popen_pids[this.chpr.pid] = true;
-          if (this.chpr.stdout) {
-            this.chpr.stdout.on("data", process_data);
-            this.chpr.stdout.on("end", process_data);
-            if (this.err == "out") {
-              this.chpr.stderr.on("data", process_data);
-              this.chpr.stderr.on("end", process_data);
-            }
-          }
-          this.chpr.on("exit", function (_code) {
-            pipe.closed = true;
-          });
+          // (duplex and write modes collect the input and run the child
+          // through spawnSync when the stream is first read or closed: the
+          // synchronous Ruby program never pumps the libuv loop, so an
+          // async child's stdout data would never arrive in time)
+          this.pending = [];
+          this.pending_length = 0;
+          this.running = false;
+          this.write_done = false;
         }
+      }
+      _run() {
+        if (this.running || this.mode === "r") return;
+        this.running = true;
+        let input = Buffer.concat(this.pending);
+        this.pending = null;
+        let opts = Object.assign({}, this.options);
+        opts.input = input;
+        opts.timeout = 15000; // a looping child cannot outlive the deferred run
+        let res;
+        try {
+          res = child_process.spawnSync(this.cmd, this.args, opts);
+        } catch {
+          // ENOEXEC-style spawn failure: fall back to the async spawn so
+          // the error surfaces the way it used to
+          this.chpr = child_process.spawn(this.cmd, this.args, this.options);
+          if (this.chpr.pid) popen_pids[this.chpr.pid] = true;
+          return;
+        }
+        if (res.error) {
+          throw new Error(res.error.message);
+        }
+        let length = res.stdout ? res.stdout.byteLength : 0;
+        if (this.err == "out" && res.stderr) length += res.stderr.byteLength;
+        let a = new ArrayBuffer(length), u = new Uint8Array(a);
+        if (res.stdout) new Uint8Array(res.stdout.buffer, res.stdout.byteOffset, res.stdout.byteLength).forEach((b, i) => u[i] = b);
+        if (this.err == "out" && res.stderr)
+          new Uint8Array(res.stderr.buffer, res.stderr.byteOffset, res.stderr.byteLength).forEach((b, i) => u[length - res.stderr.byteLength + i] = b);
+        this.data_view = new DataView(a);
+        this.write_pos = length;
+        this.chpr = { pid: res.pid, status: res.status, signal: res.signal, killed: false, stdin: null, stdout: null, stderr: null };
+        if (res.pid) popen_pids[res.pid] = true;
+        this.closed = true; // the child already ran to completion
+      }
+      half_close_write() {
+        this.write_done = true;
+        if (this.mode !== "r") this._run_safe();
+      }
+      _run_safe() {
+        try { this._run(); } catch { /* the read path reports it */ }
       }
       get fd() {
         return this.pfd;
       }
+      get popen_pid() {
+        return this.chpr ? (this.chpr.pid ?? null) : null;
+      }
       get pid() {
-        return this.chpr.pid;
+        return this.chpr ? (this.chpr.pid ?? null) : null;
       }
       read(io_buffer, buffer_offset, count) {
+        if (this.mode !== "r") this._run_safe();
         if (this.write_pos === 0) return 0; // nothing to read
         if (count == null) count = Infinity;
         let dv = io_buffer.data_view,
@@ -1020,32 +1091,48 @@ if (Opal.platform.name == "node") {
         this.write_pos -= max_read;
         return max_read;
       }
-      write(io_buffer, buffer_offset, count) {
-        if (this.closed) return -1;
+      write(io_buffer, buffer_offset, count, fd) {
+        if (this.mode === "r" || this.write_done) return -1;
         if (count == null) count = Infinity;
-        let uint8ary = new Uint8Array(io_buffer.data_view.buffer),
-          max_write = Math.min(count, uint8ary.byteLength - buffer_offset);
+        let dv = io_buffer.data_view,
+          i = 0,
+          max_write = Math.min(count, dv.byteLength - buffer_offset);
         if (max_write === 0) return 0; // nothing to write
-        if (buffer_offset > 0 || buffer_offset + max_write < uint8ary.byteLength)
-          uint8ary = new Uint8Array(uint8ary.buffer.slice(buffer_offset, buffer_offset + max_write));
-        this.chpr.stdin.write(uint8ary);
+        // (the deferred child has not read anything yet, so the pending
+        // input stands in for the pipe buffer's fill)
+        if (this.pending_length >= 65536)
+          Opal.Kernel.$raise(Opal.IO.EAGAINWaitWritable.$new());
+        let buf = Buffer.alloc(max_write);
+        for (; i < max_write; i++) buf[i] = dv.getUint8(buffer_offset + i);
+        this.pending.push(buf);
+        this.pending_length += max_write;
         return max_write;
       }
       eof(_fd) {
+        // (a deferred child that has not run yet cannot be trusted to
+        // be at EOF: it is still waiting for its input, like an open pipe)
+        if (this.mode !== "r" && !this.running && this.pending.length === 0 && !this.write_done) return false;
+        if (this.mode !== "r") this._run_safe();
         return this.write_pos < 1;
       }
       close(_fd) {
+        if (this.mode !== "r") this._run_safe();
         if (!this.closed) {
           this.closed = true;
           try {
             if (this.chpr) this.chpr.kill();
           } catch {}
-          try {
-            fs.closeSync(this.pfd);
-          } catch {}
-          fs.rmSync(this.ptd, { recursive: true });
         }
-        return this.chpr.status == null ? this.chpr.exitCode : this.chpr.status;
+        try {
+          fs.closeSync(this.pfd);
+        } catch {}
+        fs.rmSync(this.ptd, { recursive: true });
+        if (!this.chpr) return 0;
+        // (a signal death - the run timeout's SIGTERM among them - carries
+        // a null status: hand that through, CRuby's $? answers a Status with
+        // a nil exitstatus for a killed child, and exitCode only exists on
+        // the async spawn object)
+        return this.chpr.status ?? this.chpr.exitCode ?? null;
       }
     }
 
@@ -1053,6 +1140,13 @@ if (Opal.platform.name == "node") {
       let pp = new SpawnPipe(1024, cmd, args, mode, options);
       platform.pipes[pp.fd] = pp;
       return [pp.fd, pp.pid];
+    };
+
+    // IO#close_write's half-close of a popen stream: the write end is shut
+    // (the child sees EOF) while the read end stays open
+    platform.io_half_close_write = function (fd) {
+      const pp = platform.pipes[fd];
+      if (pp && pp.half_close_write) pp.half_close_write();
     };
 
     // IO
@@ -1132,7 +1226,10 @@ if (Opal.platform.name == "node") {
           file = fs.fstatSync(fd).isFile();
         } catch {}
       }
-      return [tty, pipe, file];
+      // (a popen stream answers its class marker here, so the Ruby side can
+      // ask for the write-end half-close; the pid may not exist yet when the
+      // child spawn is deferred)
+      return [tty, pipe, file, platform.pipes[fd]?.half_close_write ? "spawn" : null];
     };
     platform.io_open_path = (path_name, flags, perm) => {
       let mode = flags_to_mode(flags);
@@ -1180,6 +1277,18 @@ if (Opal.platform.name == "node") {
       process.stdin.setRawMode(!!on);
       return true;
     };
+    platform.fd_flags = (fd) => {
+      // the access mode bits of a descriptor, for the mode check io.c does
+      // with F_GETFL; null when /proc cannot answer (non-Linux or bad fd)
+      try {
+        const info = fs.readFileSync('/proc/self/fdinfo/' + fd, 'utf8');
+        const m = /^flags:[ \t]*([0-9a-f]+)/im.exec(info);
+        return m ? parseInt(m[1], 16) : null;
+      } catch {
+        return null;
+      }
+    };
+
     platform.io_write = (fd, io_buffer, buffer_offset, pos, count) => {
       let data = io_buffer.data_view;
       // Also in theory its possible to use fs.writeSync for std*, but in reality that works only half the time and
@@ -1191,7 +1300,7 @@ if (Opal.platform.name == "node") {
         return data.byteLength;
       }
       let pp = platform.pipes[fd];
-      if (pp) return pp.write(io_buffer, buffer_offset, count);
+      if (pp) return pp.write(io_buffer, buffer_offset, count, fd, pp.nonblock);
       return action(fs.writeSync, fd, data, buffer_offset, count, pos);
     };
 

@@ -1,4 +1,4 @@
-# helpers: platform, coerce_to, coerce_to_or_nil, coerce_to_or_raise, str, mode_to_flags, raise, yield1, hash_new, hash_get, to_ary, pop_exception
+# helpers: platform, coerce_to, coerce_to_or_nil, coerce_to_or_raise, str, mode_to_flags, raise, send, yield1, hash_new, hash_get, to_ary, pop_exception, deny_frozen_access
 # backtick_javascript: true
 
 require 'io/buffer'
@@ -14,8 +14,6 @@ class ::IO
   PRIORITY = 2
   WRITABLE = 4
 
-  # Ruby's non-blocking IO contract: a read or write that would block
-  # answers Errno::EAGAIN, and that class answers these marker modules -
   # applications rescue IO::WaitReadable rather than the errno.
   module WaitReadable
   end
@@ -23,18 +21,45 @@ class ::IO
   module WaitWritable
   end
 
-  ::Errno::EAGAIN.include ::IO::WaitReadable
-  ::Errno::EAGAIN.include ::IO::WaitWritable
+  # Ruby's non-blocking IO contract: a read or write that would block
+  # answers IO::EAGAINWaitReadable / IO::EAGAINWaitWritable - a subclass of
+  # the Errno class that also carries these marker modules (Errno::EAGAIN
+  # itself does NOT carry them; the uclass per errno number is where they
+  # live). CRuby names the EWOULDBLOCK spellings the very same classes.
+  class EAGAINWaitReadable < ::Errno::EAGAIN
+    include ::IO::WaitReadable
+  end
+
+  class EAGAINWaitWritable < ::Errno::EAGAIN
+    include ::IO::WaitWritable
+  end
+
+  if ::Errno::EWOULDBLOCK == ::Errno::EAGAIN
+    # (one class per errno number, so EWOULDBLOCKWait* are the same
+    # constants - CRuby shares its uclasses the same way)
+    EWOULDBLOCKWaitReadable = EAGAINWaitReadable
+    EWOULDBLOCKWaitWritable = EAGAINWaitWritable
+  else
+    class EWOULDBLOCKWaitReadable < ::Errno::EWOULDBLOCK
+      include ::IO::WaitReadable
+    end
+
+    class EWOULDBLOCKWaitWritable < ::Errno::EWOULDBLOCK
+      include ::IO::WaitWritable
+    end
+  end
 
   %x{
     const DEFAULT_BUFFER_SIZE = #{::IO::Buffer::DEFAULT_SIZE};
 
     function check_readable(io) {
-      if (io.closed === "read" || io.closed === "both" ) #{raise IOError, 'closed for reading'};
+      if (io.closed === "both") #{raise IOError, 'closed stream'};
+      if (io.closed === "read") #{raise IOError, 'not opened for reading'};
     }
 
     function check_writable(io) {
-      if (io.closed === "write" || io.closed === "both" ) #{raise IOError, 'not opened for writing'};
+      if (io.closed === "both") #{raise IOError, 'closed stream'};
+      if (io.closed === "write") #{raise IOError, 'not opened for writing'};
     }
 
     function is_nil(v) {
@@ -47,6 +72,270 @@ class ::IO
 
     function check_open(io) {
       if (io.closed === "both") #{raise IOError, 'closed stream'};
+    }
+
+    // CRuby's ungetc/ungetbyte: pushed-back bytes sit on top of the stream
+    // and the next reads consume them before the file data. The stack is a
+    // plain byte array whose index 0 is the next byte to read; each call
+    // prepends its block, so separate calls stack LIFO while the bytes of
+    // one String come out in order. The position keeps CRuby's bookkeeping:
+    // pushing decrements it, consuming increments it, so it can sit below
+    // the physical read offset (which is the position plus the pending count).
+    function unget_push(io, bytes) {
+      if (bytes.length === 0) return;
+      let u = io.unget;
+      if (u === undefined || u === nil) u = io.unget = [];
+      for (let i = bytes.length - 1; i >= 0; i--) u.unshift(bytes[i]);
+      io.pos -= bytes.length;
+    }
+
+    // Move up to max of the pending bytes into the head of io.buffer and
+    // return how many were moved (0 when nothing is pending); the position
+    // moves with them, so the read loops stay one consistent frame: the
+    // buffer head and io.pos both point at the start of the file region.
+    function unget_drain(io, max) {
+      let u = io.unget;
+      if (u === undefined || u === nil || u.length === 0) return 0;
+      let n = Math.min(u.length, max);
+      if (io.buffer.$size() < n) io.buffer.$resize(n);
+      let dv = io.buffer.data_view;
+      for (let i = 0; i < n; i++) dv.setUint8(i, u[i]);
+      io.unget = n === u.length ? nil : u.slice(n);
+      io.pos += n;
+      return n;
+    }
+
+    function unget_has(io) {
+      let u = io.unget;
+      return u !== undefined && u !== nil && u.length > 0;
+    }
+
+    // CRuby's sysread/sysseek refuse to run while the getc/unget buffer
+    // holds bytes a raw read would skip; gets/readline leave such a buffer
+    // behind (IO#read itself does not, and seek/pos= clear both).
+    function check_buffered(io, op) {
+      if (unget_has(io) || io.buffered === true)
+        $raise(Opal.IOError, op + ' for buffered IO');
+    }
+
+    // CRuby keeps IO#write bytes in a userspace buffer until sync/flush/
+    // close pushes them through the encoder to the fd. The emulated stream
+    // writes straight through, but the buffer's *error surface* is modeled:
+    // write collects the pending bytes here and flush/close runs them, so
+    // a closed pipe answers EPIPE at flush/close - CRuby's write(2) does -
+    // and not before. A failed direct write (syswrite, and the sync and
+    // nonblocking flushes that follow an IO#write) discards the buffer the
+    // way CRuby's io_buffer_clear does; a failed plain flush keeps it, as
+    // C's fflush does, so the next flush/close retries and raises again.
+    function flush_pending(io, keep_on_error) {
+      // (the syswrite tail's fsync re-enters flush: the outer dive is
+      // delivering right now and must not see the queue again; the guard
+      // tests === true because the cleared marker is Opal nil, truthy in JS)
+      if (io.flushing === true) return;
+      let p = io.write_pending;   // the outer dive is delivering right now,
+      if (p === undefined || p === nil || p === null) return; // and must not see the queue again)
+      let healthy = io.pending_queued_healthy;
+      io.buffered_w = nil; // (the dive's own syswrite calls must not trip
+      io.flushing = true;  // the syswrite-after-buffered-write warning)
+      try {
+        while (p.length) {
+          io.$syswrite(p[0]);
+          p.shift();
+        }
+        io.write_pending = nil;
+        io.pending_queued_healthy = nil;
+        io.pending_bytes = 0;
+      } catch (e) {
+        // (a failed syswrite dive clears the queue as its own buffer, for
+        // the caller is precisely that queued content: a plain flush keeps
+        // it, C's fflush semantics)
+        if (keep_on_error) {
+          io.write_pending = p;
+          io.pending_queued_healthy = healthy;
+        } else {
+          io.write_pending = nil;
+          io.pending_queued_healthy = nil;
+          io.pending_bytes = 0;
+        }
+        throw e;
+      }
+      finally { io.flushing = nil; }
+    }
+
+    // io_purge_failed: a failed direct write (syswrite, write_nonblock, and
+    // the sync writes' flushes) drops the pending IO#write bytes along
+    // with the buffer's live-state markings.
+    function purge_failed(io) {
+      io.write_pending = nil;
+      io.pending_queued_healthy = nil;
+      io.pending_bytes = 0;
+      let pp = $platform.pipes[io.fd];
+      if (pp) pp.had_data = false;
+    }
+
+    // CRuby's rb_io_close runs the buffered IO#write content through the
+    // encoder: pending bytes of a pipe whose other end has gone raise
+    // EPIPE - their content is live buffered state once the pipe had
+    // delivered, or was queued while the pipe was open - while a buffer
+    // discarded by the failed direct writes (io_buffer_clear) leaves close
+    // silent. Plain files always flush: their data must reach the disk.
+    function close_finalize(io) {
+      let p = io.write_pending;
+      let pending = p !== undefined && p !== nil && p !== null && p.length > 0;
+      let pp = $platform.pipes[io.fd];
+      if (pending && truthy(io.pipe) && $platform.pipe_end_closed(io.fd) &&
+          (io.pending_queued_healthy === true || (pp && pp.had_data === true)))
+        $raise(#{::Errno::EPIPE});
+      try {
+        flush_pending(io);
+      } catch { /* the fd goes regardless, and quietly */ }
+    }
+
+    // The seek/sysseek shared body. CRuby runs the offset through rb_big2long
+    // (RangeError ahead of any EINVAL) and both clear the getc buffer; only
+    // sysseek takes the buffered-stream check, seek must run after ungetc.
+    function do_sysseek(io, offset, whence) {
+      // (seek/sysseek push the buffered IO#write bytes through before the
+      // move, and SEEK_END then measures the file with them inside)
+      flush_pending(io);
+      let sz = io.$stat().$size();
+      offset = $coerce_to_or_raise(offset, Opal.Integer, "to_int");
+      if (offset >= Math.pow(2, 63) || offset < -Math.pow(2, 63))
+        $raise(Opal.RangeError, "bignum too big to convert into 'long'");
+      let new_pos = nil;
+      if (whence === 0 || whence === 'SET') {
+        if (offset < 0) $raise(#{::Errno::EINVAL}, 'wrong value for offset');
+        new_pos = offset;
+      } else if (whence === 1 || whence === 'CUR') {
+        new_pos = io.pos + offset;
+      } else if (whence === 2 || whence === 'END') {
+        new_pos = sz + offset;
+      } else if (truthy(whence)) {
+        $raise(#{::Errno::EINVAL}, 'wrong value for whence');
+      }
+      io.pos = new_pos;
+      io.unget = nil;
+      io.buffered = nil;
+      return new_pos;
+    }
+
+    // The sysread/readpartial shared body. io_partial tells the two apart
+    // where CRuby's rb_io_readpartial and rb_io_sysread differ: the length-0
+    // out_string answer (readpartial clears the buffer, sysread leaves it),
+    // and the buffered-stream guard carries the caller's own name.
+    function do_sysread(io, length, out_string, io_partial, nb, exc) {
+      let buf = nil;
+      if (out_string !== nil) {
+        buf = $coerce_to_or_raise(out_string, Opal.String, 'to_str');
+        // (a primitive String is Opal's frozen literal; CRuby refuses a
+        // frozen buffer before the closed-stream and length checks run)
+        if (typeof buf === 'string')
+          $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + buf + '"');
+        $deny_frozen_access(buf);
+      }
+
+      try {
+        // (CRuby reports the closed stream before anything the length
+        // argument could answer, and its EOFError carries this message)
+        check_open(io);
+        // (CRuby's stdio runs the buffered IO#write content through before
+        // any read of the same stream, so a buffered write is visible to
+        // the next read; pipes get the same delivery order)
+        flush_pending(io);
+        if (io.opened === 'write') #{raise IOError, 'not opened for reading'};
+        check_readable(io);
+        // (only the raw sysread refuses a stream whose buffer holds unread
+        // bytes; readpartial is the buffered reader and merges them instead)
+        if (!io_partial) check_buffered(io, 'sysread');
+        if (length !== nil && length < 0)
+          $raise(Opal.ArgumentError, 'negative string size (or size too big)');
+        // (the length runs through rb_long2int: out of the signed long range
+        // it raises; the Infinity sentinel, nil and Infinity stay exempt)
+        if (Number.isFinite(length) && (length >= Math.pow(2, 63) || length < -Math.pow(2, 63)))
+          $raise(Opal.RangeError, "bignum too big to convert into 'long'");
+
+        let enc = #{::Encoding::BINARY};
+        if (length === 0) {
+          if (buf !== nil && io_partial) Opal.set_string_data(buf, '');
+          return buf !== nil ? buf : $str('', enc);
+        }
+
+        // (the emulated IO.pipe ends hold their data in the platform's pipe
+        // table; an empty pipe whose writer is still open is NOT at EOF for
+        // the nonblocking read - CRuby's read(2) answers EAGAIN there)
+        let pipe_emu = $platform.pipes !== undefined && $platform.pipes[io.fd];
+        let pipe_open_writer = pipe_emu !== undefined && pipe_emu !== false && !pipe_emu.wclosed;
+
+        if (io.$eof() && !(nb && pipe_open_writer)) {
+          if (buf !== nil) Opal.set_string_data(buf, '');
+          if (nb && !exc) return nil;
+          $raise(Opal.EOFError, 'end of file reached');
+        }
+
+        // the true limit will be the smaller of:
+        // - max JS String size, which is Number.MAX_SAFE_INTEGER
+        // - max ArrayBuffer size, which is implementation dependend
+        // pending ungets answer first (readpartial/read_nonblock merge them
+        // with the file region, up to the length bound; sysread refused any
+        // pending bytes with the buffered check above)
+        let un = unget_drain(io, length === nil ? Infinity : length),
+          read_end = length === nil ? Infinity : io.pos + (length - un),
+          read_len = io.buffer.$size(),
+          bytes_read = 0,
+          total_bytes_read = un;
+        while (io.pos < read_end) {
+          if ((io.pos + read_len) > read_end) read_len = read_end - io.pos;
+          let s = io.buffer.$size();
+          if (s < (total_bytes_read + read_len)) io.buffer.$resize(s + read_len);
+          bytes_read = $platform.io_read(io.fd, io.buffer, total_bytes_read, io.pos, read_len, io.file);
+          total_bytes_read += bytes_read;
+          io.pos += bytes_read;
+          if (bytes_read < read_len) break;
+        }
+        if (total_bytes_read === 0) {
+          if (buf !== nil) Opal.set_string_data(buf, '');
+          if (nb && (pipe_open_writer || !io.$eof())) {
+            // (a pipe with the writer alive but no data written: CRuby's
+            // nonblocking read(2) answers EAGAIN through its WaitReadable
+            // uclass, IO::EAGAINWaitReadable)
+            if (!exc) return #{:wait_readable};
+            $raise(#{::IO::EAGAINWaitReadable});
+          }
+          if (nb && !exc) return nil;
+          $raise(Opal.EOFError, 'end of file reached');
+        }
+        let result = io.buffer.$get_raw_string(0, total_bytes_read, enc, false);
+        if (buf !== nil) {
+          // CRuby fills the given buffer and answers it, keeping the
+          // buffer's own encoding tag
+          Opal.set_string_data(buf, result.valueOf());
+          return buf;
+        }
+        return result;
+      } finally {
+        // shrink buffer to original size, freeing memory
+        if (io.buffer.$size() !== DEFAULT_BUFFER_SIZE) io.buffer.$resize(DEFAULT_BUFFER_SIZE);
+      }
+    }
+
+    // Emulated dup(2): reopen a descriptor as a fresh one. Real paths go
+    // through io_open_path (minus O_TRUNC/O_CREAT: a dup never truncates);
+    // non-path streams (the STD streams' '<STDOUT>', ttys) go through
+    // /proc/self/fd/N; emulated pipes and any failure fall back to sharing
+    // the descriptor number, which is what the pre-dup model always did.
+    function dup_fd_of(other) {
+      const o = Opal.File.Constants;
+      const flags = (other.flags | 0) & ~(o.TRUNC | o.CREAT);
+      const p = (other.path !== nil && other.path !== undefined) ? String(other.path) : null;
+      if (p && !p.startsWith('<')) {
+        try { return $platform.io_open_path(p, flags); }
+        catch (e) { if (e && e.$$class) $pop_exception(e); }
+      }
+      if (!truthy(other.pipe)) {
+        try { return $platform.io_open_path('/proc/self/fd/' + other.fd, flags); }
+        catch (e) { if (e && e.$$class) $pop_exception(e); }
+      }
+      return other.fd;
     }
 
     function flags_readonly(flags) {
@@ -102,7 +391,14 @@ class ::IO
         if (Opal.File['$directory?'](path)) $raise(#{::Errno::EISDIR});
         let fd = $platform.io_open_path(path.toString(), #{::File::Constants::RDONLY});
         io = Opal.IO.$new(fd, nil, opts);
-        if (!is_nil(f)) io['$pos='](f);
+        if (!is_nil(f)) {
+          let off = $coerce_to_or_raise(f, Opal.Integer, "to_int");
+          // (IO.read answers the ArgumentError from parse offset; binread
+          // lets the negative reach lseek and reports the errno)
+          if (off < 0 && !binary) $raise(Opal.ArgumentError, 'negative offset ' + off + ' given');
+          if (off < 0) $raise(#{::Errno::EINVAL});
+          io['$pos='](off);
+        }
         return io.$read(l);
       } finally {
         if (io) io.$close();
@@ -233,6 +529,10 @@ class ::IO
               rpartial = false;
             } else if (src['$respond_to?']('readpartial')) {
               rpartial = true;
+            } else if (src['$respond_to?']('gets')) {
+              // (a real IO without :read still walks through readpartial,
+              // CRuby's io_copy_stream dispatches on the IO class first)
+              rpartial = true;
             } else {
               $raise(Opal.TypeError, 'src must respond to :read or :readpartial');
             }
@@ -262,6 +562,10 @@ class ::IO
 
           let bsize = Math.min(bsizes[0], bsizes[1]);
           if (truthy(src_length)) bsize = Math.min(bsize, src_length);
+          // (CRuby flushes the destination IO's own buffer before writing
+          // through it, so an earlier buffered IO#write lands first and the
+          // unbuffered copy chunks follow it; a mock destination has none)
+          if (dst_io['$respond_to?']('flush')) dst_io.$flush();
           let total_bytes = 0, src_orig_pos = nil;
           if (truthy(src_offset)) {
             // an offset over a pipe is ESPIPE; the real stat check for
@@ -287,7 +591,13 @@ class ::IO
                 } else {
                   data = src_io.$read(bsize, nil);
                 }
-                if (truthy(data)) total_bytes += dst_io.$write(data);
+                if (truthy(data)) {
+                  // (CRuby's io_copy_stream hands real IO destinations the
+                  // unbuffered syswrite - that is what makes "does not use
+                  // buffering when writing to STDOUT" observable)
+                  total_bytes += dst_io['$respond_to?']('syswrite')
+                    ? dst_io.$syswrite(data) : dst_io.$write(data);
+                }
               } while (truthy(data) && (!truthy(src_length) || total_bytes < src_length));
             }
           } finally {
@@ -348,12 +658,20 @@ class ::IO
       alias foreach __not_implemented__
     end
 
-    def open(fd, mode, **opts, &block)
+    def open(fd, mode = nil, opts = :io_open_omitted_opts, &block)
       # Creates a new IO object, via IO.new with the given arguments.
       # With no block given, returns the IO object.
       # With a block given, calls the block with the IO object and returns the block’s value.
+      # (CRuby's io_s_open is argc-aware like IO.new: the mode may stay unset,
+      # IO.new then derives it from the descriptor, and any third *positional*
+      # argument - nil or false included - is an arity error; Opal delivers
+      # keyword arguments through that same slot, so only the non-Hash forms
+      # can be refused here)
       %x{
-        let io = Opal.IO.$new(fd, mode, opts);
+        if (opts === 'io_open_omitted_opts') opts = nil;
+        else if (!opts.$$is_hash)
+          $raise(Opal.ArgumentError, 'wrong number of arguments (given 3, expected 1..2)');
+        let io = Opal.IO.$new(fd, mode, opts === nil ? $hash_new() : opts);
         if (block === nil) return io;
         function close_ignoring_ioerror() {
           try {
@@ -457,8 +775,24 @@ class ::IO
               });
               command = cmd.shift();
             }
-            args = cmd.map(function (a) { return a.$to_s(); });
-            cmd = command;
+            // ([[cmd, argv0], args...]): CRuby execs cmd under the argv[0]
+            // name argv0. The shell emulation reaches that through sh's
+            // `exec -a`: the -c script names argv0, "$@" carries the args
+            if (command.$$is_array && command.length === 2) {
+              let sq = function (w) {
+                return /^[A-Za-z0-9_@%+=:,./-]+$/.test(w)
+                  ? w : "'" + String(w).replace(/'/g, "'" + "\\" + "'" + "'") + "'";
+              };
+              let real = String(command[0].$to_s()),
+                argv0 = String(command[1].$to_s());
+              cmd = ['/bin/sh', '-c',
+                'exec -a ' + sq(argv0) + ' ' + sq(real) + ' "$@"', '_']
+                .concat(cmd.map(function (a) { return a.$to_s(); }));
+              args = null;
+            } else {
+              args = cmd.map(function (a) { return a.$to_s(); });
+              cmd = String(command.$to_s());
+            }
           }
           if (cmd === '-') $raise(Opal.NotImplementedError, "popen with fork '-' is not available");
           mode = truthy(mode) ? $coerce_to_or_raise(mode, Opal.String, "to_str") : 'r';
@@ -486,7 +820,7 @@ class ::IO
             let err = $hash_get(opts, 'err');
             if (err.$$is_array && err[0] === 'child' && (err[1] === 'out' || err[1] === 1)) js_opts.err = 'out';
           }
-          let res = $platform.io_popen(cmd.toString(), args, mode.toString(), js_opts);
+          let res = $platform.io_popen(cmd.$$is_array ? cmd : cmd.toString(), args, mode.toString(), js_opts);
           let fd = res[0], pid = res[1];
           let io = self.$new(fd, mode, opts);
           io.pid = pid;
@@ -583,10 +917,16 @@ class ::IO
     end
   end
 
-  def initialize(fd, mode = nil, opts = {})
+  def initialize(fd, mode = nil, opts = {}, &blk)
     # Creates and returns a new IO object (file stream) from a file descriptor.
     # flags should be mode
     %x{
+      // (CRuby's io_initialize warns and ignores a block: IO.new is not the
+      // block-taking constructor, IO.open is; the warning names the class)
+      if (blk !== nil && blk !== undefined) {
+        let cname = self.$class().$name() || 'IO';
+        $gvars['stderr'].$puts('warning: ' + cname + '::new() does not take block; use ' + cname + '::open() instead');
+      }
       if (!opts.$$is_hash) $raise(Opal.ArgumentError, 'opts must be a Hash');
       if (mode.$$is_hash) {
         opts = mode;
@@ -601,6 +941,7 @@ class ::IO
       self.close_on_exec = self.fd > 2;
       self.sync = self.fd === 2;
       self.nonblock = false;
+      self.buffered_w = nil;
       self.lineno = 0;
       self.pos = 0;
 
@@ -657,19 +998,38 @@ class ::IO
       }
       self.flags = flags; // need to store flags for #reopen
 
-      if (!is_nil(ext_enc) && (opts['$key?']('encoding') || opts['$key?']('external_encoding'))) {
+      // (node has no fcntl(2); /proc/self/fdinfo answers the access mode of
+      // a descriptor, which lets IO.new refuse a mode the fd cannot serve,
+      // as CRuby's F_GETFL check does. The check belongs to an explicit
+      // mode: CRuby's mode-less IO.new(fd) never consults F_GETFL.)
+      if (!is_nil(arg_mode) && typeof $platform.fd_flags === 'function') {
+        const have = $platform.fd_flags(fd);
+        if (have != null) {
+          const acc = have & 3; // O_RDONLY 0, O_WRONLY 1, O_RDWR 2
+          if (self.opened === 'read' && acc === 1) $raise(#{::Errno::EINVAL});
+          if (self.opened === 'write' && acc === 0) $raise(#{::Errno::EINVAL});
+        }
+      }
+
+      if (!is_nil(ext_enc) && (opts['$key?']('encoding') || opts['$key?']('external_encoding') || opts['$key?']('internal_encoding'))) {
+        // (CRuby refuses any of the three encoding options next to a mode
+        // string that carries an encoding, even the internal one)
         $raise(Opal.ArgumentError, 'encoding specified twice');
       }
 
       if (is_nil(ext_enc)) {
         ext_enc = $hash_get(opts, 'external_encoding');
         if (opts['$key?']('encoding')) {
+          // (CRuby echoes the option as given: the raw String, the Encoding's
+          // name for an Encoding object - not an upcased guess)
+          let enc_opt = $hash_get(opts, 'encoding'),
+            enc_label = (enc_opt !== nil && enc_opt.$$is_string) ? enc_opt : enc_opt.$to_s();
           if (opts['$key?']('external_encoding')) {
-            $gvars['stderr'].$puts("warning: Ignoring encoding parameter '" + $hash_get(opts, 'encoding').$upcase() + "': external_encoding is used");
+            $gvars['stderr'].$puts("warning: Ignoring encoding parameter '" + enc_label + "': external_encoding is used");
           } else if (opts['$key?']('internal_encoding')) {
-            $gvars['stderr'].$puts("warning: Ignoring encoding parameter '" + $hash_get(opts, 'encoding').$upcase() + "': internal_encoding is used");
+            $gvars['stderr'].$puts("warning: Ignoring encoding parameter '" + enc_label + "': internal_encoding is used");
           } else {
-            ext_enc = $hash_get(opts, 'encoding');
+            ext_enc = enc_opt;
           }
         }
         if (ext_enc === undefined) ext_enc = nil;
@@ -687,9 +1047,9 @@ class ::IO
           ext_enc = parts[0];
           int_enc = parts[1] ?? nil;
         }
-        if (ext_enc.startsWith('BOM|')) {
+        if (/^bom\|/i.test(ext_enc)) {
           use_bom = true;
-          ext_enc = ext_enc.split('|')[1];
+          ext_enc = ext_enc.slice(4);
         }
         if (String(ext_enc) === '-') {
           // A '-' in a mode like "r:UTF-8:-" asks for no encoding of its
@@ -709,9 +1069,17 @@ class ::IO
       if (use_bom) self.$set_encoding_by_bom();
 
       if (is_nil(self.ext_enc)) {
-        self.ext_enc = (!is_nil(ext_enc) || (is_nil(enc_def_int) && mode === 'r')) ? ext_enc
-          : self.binmode ? #{::Encoding::BINARY}
-          : is_nil(enc_def_int) ? nil
+        // (an internal encoding in play - named or defaulted - pins the
+        // external default to the creation value; otherwise the stream
+        // follows later Encoding.default_external changes. An encoding
+        // option also beats binmode's BINARY external: CRuby's rb_io_set_encoding
+        // takes the default instead, as for_fd(fd, 'rb', internal_encoding:)
+        // answering UTF-8/IBM866 shows.)
+        let enc_opt_given = opts['$key?']('encoding') || opts['$key?']('external_encoding') ||
+          opts['$key?']('internal_encoding');
+        self.ext_enc = (!is_nil(ext_enc) || (is_nil(enc_def_int) && is_nil(int_enc) && mode === 'r')) ? ext_enc
+          : (self.binmode && !enc_opt_given) ? #{::Encoding::BINARY}
+          : (is_nil(enc_def_int) && is_nil(int_enc)) ? nil
           : enc_def_ext;
       }
 
@@ -723,20 +1091,42 @@ class ::IO
         if (String(int_enc) === '-') int_enc = nil;
         else int_enc = Opal.Encoding.$find(int_enc);
       }
+      // (a BINARY external encoding switches transcoding off entirely - even
+      // a named internal one is dropped, as CRuby's rb_enc_path_check does)
       self.int_enc = (!is_nil(int_enc) && (int_enc === '-' || int_enc === self.ext_enc)) ? nil
+        : self.ext_enc === #{::Encoding::BINARY} ? nil
         : !is_nil(int_enc) ? int_enc
-        : (enc_def_ext === enc_def_int || self.ext_enc === #{::Encoding::BINARY}) ? nil
+        : enc_def_ext === enc_def_int ? nil
         : enc_def_int;
 
       let nl = $hash_get(opts, 'newline');
       if (!is_nil(nl) && self.binmode) $raise(Opal.ArgumentError, 'newline decorator with binary mode');
       self.write_lsep = nl === 'cr' ? '\r' : (nl === 'crlf' ? '\r\n' : '\n');
+      self.write_nl = nl === 'cr' ? 'cr' : nl === 'crlf' ? 'crlf' : nl === 'lf' ? 'lf' : null;
 
       if (self.fd != null) { // fd 0 is falsy: $stdin must run this too
         let r = $to_ary($platform.io_open(self.fd, self.flags));
         self.tty = r[0] ?? nil;
         self.pipe = r[1] ?? nil;
         self.file = r[2] ?? nil;
+        // (CRuby's pipe fds carry O_NONBLOCK from pipe(2), so IO#nonblock?
+        // answers true for both ends of IO.pipe by default. The ivar is
+        // written through the io/nonblock setter, whose reader arrives with
+        // that file - before it loads the flag simply sits unread.)
+        // (CRuby's pipe fds are created unbuffered: IO#sync answers true for
+        // both ends of IO.pipe, so IO#write delivers them straight away.
+        // Only real pipe(2) fds: io_open marks a non-tty std stream as a
+        // "pipe" too, and $stdin/$stdout keep CRuby's sync=false there.)
+        if (truthy(self.pipe) && self.fd > 2) {
+          self.sync = true;
+          self.nonblock = true;
+          // (the platform's pipe emulation carries the same flag: only an
+          // O_NONBLOCK fd answers the short write(2), as io_write reads it)
+          let pp = $platform.pipes[self.fd];
+          if (pp) pp.nonblock = true;
+        }
+        // (an IO.popen stream: close_write half-closes its write end)
+        if (r[3] === 'spawn') self.spawn_pipe = true;
       }
       return nil;
     }
@@ -756,19 +1146,26 @@ class ::IO
     raise(TypeError, 'advice must be a Symbol') unless advice.is_a?(::Symbol)
     offset = `$coerce_to_or_raise(offset, Opal.Integer, "to_int")`
     len = `$coerce_to_or_raise(len, Opal.Integer, "to_int")`
-    __not_implemented__ unless %i[dontneed noreuse normal random sequential willneed wontneed].include?(advice)
+    # (posix_fadvise's off_t is a signed long: CRuby's rb_big2long refuses a
+    # bignum outside it)
+    for v in [offset, len]
+      raise RangeError, "bignum too big to convert into 'long'" if v >= 2**63 || v < -(2**63)
+    end
+    raise NotImplementedError, "Unsupported advice: :#{advice}" unless %i[dontneed noreuse normal random sequential willneed wontneed].include?(advice)
     # just a noop here until engines provide APIs accordingly
     nil
   end
 
   def autoclose=(bool)
     # Sets auto-close flag.
+    raise IOError, 'closed stream' if closed?
     @autoclose = !!bool
   end
 
   def autoclose?
     # Returns true if the underlying file descriptor of ios will be closed at its finalization or at calling close,
     # otherwise false.
+    raise IOError, 'closed stream' if closed?
     @autoclose
   end
 
@@ -791,6 +1188,9 @@ class ::IO
     # Closes the stream for both reading and writing if open for either or both; returns nil.
     %x{
       if (self['$closed?']()) return nil;
+      // (CRuby's io_close flushes the userspace buffer before the fd goes:
+      // a closed pipe reading end answers EPIPE here, as its write(2) does)
+      close_finalize(self);
       let status = (self.fd && truthy(self.autoclose)) ? $platform.io_close(self.fd) : nil;
       if (status !== nil && status !== undefined) {
         // must have been a #popen
@@ -824,12 +1224,33 @@ class ::IO
   end
 
   def close_write
-    # Closes the stream for writing if open for writing; returns nil.
-    raise ::IOError if @opened == :read
-    return if @closed == :write || closed?
-    flush
-    return close if @closed == :read || @opened == :write
-    @closed = :write
+    # Closes the write side; pipes are half-closed, readable regular
+    # streams refuse with an IOError, write-only ones close fully; nil.
+    %x{
+      if (self['$closed?']()) return nil;
+      // (a plain read-mode stream also carries closed === 'write', and must
+      // still reach the refusals below; only duplex/write halves are no-ops)
+      if (self.closed === 'write' && self.opened !== 'read') return nil;
+      if (self.closed === 'read') return self.$close();
+      if (truthy(self.pipe)) {
+        if (self.opened === 'read') return nil;
+        if (self.opened === 'duplex') {
+          self.$flush();
+          // (a popen stream really shuts its write end - the child sees EOF -
+          // and its output can be read afterwards; an emulated IO.pipe half
+          // only gets the Ruby-side marker)
+          if (truthy(self.spawn_pipe))
+            $platform.io_half_close_write(self.fd);
+          self.closed = 'write';
+          return nil;
+        }
+        return self.$close();
+      }
+      if (self.opened === 'read' || self.opened === 'duplex')
+        $raise(Opal.IOError, 'closing non-duplex IO for writing');
+      self.$flush();
+      return self.$close();
+    }
     nil
   end
 
@@ -838,8 +1259,20 @@ class ::IO
     @closed == :both
   end
 
-  def each(sep = $/, limit = nil, chomp: false, &block)
+  def each(sep = $/, limit = nil, opts = :io_line_omitted_opts, chomp: false, &block)
     # Calls the block with each remaining line read from the stream; returns self.
+    %x{
+      // (same CRuby arity/options model as #gets)
+      if (opts !== 'io_line_omitted_opts') {
+        if (!opts.$$is_hash)
+          $raise(Opal.ArgumentError, 'wrong number of arguments (given 3, expected 0..2)');
+        if (opts['$key?']('chomp')) chomp = $hash_get(opts, 'chomp');
+      }
+      if (limit.$$is_hash) {
+        if (limit['$key?']('chomp')) chomp = $hash_get(limit, 'chomp');
+        limit = nil;
+      }
+    }
     return enum_for(:each, sep, limit, chomp: chomp) unless block_given?
     %x{
       if (!is_nil(sep) && limit === nil && sep['$is_a?'](Opal.Numeric)) {
@@ -847,7 +1280,9 @@ class ::IO
         sep = $gvars['/'] ?? nil;
       }
       if (limit !== nil && limit !== false && limit < 1) {
-        $raise(Opal.ArgumentError, 'if limit is given, it must be greater than 0');
+        // (CRuby names the entry method here - "invalid limit: 0 for each_line" -
+        // but an alias shares one compiled body, so the slot name is all we have)
+        $raise(Opal.ArgumentError, 'invalid limit: ' + limit + ' for each');
       }
 
       let global_last_line = $gvars['_'];
@@ -907,6 +1342,7 @@ class ::IO
       # Returns true if the stream is positioned at its end, false otherwise;
       %x{
         check_readable(self);
+        if (unget_has(self)) return false;
         if (truthy(self.file)) return self.$stat().$size() <= self.pos;
         if (truthy(self.pipe)) return $platform.io_pipe_eof(self.fd);
         return false;
@@ -960,8 +1396,17 @@ class ::IO
   def flush
     # Flushes data buffered in self to the operating system
     # (but does not necessarily flush data buffered in the operating system)
-    `check_open(self)`
-    # noop
+    %x{
+      check_open(self);
+      // (a failed fflush keeps the buffer, C's semantics: the next flush or
+      // close retries the delivery and raises again)
+      flush_pending(self, true);
+      // (CRuby's io_reset re-reads the ungot bytes past the file end and
+      // drops them; the buffered marker goes with the read buffer)
+      self.unget = nil;
+      self.buffered = nil;
+      self.buffered_w = nil;
+    }
     self
   end
 
@@ -982,9 +1427,19 @@ class ::IO
       # Reads and returns the next byte (in range 0..255) from the stream; returns nil if already at end-of-stream.
       %x{
         check_readable(self);
+        // (a read follows the buffered IO#write bytes, as CRuby's does)
+        flush_pending(self);
         if (self.$eof()) return nil;
+        let u = self.unget;
+        if (u !== undefined && u !== nil && u.length > 0) {
+          self.pos += 1;
+          return u.shift();
+        }
         let bytes_read = $platform.io_read(self.fd, self.buffer, 0, self.pos, 1, self.file);
         self.pos += bytes_read;
+        // (CRuby's getbyte refills a whole chunk: the stream is flagged for
+        // sysread/sysseek whenever bytes remain past the one consumed)
+        if (truthy(self.file)) self.buffered = self.$stat().$size() > self.pos || undefined;
         if (bytes_read > 0) return self.buffer.data_view.getUint8(0);
         return nil;
       }
@@ -998,14 +1453,53 @@ class ::IO
       # Reads and returns the next 1-character string from the stream; returns nil if already at end-of-stream.
       %x{
         check_readable(self);
+        // (a read follows the buffered IO#write bytes, as CRuby's does)
+        flush_pending(self);
         if (self.$eof()) return nil;
 
+        // pending ungetc/ungetbyte bytes start the buffer; the file region
+        // (read from self.pos once the pending bytes moved the position up)
+        // follows them, so one character may span both.
+        let u = self.unget;
+        let un = (u === undefined || u === nil) ? 0 : u.length;
+        if (self.buffer.$size() < 16 + un) self.buffer.$resize(16 + un);
+        let dv = self.buffer.data_view;
+        for (let i = 0; i < un; i++) dv.setUint8(i, u[i]);
+        if (un > 0) { self.unget = nil; self.pos += un; }
+
         // allow for multi byte characters with up to 16 bytes
-        let bytes_read = $platform.io_read(self.fd, self.buffer, 0, self.pos, 16, self.file);
-        if (bytes_read < 1) return nil;
-        let chr = self.buffer.$get_raw_string(0, 16, self.ext_enc, false);
+        let bytes_read = un < 16
+          ? $platform.io_read(self.fd, self.buffer, un, self.pos, 16 - un, self.file)
+          : 0;
+        if (un + bytes_read < 1) {
+          if (un > 0) { self.unget = u; self.pos -= un; }
+          return nil;
+        }
+        let cenc = !is_nil(self.ext_enc) ? self.ext_enc : #{::Encoding.default_external};
+        let chr = self.buffer.$get_raw_string(0, un + bytes_read, cenc, false);
         chr = chr[0]; // the first one should be valid
-        self.pos += chr.$bytesize();
+        chr = $str(chr.valueOf(), cenc); // (indexing dropped the stream's
+        // encoding tag; put it back so the bytesize below counts the
+        // character's bytes in the stream's encoding, not the UTF-8 ones)
+        let consumed = chr.$bytesize();
+        self.pos += consumed - un;
+        // (CRuby's getc reads a whole chunk and flags the stream when the
+        // buffer keeps bytes past the character; the chunk window here is
+        // the 16 bytes this call filled)
+        if (consumed < un + bytes_read) self.buffered = true;
+        if (consumed < un + bytes_read && !truthy(self.file)) {
+          // a pipe (or tty) cannot be re-read at an earlier position like a
+          // file: the bytes getc over-read must stay pending, as CRuby's
+          // stdio buffer keeps them
+          let rest = [];
+          for (let j = consumed; j < un + bytes_read; j++) rest.push(dv.getUint8(j));
+          unget_push(self, rest);
+        } else if (consumed < un) {
+          // the character took only part of the pending bytes: they stay pending
+          let rest = [];
+          for (let i = consumed; i < un; i++) rest.push(dv.getUint8(i));
+          unget_push(self, rest);
+        }
         return chr;
       }
     end
@@ -1014,33 +1508,66 @@ class ::IO
   end
 
   if `$platform.io_read`
-    def gets(sep = $/, limit = nil, chomp: false)
-      # Reads and returns a line from the stream; assigns the return value to $_.
+    def gets(sep = $/, limit = nil, opts = :io_line_omitted_opts, chomp: false)
+      # Reads and returns the next line from the stream; assigns the return value to $_.
+      # (CRuby's get_line rejects a third *positional* argument but accepts an
+      # options Hash in the second slot; Opal delivers trailing keyword
+      # arguments through that same slot, so only non-Hash forms can be
+      # refused and a Hash in the limit slot still parses as options.)
       %x{
+        if (opts !== 'io_line_omitted_opts') {
+          if (!opts.$$is_hash)
+            $raise(Opal.ArgumentError, 'wrong number of arguments (given 3, expected 0..2)');
+          if (opts['$key?']('chomp')) chomp = $hash_get(opts, 'chomp');
+        }
+        if (limit.$$is_hash) {
+          if (limit['$key?']('chomp')) chomp = $hash_get(limit, 'chomp');
+          limit = nil;
+        }
         try {
           check_readable(self);
+          // (CRuby's stdio pushes the buffered IO#write bytes through before
+          // reading the same stream, so a buffered write is visible here)
+          flush_pending(self);
           if (self.$eof()) return ($gvars['_'] = nil);
 
           let paragraph_mode = false;
 
           if (!is_nil(sep)) {
-            if (limit === nil && !sep.$$is_string) {
+            if (sep.$$is_string) {
+              if (sep === '') {
+                sep = $gvars['/'] ?? nil;
+                paragraph_mode = true;
+              }
+            } else if (limit === nil && !(sep['$respond_to?']('to_str'))) {
+              // (CRuby takes the to_int/limit path only when the object is
+              // not string-like; a to_str object is converted and used as a
+              // separator even when it also answers to_int)
               try {
                 limit = $coerce_to_or_raise(sep, Opal.Integer, "to_int");
                 sep = $gvars['/'] ?? nil;
               } catch (e) {
                 $pop_exception(e);
                 sep = $coerce_to_or_raise(sep, Opal.String, "to_str");
+                if (sep === '') {
+                  sep = $gvars['/'] ?? nil;
+                  paragraph_mode = true;
+                }
               }
-            } else if (sep === '') {
-              sep = $gvars['/'] ?? nil;
-              paragraph_mode = true;
             } else {
               sep = $coerce_to_or_raise(sep, Opal.String, "to_str");
+              if (sep === '') {
+                sep = $gvars['/'] ?? nil;
+                paragraph_mode = true;
+              }
             }
           }
 
           limit = (limit === nil) ? Infinity : $coerce_to_or_raise(limit, Opal.Integer, "to_int");
+          // (CRuby runs a real limit through rb_big2long before using it as a
+          // byte count; the Infinity sentinel must stay exempt)
+          if (Number.isFinite(limit) && (limit >= Math.pow(2, 63) || limit < -Math.pow(2, 63)))
+            $raise(Opal.RangeError, "bignum too big to convert into 'long'");
           if (limit < 0) {
             limit = Infinity;
           } else if (limit === 0) {
@@ -1054,11 +1581,17 @@ class ::IO
             sep_len = sep_bytes.length;
           }
 
+          // CRuby's ungetc/ungetbyte bytes come before the file data: move
+          // them to the buffer head and count them as the first fill, so the
+          // separator scan and the line see them. start_pos stays the logical
+          // position (the drain moved self.pos over the pending bytes).
+          let un = unget_drain(self, Infinity);
+
           let bytes_read = 0,
             total_bytes_read = 0,
             buffer_size = self.buffer.$size(),
             read_len = (self.tty || self.pipe) ? 1 : Math.min(limit, buffer_size),
-            start_pos = self.pos,
+            start_pos = self.pos - un,
             temp_pos = self.pos,
             sep_pos = 0,
             found_sep = false,
@@ -1071,18 +1604,33 @@ class ::IO
           // return a valid string, so don't count these bytes later on.
           let real_read_len = (self.tty || self.pipe) ? 1 : Math.min(read_len + 16, buffer_size);
 
-          let dv, line;
+          let dv, line, pending_pass = un > 0;
           while (true) {
             // fill buffer
             dv = self.buffer.data_view;
-            temp_pos += bytes_read;
-            bytes_read = $platform.io_read(self.fd, self.buffer, total_bytes_read, temp_pos, real_read_len, self.file);
-            if (bytes_read > read_len) bytes_read = read_len; // Don't count the extra 16 bytes
-            if (bytes_read > 0) {
-              total_bytes_read += bytes_read;
+            let filled_pending = pending_pass, scan_len;
+            if (pending_pass) {
+              // the pending bytes are already in the buffer head; they don't
+              // come from the file, so temp_pos/bytes_read stay put
+              pending_pass = false;
+              scan_len = un;
+              total_bytes_read += scan_len;
+            } else {
+              temp_pos += bytes_read;
+              // the fill must fit the free buffer space (pending ungets hold
+              // its head until the resize branch below grows it)
+              let avail = self.buffer.$size() - total_bytes_read;
+              scan_len = $platform.io_read(self.fd, self.buffer, total_bytes_read, temp_pos,
+                real_read_len < avail ? real_read_len : avail, self.file);
+              bytes_read = scan_len;
+              if (bytes_read > read_len) bytes_read = read_len; // Don't count the extra 16 bytes
+              scan_len = bytes_read;
+              total_bytes_read += scan_len;
+            }
+            if (scan_len > 0) {
               // lets look for the separator bytes
               if (sep !== nil) {
-                for (i = total_bytes_read - bytes_read; i < total_bytes_read; i++) {
+                for (i = total_bytes_read - scan_len; i < total_bytes_read; i++) {
                   found_sep = is_sep(sep_bytes, sep_len, dv, i, check_rn);
                   if (found_sep) {
                     // chomp pos, end of text, beginning of separator
@@ -1107,7 +1655,7 @@ class ::IO
                 i = total_bytes_read;
               }
             }
-            if (found_sep || bytes_read < read_len || limit <= total_bytes_read) {
+            if (found_sep || (!filled_pending && bytes_read < read_len) || limit <= total_bytes_read) {
               // A pipe or tty at EOF reads 0 bytes where eof() cannot answer
               // (it is only exact for File and Opal's own Pipe objects), and
               // the loop would otherwise hand back an empty line: CRuby's
@@ -1121,6 +1669,17 @@ class ::IO
                 while (i < total_bytes_read && is_sep(sep_bytes, sep_len, dv, i)) { i += sep_len; }
               }
               self.pos = start_pos + ((limit === Infinity) ? i : Math.max(line.$bytesize(), i));
+              // (CRuby's io_gets flags the stream when the buffer still holds
+              // bytes past the line: sysread/sysseek refuse to skip them.
+              // A line that ends exactly at the last byte read leaves none.)
+              self.buffered = i < total_bytes_read || undefined;
+              // drained bytes past the line's end go back on the pending stack
+              let consumed = self.pos - start_pos;
+              if (consumed < un) {
+                let back = [];
+                for (let j = consumed; j < un; j++) back.push(dv.getUint8(j));
+                self.unget = back;
+              }
               break;
             } else if (total_bytes_read === self.buffer.$size()) {
               // skip back a bit to correctly identify separator/paragraph across buffer border
@@ -1160,7 +1719,11 @@ class ::IO
     def initialize_copy(other)
       `check_open(other)`
 
-      @fd = `$platform.io_open_path(self.path.toString(), self.flags)` if path
+      # (CRuby's dup dup2's the descriptor. The emulation reopens the
+      # stream's path - or /proc/self/fd/N when the path is not a real one
+      # (the STD streams' '<STDOUT>', a tty), never with O_TRUNC/O_CREAT:
+      # a dup must not truncate. Last resort: share the descriptor.)
+      @fd = `dup_fd_of(self)` if path || !truthy(self.pipe)
       if @fd
         # io_open answers the same [tty, pipe, file] tuple initialize reads
         # (an x-string cannot sit on an assignment RHS, so mirror the
@@ -1182,7 +1745,14 @@ class ::IO
 
   def inspect
     # Returns a string representation of self.
-    "<#{self.class.name}:fd #{@fd}#{' (closed)' if closed?}>"
+    %x{
+      let name = self.$class().$name(), label;
+      if (self.path !== nil && self.path !== undefined)
+        label = self.path + (self['$closed?']() ? ' (closed)' : '');
+      else if (self['$closed?']()) label = '(closed)';
+      else label = 'fd ' + self.fd;
+      return '#<' + name + ':' + label + '>';
+    }
   end
 
   def internal_encoding
@@ -1194,8 +1764,15 @@ class ::IO
   if `$platform.ioctl`
     def ioctl(integer_cmd, argument)
       # Invokes Posix system call ioctl(2), which issues a low-level command to an I/O device.
-      `check_open(self)`
-      `$platform.ioctl(integer_cmd, argument)`
+      %x{
+        check_open(self);
+        // (node offers no ioctl(2); the tty driver seams emulate the few
+        // commands IRB needs, and any command on a non-tty answers ENOTTY,
+        // exactly as ioctl(2) does)
+        if (!truthy(self.tty)) $raise(#{::Errno::ENOTTY});
+        if (typeof $platform.ioctl !== 'function') $raise(Opal.NotImplementedError);
+        return $platform.ioctl(integer_cmd, argument);
+      }
     end
   else
     alias ioctl __not_implemented__
@@ -1219,6 +1796,9 @@ class ::IO
       check_readable(self);
       if (!number['$is_a?'](Opal.Numeric)) number = $coerce_to_or_raise(number, Opal.Integer, "to_int");
       if (number['$is_a?'](Opal.Float)) number = number.$floor();
+      // (CRuby stores lineno as a C int: outside it, NUM2INT raises)
+      if (number > 2147483647 || number < -2147483648)
+        $raise(Opal.RangeError, 'integer ' + number + ' too ' + (number > 0 ? 'big' : 'small') + " to convert to 'int'");
       self.lineno = number;
       return number;
     }
@@ -1244,6 +1824,10 @@ class ::IO
   def pos
     # Returns the current position (in bytes) in self
     `check_open(self)`
+    # (CRuby's io_offset runs the unflushed write buffer through the fd
+    # before the tell, so the answer already contains those bytes - and a
+    # later flush/seek orders them at the new offset)
+    `flush_pending(self)`
     @pos
   end
 
@@ -1252,9 +1836,15 @@ class ::IO
     %x{
       check_open(self);
       number = $coerce_to_or_raise(number, Opal.Integer, "to_int");
+      // (CRuby's rb_big2long refuses anything outside the signed long range)
+      if (number >= Math.pow(2, 63) || number < -Math.pow(2, 63))
+        $raise(Opal.RangeError, "bignum too big to convert into 'long'");
       if (number < 0) $raise(#{::Errno::EINVAL}, 'position must be >= 0');
+      // (CRuby's pos= runs the write buffer through first)
+      flush_pending(self);
       self.$stat().$size();
       self.pos = number;
+      self.unget = nil; // (a seek drops the pending ungetc bytes)
       return number;
     }
   end
@@ -1273,6 +1863,9 @@ class ::IO
 
         try {
           check_readable(self);
+          // (CRuby's pread runs the userspace write buffer through first -
+          // a buffered IO#write is visible to it, at its own offset order)
+          flush_pending(self);
           // coerce like CRuby: a non-numeric offset otherwise stringifies and
           // the read loop below spins forever on NaN comparisons
           if (length !== nil) length = $coerce_to_or_raise(length, Opal.Integer, 'to_int');
@@ -1355,24 +1948,36 @@ class ::IO
     %x{
       check_writable(self);
       if (args.length === 0) {
-        self.$write(self.write_lsep);
+        // (puts appends the plain newline; the text-mode write translates it)
+        self.$write('\n');
         return nil;
       }
       for (let arg of args) {
-        let ary = $coerce_to_or_nil(arg, Opal.Array, "to_ary");
-        if (ary !== nil) arg = ary;
+        // (CRuby's puts SENDS to_ary to every non-String argument - a plain
+        // object's NoMethodError is swallowed, a method_missing-based object
+        // still receives the call)
+        if (!arg.$$is_string) {
+          let ary;
+          try { ary = $send(arg, 'to_ary', [], null); }
+          catch (e) { $pop_exception(e); ary = nil; }
+          if (ary != null && ary !== nil && ary.$$is_array) arg = ary;
+        }
         if (arg.$$is_array) {
           if (arg.length !== 0) {
             let flat;
             try { flat = arg.$flatten(); } catch (e) { $pop_exception(e); flat = arg; }
             for (let a of flat) {
-              if (a['$=='](arg)) self.$write('[...]');
+              if (a['$=='](arg)) self.$write('[...]\n');
               else self.$puts(a);
             }
           }
         } else {
-          let line = $coerce_to_or_raise(arg, Opal.String, "to_s");
-          if (!line.endsWith("\n")) line += self.write_lsep;
+          // (to_s is called, and whatever it answers that is not a String
+          // gives way to CRuby's any_to_s: '#<Class:0x...>')
+          let line = arg.$to_s();
+          if (!(line != null && (line.$$is_string || typeof line === 'string')))
+            line = Opal.$inspect(arg).split(' ')[0] + '>';
+          if (!line.endsWith("\n")) line += '\n';
           self.$write(line);
         }
       }
@@ -1422,31 +2027,54 @@ class ::IO
       # If length is nil, reads all bytes using the stream’s data mode.
       # Otherwise reads up to length bytes in binary mode.
       # Returns a string (either a new string or the given out_string
-      # [currently not supported by opal]) containing the bytes read.
+      # buffer, which receives the bytes read) containing the bytes read.
       # The encoding of the string depends on both length and out_string.
       %x{
+        let buf = nil;
         if (out_string !== nil) {
-          // requires mutable Strings
-          $raise(Opal.NotImplementedError, 'out_string buffer is currently not supported');
+          buf = $coerce_to_or_raise(out_string, Opal.String, 'to_str');
+          // (a primitive String is Opal's frozen literal: a frozen buffer is
+          // refused before the stream is read from)
+          if (typeof buf === 'string')
+            $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + buf + '"');
+          Opal.deny_frozen_access(buf);
         }
 
         try {
           check_readable(self);
+          // (a read follows the buffered IO#write bytes, as CRuby's does)
+          flush_pending(self);
           let xenc, binm;
           if (length !== nil && length !== Infinity) {
-            if (!length['$is_a?'](Opal.Integer)) {
-              if (!length['$respond_to?']('to_int')) {
-                $raise(Opal.TypeError, 'length cannot be converted to int');
-              }
-              length = length.$to_int();
-            }
-            if (length < 0) $raise(Opal.ArgumentError, 'invalid length');
+            if (!length['$is_a?'](Opal.Integer))
+              length = $coerce_to_or_raise(length, Opal.Integer, 'to_int');
+            // (CRuby's rb_io_read checks the length against the signed long
+            // range: bignum_value probes answer RangeError; Infinity, the
+            // internal no-limit sentinel, stays exempt)
+            if (Number.isFinite(length) && (length >= Math.pow(2, 63) || length < -Math.pow(2, 63)))
+              $raise(Opal.RangeError, "bignum too big to convert into 'long'");
+            if (length < 0) $raise(Opal.ArgumentError, 'negative length ' + length + ' given');
             xenc = #{::Encoding::BINARY};
             binm = true;
-            if (self.$eof()) return nil;
+            if (self.$eof()) {
+              // (at end-of-stream CRuby still clears the buffer; it answers
+              // nil for a length-bound read, "" for the zero-length form)
+              if (buf !== nil) {
+                Opal.set_string_data(buf, '');
+                return length === 0 ? buf : nil;
+              }
+              return length === 0 ? $str('', xenc) : nil;
+            }
           } else {
             xenc = !is_nil(self.ext_enc) ? self.ext_enc : #{::Encoding.default_external};
-            if (self.$eof()) return $str('', xenc);
+            if (self.$eof()) {
+              if (buf !== nil) {
+                Opal.set_string_data(buf, '');
+                Opal.set_encoding(buf, xenc.$name());
+                return buf;
+              }
+              return $str('', xenc);
+            }
             binm = self.binmode;
             length = Infinity;
           }
@@ -1454,10 +2082,13 @@ class ::IO
           // the true length limit will be the smaller of:
           // - max JS String size, which is Number.MAX_SAFE_INTEGER
           // - max ArrayBuffer size, which is implementation dependent
-          let read_end = self.pos + length,
+          // Pending ungetc/ungetbyte bytes answer first; a length-bound read
+          // consumes at most that many of them, the file region follows.
+          let un = unget_drain(self, length),
+            read_end = self.pos + (length - un),
             read_len = self.buffer.$size(),
             bytes_read = 0,
-            total_bytes_read = 0;
+            total_bytes_read = un;
           while (self.pos < read_end) {
             if ((self.pos + read_len) > read_end) read_len = read_end - self.pos;
             let s = self.buffer.$size();
@@ -1470,12 +2101,23 @@ class ::IO
           // a full read of length > 0 that got nothing is at EOF: CRuby
           // answers nil (the empty string is only the length-0 answer);
           // files and emulated pipes took the eof guard above, so this
-          // branch is the real OS pipes and the ttys
-          if (length !== nil && length !== Infinity && bytes_read === 0) {
+          // branch is the real OS pipes and the ttys; pending ungets count
+          // as having gotten something
+          if (length !== nil && length !== Infinity && total_bytes_read === 0) {
+            if (buf !== nil) { Opal.set_string_data(buf, ''); return buf; }
             return length === 0 ? $str('', xenc) : nil;
           }
           let result = self.buffer.$get_raw_string(0, total_bytes_read, xenc, false);
           if (!is_nil(self.int_enc) && !truthy(binm)) result.$force_encoding(self.int_enc);
+          if (buf !== nil) {
+            // CRuby fills the given buffer and answers it: the length form
+            // reads binary and keeps the buffer's own encoding tag, the
+            // no-length form re-tags the buffer with the stream's encoding
+            Opal.set_string_data(buf, result.valueOf());
+            if (length === nil || length === Infinity)
+              Opal.set_encoding(buf, result.$encoding().$name());
+            return buf;
+          }
           return result;
         } finally {
           // shrink buffer to original size, freeing memory
@@ -1490,7 +2132,7 @@ class ::IO
       %x{
         check_readable(self);
         let b = self.$getbyte();
-        if (self.$eof()) $raise(Opal.EOFError);
+        if (self.$eof()) $raise(Opal.EOFError, 'end of file reached');
         return b;
       }
     end
@@ -1500,7 +2142,9 @@ class ::IO
       %x{
         check_readable(self);
         let c = self.$getc();
-        if (self.$eof()) $raise(Opal.EOFError);
+        // (CRuby's readchar raises EOFError only when nothing was read;
+        // reaching eof *after* the last character must still return it)
+        if (c == null || c === nil) $raise(Opal.EOFError);
         if (truthy(self.binmode)) return $str(c, #{::Encoding::BINARY});
         if (!is_nil(self.int_enc)) return $str(c, self.int_enc);
         if (!is_nil(self.ext_enc)) return $str(c, self.ext_enc);
@@ -1508,17 +2152,35 @@ class ::IO
       }
     end
 
-    def readline(sep = $/, limit = nil, chomp: false)
+    def readline(sep = $/, limit = nil, opts = :io_line_omitted_opts, chomp: false)
       # Reads a line as with IO#gets, but raises EOFError if already at end-of-stream.
       %x{
+        if (opts !== 'io_line_omitted_opts') {
+          if (!opts.$$is_hash)
+            $raise(Opal.ArgumentError, 'wrong number of arguments (given 3, expected 0..2)');
+          if (opts['$key?']('chomp')) chomp = $hash_get(opts, 'chomp');
+        }
+        if (limit.$$is_hash) {
+          if (limit['$key?']('chomp')) chomp = $hash_get(limit, 'chomp');
+          limit = nil;
+        }
         if (self.$eof()) $raise(Opal.EOFError, 'end of file reached');
         return self.$gets(sep, limit, $hash_new('chomp', chomp));
       }
     end
 
-    def readlines(sep = $/, limit = nil, chomp: false)
+    def readlines(sep = $/, limit = nil, opts = :io_line_omitted_opts, chomp: false)
       # Reads and returns all remaining line from the stream; does not modify $_.
       %x{
+        if (opts !== 'io_line_omitted_opts') {
+          if (!opts.$$is_hash)
+            $raise(Opal.ArgumentError, 'wrong number of arguments (given 3, expected 0..2)');
+          if (opts['$key?']('chomp')) chomp = $hash_get(opts, 'chomp');
+        }
+        if (limit.$$is_hash) {
+          if (limit['$key?']('chomp')) chomp = $hash_get(limit, 'chomp');
+          limit = nil;
+        }
         check_readable(self);
 
         let global_last_line = $gvars['_'];
@@ -1530,7 +2192,7 @@ class ::IO
 
     def readpartial(length, out_string = nil)
       # Reads up to length bytes from the stream; returns a string (either a new string or the given out_string).
-      sysread(length, out_string)
+      `return do_sysread(self, length, out_string, true, false, true)`
     end
 
     # @private CRuby's check for the exception: keyword of the *_nonblock methods
@@ -1542,10 +2204,12 @@ class ::IO
 
     def read_nonblock(length, out_string = nil, exception: true)
       # Reads up to length bytes without blocking. The node platform reads its
-      # fds synchronously, so the data is always available (or EOF); only the
-      # exception: keyword contract and the out_string model gap apply.
+      # fds synchronously, so a pipe with no data answers Errno::EAGAIN rather
+      # than blocking, matching CRuby's nonblocking read(2).
       _check_exception_kwarg(exception)
-      readpartial(length, out_string)
+      @nonblock = true # (CRuby's read_nonblock sets O_NONBLOCK on the fd; the
+                       # marker is read by io/nonblock's nonblock?)
+      `return do_sysread(self, length, out_string, true, true, exception !== false)`
     end
 
     def write_nonblock(string, _opts = nil, exception: true)
@@ -1555,7 +2219,23 @@ class ::IO
       if _opts
         raise NotImplementedError, 'out_string buffer is currently not supported'
       end
-      write(string)
+      @nonblock = true # (as read_nonblock does: CRuby sets O_NONBLOCK on the fd)
+      # write_nonblock skips the external-encoding transcode that write
+      # performs: the string goes out as its own bytes via syswrite. CRuby's
+      # rb_io_write_nonblock flushes the buffered IO#write content first.
+      begin
+        flush
+        syswrite(string)
+      rescue ::Errno::EAGAIN
+        # (CRuby's write_nonblock converts EAGAIN to the :wait_writable
+        # sentinel when exception: false; the raise itself answers the
+        # IO::EAGAINWaitWritable uclass, which carries WaitWritable)
+        return :wait_writable if exception == false
+        raise
+      rescue ::Errno::EPIPE
+        %x{ purge_failed(self); }
+        raise
+      end
     end
 
     def set_encoding_by_bom
@@ -1565,7 +2245,15 @@ class ::IO
       %x{
         if (self.opened === 'write' || self.closed === 'read' || self['$closed?']()) return nil;
         if (!truthy(self.binmode)) $raise(Opal.ArgumentError, 'ASCII incompatible encoding needs binmode');
-        if (!is_nil(self.ext_enc) && !is_nil(self.int_enc)) $raise(Opal.ArgumentError, 'encoding conversion is set');
+        // (CRuby refuses when the stream carries an encoding of its own;
+        // conversion (external+internal) is the second guard. Opal's rb
+        // open-mode stores a BINARY external where CRuby keeps only the
+        // binmode flag, so the rb case slips through as it does there.)
+        if (!is_nil(self.int_enc) && !is_nil(self.ext_enc) && self.ext_enc !== #{::Encoding::BINARY})
+          $raise(Opal.ArgumentError, 'encoding conversion is set');
+        if (!is_nil(self.ext_enc) && self.ext_enc !== #{::Encoding::BINARY}) {
+          $raise(Opal.ArgumentError, 'encoding is set to ' + self.ext_enc.$to_s() + ' already');
+        }
 
         let encoding = nil;
 
@@ -1621,44 +2309,7 @@ class ::IO
 
     def sysread(length, out_string = nil)
       # Behaves like IO#readpartial, except that it uses low-level system functions.
-      %x{
-        if (out_string !== nil) {
-          // requires mutable Strings
-          $raise(Opal.NotImplementedError, 'out_string buffer is currently not supported');
-        }
-
-        try {
-          check_readable(self);
-          if (length !== nil && length < 0) $raise(Opal.ArgumentError, 'invalid length');
-
-          let enc = #{::Encoding::BINARY};
-          if (length === 0) return $str('', enc);
-
-          if (self.$eof()) $raise(Opal.EOFError);
-
-          // the true limit will be the smaller of:
-          // - max JS String size, which is Number.MAX_SAFE_INTEGER
-          // - max ArrayBuffer size, which is implementation dependend
-          let read_end = length === nil ? Infinity : self.pos + length,
-            read_len = self.buffer.$size(),
-            bytes_read = 0,
-            total_bytes_read = 0;
-          while (self.pos < read_end) {
-            if ((self.pos + read_len) > read_end) read_len = read_end - self.pos;
-            let s = self.buffer.$size();
-            if (s < (total_bytes_read + read_len)) self.buffer.$resize(s + read_len);
-            bytes_read = $platform.io_read(self.fd, self.buffer, total_bytes_read, self.pos, read_len, self.file);
-            total_bytes_read += bytes_read;
-            self.pos += bytes_read;
-            if (bytes_read < read_len) break;
-          }
-          if (total_bytes_read === 0) $raise(Opal.EOFError);
-          return self.buffer.$get_raw_string(0, total_bytes_read, enc, false);
-        } finally {
-          // shrink buffer to original size, freeing memory
-          if (self.buffer.$size() !== DEFAULT_BUFFER_SIZE) self.buffer.$resize(DEFAULT_BUFFER_SIZE);
-        }
-      }
+      `return do_sysread(self, length, out_string, false, false, true)`
     end
   else
     alias read __not_implemented__
@@ -1671,57 +2322,101 @@ class ::IO
   end
 
   if `$platform.io_open_path`
-    def reopen(path_or_io, mode = nil, **opts)
+    def reopen(path_or_io, mode = nil, opts = :io_reopen_omitted_opts, **enc_opts)
       # Reassociates the stream with another stream, which may be of a different class.
       # This method may be used to redirect an existing stream to a new destination.
       %x{
-        let other_io = nil, path = nil;
+        if (opts !== 'io_reopen_omitted_opts' && !opts.$$is_hash)
+          $raise(Opal.ArgumentError, 'wrong number of arguments (given 3, expected 1..2)');
+        let other_io = null, path = null;
+        // (CRuby's rb_io_reopen: an IO argument is used as it stands - #to_io
+        // is never sent - anything else goes through IO.try_convert first,
+        // then the path conversion)
         if (path_or_io['$is_a?'](Opal.IO)) {
           other_io = path_or_io;
         } else if (truthy(path_or_io)) {
-          other_io = $coerce_to_or_nil(path_or_io, Opal.IO, "to_io");
-          if (is_nil(other_io)) path = $coerce_to_or_raise(path_or_io, Opal.String, "to_path");
+          // (IO.try_convert shape: to_io is only sent when it exists)
+          let conv = path_or_io['$respond_to?']('to_io')
+            ? $send(path_or_io, 'to_io', [], null) : nil;
+          if (conv != null && conv !== nil && !conv['$is_a?'](Opal.IO))
+            $raise(Opal.TypeError, "can't convert into IO");
+          if (conv != null && conv !== nil) other_io = conv;
+          else path = $coerce_to_or_raise(path_or_io, Opal.String, "to_path");
         }
 
         if (self.fd && (self.opened === 'duplex' || self.opened === 'write') && self.closed !== 'write' && !self['$closed?']()) {
           self.$fsync();
         }
 
-        if (!is_nil(path)) {
-          mode = truthy(mode) ? mode.split(':')[0] : 'r';
+        if (path !== null) {
+          // (CRuby's reopen(path) re-opens with the stream's current access
+          // flags when no mode is given - a write-only stream stays writable,
+          // 'w' keeps its O_TRUNC, an appending stream keeps O_APPEND.)
+          if (truthy(mode)) {
+            mode = mode.split(':')[0];
+            let mf = Opal.mode_to_flags(mode);
+            if (mf === nil) $raise(Opal.ArgumentError, 'invalid access mode ' + mode);
+            mode = mf;
+          } else {
+            const o = Opal.File.Constants;
+            mode = (self.flags | 0) & (o.CREAT | o.TRUNC | o.EXCL | o.RDWR | o.APPEND | o.RDONLY | o.WRONLY);
+          }
           if (self.fd && !self['$closed?']()) $platform.io_close(self.fd);
           try {
-            self.fd = $platform.io_open_path(path.toString(), Opal.mode_to_flags(mode));
+            self.fd = $platform.io_open_path(path.toString(), mode);
           } catch (e) {
             if (e.$$class !== #{::Errno::ENOENT}) throw e;
             $pop_exception(e);
             if (!(self.opened === 'write' || self.opened === 'duplex')) throw e;
-            self.fd = $platform.io_open_path(path.toString(), Opal.mode_to_flags('w+'));
+            self.fd = $platform.io_open_path(path.toString(), mode | Opal.File.Constants.CREAT);
           }
           self.path = path;
           self.pos = 0;
+          self.flags = mode;
+          // (the opened/closed split follows the NEW flags, as initialize derives it)
+          const fc2 = Opal.File.Constants;
+          if ((mode & fc2.RDWR) === fc2.RDWR) {
+            self.opened = 'duplex';
+          } else if ((mode & fc2.WRONLY) === fc2.WRONLY || (mode & fc2.APPEND) === fc2.APPEND) {
+            self.opened = 'write';
+          } else {
+            self.opened = 'read';
+          }
+          self.closed = false;
+          {
+            let r = $to_ary($platform.io_open(self.fd, mode));
+            self.tty = r[0] ?? nil;
+            self.pipe = r[1] ?? nil;
+            self.file = r[2] ?? nil;
+          }
         } else if (!is_nil(other_io)) {
           if (self['$closed?']()) $raise(Opal.IOError, 'closed stream');
           if (other_io['$closed?']()) $raise(Opal.IOError, 'other closed stream');
           if ((other_io.opened === 'duplex' || other_io.opened === 'write') && other_io.closed !== 'write') {
             other_io.$fsync();
           }
+          // (CRuby's reopen(io) dup2's the target's descriptor: the path is
+          // taken from the target but never reopened *through the target's
+          // path string* - <STDOUT> included - and the target keeps its own
+          // descriptor. mspec's output_to_fd matcher restores $stdout with
+          // reopen(dup) and then closes the dup: sharing the number here
+          // would close the real stdio fd.)
           self.path = other_io.$path();
-          if (truthy(self.path)) {
-            if (self.fd && !self['$closed?']()) $platform.io_close(self.fd);
-            try {
-              self.fd = $platform.io_open_path(self.path.toString(), other_io.flags);
-            } catch (e) {
-              if (e.$$class !== #{::Errno::ENOENT}) throw e;
-              $pop_exception(e);
-              self.fd = $platform.io_open_path(self.path.toString(), Opal.mode_to_flags('w+'));
-            }
-          } else {
-            self.fd = other_io.$fileno();
-          }
+          let new_fd = dup_fd_of(other_io);
+          if (self.fd && !self['$closed?']() && new_fd !== self.fd) $platform.io_close(self.fd);
+          self.fd = new_fd;
           self['$pos='](other_io.pos);
           self.opened = other_io.opened;
           self.binmode = other_io.binmode;
+          // (CRuby re-binds the stream to the other IO's class: reopen(File)
+          // turns an IO into a File, reopen(IO) turns a File into an IO)
+          self.$$class = other_io.$$class;
+          {
+            let r = $to_ary($platform.io_open(self.fd, other_io.flags));
+            self.tty = r[0] ?? nil;
+            self.pipe = r[1] ?? nil;
+            self.file = r[2] ?? nil;
+          }
         } else if (truthy(self.path)) {
           if (self.fd && !self['$closed?']()) $platform.io_close(self.fd);
           try {
@@ -1754,57 +2449,150 @@ class ::IO
   def rewind
     # Repositions the stream to its beginning, setting both the position and the line number to zero.
     `check_open(self)`
+    # (the pending IO#write bytes go out before the rewind, as CRuby's do)
+    `flush_pending(self)`
     @lineno = 0
     @pos = 0
+    @unget = nil    # (rewind drops the pending ungetc bytes, as in CRuby)
+    @buffered = nil
+    0               # (CRuby's rewind answers 0)
   end
 
   def seek(offset, whence = SEEK_SET)
     # Seeks to the position given by integer offset (see Position) and constant whence.
-    sysseek(offset, whence)
+    %x{
+      check_open(self);
+      do_sysseek(self, offset, whence);
+    }
     0
   end
 
-  def set_encoding(ext_enc, int_enc = nil, **enc_opts)
+  def set_encoding(ext_enc, int_enc = nil, opts = :io_se_omitted_opts, **enc_opts)
     %x{
-      if (int_enc.$$is_hash) {
-        enc_opts = int_enc;
-        int_enc = nil;
+      // (CRuby's rb_io_set_encoding is argc-aware: one or two arguments, the
+      // second doubling as the options Hash; a third positional is an arity
+      // error. Opal delivers the keyword arguments in **enc_opts, so the
+      // positional options-Hash form stays unreachable, but the non-Hash
+      // third argument is refused.)
+      if (opts !== 'io_se_omitted_opts')
+        $raise(Opal.ArgumentError, 'wrong number of arguments (given 3, expected 1..2)');
+
+      let nl_opt = $hash_get(enc_opts, 'newline'),
+        nl_given = enc_opts['$key?']('newline'),
+        bmode_opt = truthy($hash_get(enc_opts, 'binmode'));
+
+      if (nl_given && !(nl_opt === 'crlf' || nl_opt === 'cr' || nl_opt === 'lf' ||
+                        nl_opt === 'universal')) {
+        // (CRuby names the offending Symbol in the message and stays silent
+        // for other values; Symbol == String in Opal, so the suffix always
+        // reads - mspec's matcher matches by inclusion either way)
+        let nl_label = (nl_opt === nil || !nl_opt.$$is_string) ? '' : ': ' + nl_opt;
+        $raise(Opal.ArgumentError, 'unexpected value for newline option' + nl_label);
       }
+      if ((bmode_opt || truthy(self.binmode)) &&
+          (nl_given || truthy($hash_get(enc_opts, 'universal_newline')) ||
+           truthy($hash_get(enc_opts, 'crlf_newline')) || truthy($hash_get(enc_opts, 'cr_newline')) ||
+           truthy($hash_get(enc_opts, 'ascii_newline'))))
+        $raise(Opal.ArgumentError, 'newline decorator with binary mode');
 
-      let is_stdio = self.fd && self.fd < 3;
-      let enc_def_int = #{::Encoding.default_internal};
+      let is_stdio = self.fd && self.fd < 3,
+        enc_def_int = #{::Encoding.default_internal},
+        ext_def = #{::Encoding.default_external},
+        BINARY = #{::Encoding::BINARY},
+        ext_arg = !is_nil(ext_enc),
+        int_told = !is_nil(int_enc),
+        new_ext = ext_arg ? (ext_enc['$is_a?'](Opal.Encoding) ? ext_enc : undefined) : nil,
+        // (JS null until the ':' inside an external name fills it; then the
+        // internal part as a String, or Opal nil for the empty part)
+        colon_int = null;
 
-      if (truthy(self.binmode) && self.opened === 'read') {
-        self.ext_enc = #{::Encoding.default_external};
-      } else if (is_nil(ext_enc) && (is_nil(enc_def_int) || is_stdio)) {
-        self.ext_enc = nil;
-      } else if (is_nil(ext_enc)) {
-        self.ext_enc = #{::Encoding.default_external};
-      } else if (ext_enc['$is_a?'](Opal.Encoding)) {
-        self.ext_enc = ext_enc;
-      } else {
+      if (ext_arg && new_ext === undefined) {
         ext_enc = $coerce_to_or_raise(ext_enc, Opal.String, "to_str");
-        if (is_nil(int_enc)) {
+        // (Onigmo reads encoding names as bytes: a name in a non-ASCII-
+        // compatible encoding is refused before the lookup; a UTF-8 name
+        // with non-ASCII letters falls through to the unknown-name error)
+        if (!ext_enc.$encoding()['$ascii_compatible?']())
+          $raise(Opal.ArgumentError, 'invalid encoding name (non ASCII)');
+        if (!int_told) {
           let parts = ext_enc.split(':');
           ext_enc = parts[0];
-          int_enc = parts[1] ?? nil;
+          if (parts.length > 1)
+            colon_int = parts[1] === '' ? nil : parts[1];
+        } else if (ext_enc.$$is_string && ext_enc.includes(':')) {
+          // (CRuby splits the name even when an internal argument is given)
+          let parts = ext_enc.split(':');
+          ext_enc = parts[0];
+          colon_int = parts[1] === '' ? nil : parts[1];
         }
         // A '-' names no encoding: leave the external one as it stands.
-        self.ext_enc = String(ext_enc) === '-' ? nil : Opal.Encoding.$find(ext_enc);
+        new_ext = String(ext_enc) === '-' ? nil : Opal.Encoding.$find(ext_enc);
       }
 
-      if (is_nil(int_enc) && (is_nil(enc_def_int) || is_stdio)) {
-        int_enc = nil;
-      } else if (is_nil(int_enc)) {
-        int_enc = enc_def_int;
-      } else if (int_enc['$is_a?'](Opal.Encoding)) {
-        // keep int_enc
-      } else {
-        int_enc = $coerce_to_or_raise(int_enc, Opal.String, "to_str");
-        // The '-' of a "r:UTF-8:-" style mode means no transcoding.
-        int_enc = String(int_enc) === '-' ? nil : Opal.Encoding.$find(int_enc);
+      if (int_told) {
+        if (!ext_arg) {
+          // (CRuby reaches for the external encoding name before noticing
+          // there is none to attach: nil converts with a TypeError)
+          $raise(Opal.TypeError, 'no implicit conversion of nil into String');
+        } else if (!int_enc['$is_a?'](Opal.Encoding) && int_enc !== nil) {
+          int_enc = $coerce_to_or_raise(int_enc, Opal.String, "to_str");
+          if (!int_enc.$encoding()['$ascii_compatible?']())
+            $raise(Opal.ArgumentError, 'invalid encoding name (non ASCII)');
+          // The '-' of a "r:UTF-8:-" style mode means no transcoding.
+          int_enc = String(int_enc) === '-' ? nil : Opal.Encoding.$find(int_enc);
+        }
+      } else if (colon_int !== null) {
+        // (the ':' form names the internal too; '-' means no transcoding)
+        if (colon_int === '-') {
+          int_enc = nil;
+        } else if (colon_int !== nil) {
+          int_enc = Opal.Encoding.$find(colon_int);
+        }
       }
+
+      // (the ASCII-compatibility gate of rb_io_set_encoding, probed on
+      // CRuby 4.0.9: a readable text stream refuses an ASCII-incompatible
+      // external - the named one, or the default_external for the nil form -
+      // unless the internal actually in play (named by argument or ':', else
+      // default_internal) is ASCII-compatible; write-only streams are exempt)
+      let resolved_int = is_nil(int_enc) ? nil : int_enc;
+      if (is_nil(resolved_int) && !ext_arg && colon_int === null && !is_stdio)
+        resolved_int = enc_def_int;
+      let gate_ext = is_nil(new_ext) ? (ext_arg ? nil : ext_def) : new_ext;
+      if (!is_nil(gate_ext) && gate_ext['$ascii_compatible?']() === false &&
+          self.opened !== 'write' && !(truthy(self.binmode) || bmode_opt) &&
+          (is_nil(resolved_int) || resolved_int['$ascii_compatible?']() === true))
+        $raise(Opal.ArgumentError, 'ASCII incompatible encoding needs binmode');
+
+      if (!ext_arg) {
+        // (CRuby pins the external default at the set_encoding moment when
+        // default_internal is set - a binmode stream included; a BINARY
+        // default_external stays late-bound, the stream follows later
+        // default changes. The internal pins to default_internal, and a
+        // BINARY external never transcodes whatever the defaults say.)
+        if (is_stdio || is_nil(ext_def) || ext_def === BINARY || is_nil(enc_def_int))
+          self.ext_enc = nil;
+        else
+          self.ext_enc = ext_def;
+        if (is_stdio)
+          self.int_enc = nil;
+        else if (!is_nil(self.ext_enc) && self.ext_enc === BINARY)
+          self.int_enc = nil;
+        else if (is_nil(self.ext_enc) && ext_def === BINARY)
+          self.int_enc = nil;
+        else
+          self.int_enc = enc_def_int;
+        return self;
+      }
+
+      self.ext_enc = new_ext;
+      // (the internal only falls back to default_internal when it was never
+      // named at all - a '-' second argument decides on nil, binmode does not)
+      if (is_nil(int_enc) && !int_told && colon_int === null && !is_stdio)
+        int_enc = enc_def_int;
       self.int_enc = int_enc === self.ext_enc ? nil : int_enc;
+      // (a BINARY external encoding turns the transcoding off entirely)
+      if (!is_nil(self.ext_enc) && self.ext_enc === BINARY)
+        self.int_enc = nil;
       return self;
     }
   end
@@ -1831,6 +2619,31 @@ class ::IO
     # Sets the sync mode for the stream to the given value; returns the given value.
     `check_open(self)`
     @sync = !!bool
+    # (CRuby's rb_io_sync_write flushes the pending buffer when sync is set)
+    %x{
+      try {
+        flush_pending(self);
+      } catch (e) {
+        self.write_pending = nil; // (io_purge_failed)
+        throw e;
+      }
+    }
+  end
+
+  def fsync
+    # Immediately writes to disk all data buffered in the stream, via the operating system’s fsync(2).
+    # Raises an exception if the operating system does not support fsync(2).
+    %x{
+      check_open(self);
+      // (the syswrite sync tail calls fsync for the fd sync only; the
+      // buffer was just written by that very call)
+      if (!self.in_fsync) {
+        self.in_fsync = true;
+        try { self.$flush(); } finally { self.in_fsync = false; }
+      }
+      $platform.io_fsync(self.fd);
+    }
+    0
   end
 
   def sysseek(offset, whence = ::IO::SEEK_SET)
@@ -1839,21 +2652,8 @@ class ::IO
     # Returns the new position.
     %x{
       check_open(self);
-      let sz = self.$stat().$size();
-      offset = $coerce_to_or_raise(offset, Opal.Integer, "to_int");
-      let new_pos = nil;
-      if (whence === 0 || whence === 'SET') {
-        if (offset < 0) $raise(#{::Errno::EINVAL}, 'wrong value for offset');
-        new_pos = offset;
-      } else if (whence === 1 || whence === 'CUR') {
-        new_pos = self.pos + offset;
-      } else if (whence === 2 || whence === 'END') {
-        new_pos = sz + offset;
-      } else if (truthy(whence)) {
-        $raise(#{::Errno::EINVAL}, 'wrong value for whence');
-      }
-      self.pos = new_pos;
-      return new_pos;
+      check_buffered(self, 'sysseek');
+      return do_sysseek(self, offset, whence);
     }
   end
 
@@ -1862,14 +2662,44 @@ class ::IO
     # returns the number bytes written. If object is not a string is converted via method to_s.
     %x{
       check_writable(self);
+      // (CRuby warns when syswrite jumps the buffered IO#write content; a
+      // failed direct write also discards that buffer, io_buffer_clear)
+      let pend = self.write_pending;
+      if (self.buffered_w === true && pend !== undefined && pend !== nil &&
+          pend !== null && pend.length &&
+          truthy(self.file) && !truthy(self.pipe) && !truthy(self.sync)) {
+        self.buffered_w = nil;
+        $gvars['stderr'].$puts('warning: syswrite for buffered IO');
+      }
       let string = $coerce_to_or_raise(object, Opal.String, "to_s");
-      let total_wsize = 0;
-      Opal.send(string.$binary_encoding(), 'each_byte_buffer', [string, self.buffer], function (write_len) {
-        let bytes_written = $platform.io_write(self.fd, self.buffer, 0, self.pos, write_len);
-        if (bytes_written < write_len) $raise(Opal.IOError, 'could not write all data');
-        self.pos += write_len;
-        total_wsize += write_len;
-      });
+      let total_wsize = 0, wrote_all = true;
+      try {
+        Opal.send(string.$binary_encoding(), 'each_byte_buffer', [string, self.buffer], function (write_len) {
+          if (!wrote_all) return; // (the walk keeps calling after the short write)
+          let bytes_written = $platform.io_write(self.fd, self.buffer, 0, self.pos, write_len);
+          // (CRuby's rb_io_write on a nonblocking fd: what made it through a
+          // short write(2) is the answer; EAGAIN only surfaces when nothing
+          // got through at all, and a non-pipe short write is plain impossible)
+          if (bytes_written < write_len) {
+            wrote_all = false;
+            if (total_wsize > 0) return;
+            if (truthy(self.pipe)) $raise(#{::IO::EAGAINWaitWritable});
+            $raise(Opal.IOError, 'could not write all data');
+          }
+          self.pos += bytes_written;
+          total_wsize += bytes_written;
+        });
+      } catch (e) {
+        // (io_buffer_clear: a failed write drops the pending IO#write bytes)
+        purge_failed(self);
+        throw e;
+      }
+      if (total_wsize > 0) {
+        // (delivered content: the pipe's buffered state goes live from here)
+        let pp = $platform.pipes[self.fd];
+        if (pp) pp.had_data = true;
+      }
+      if (!wrote_all) return total_wsize;
       if (self.sync && $platform.io_fsync) self.$fsync();
       return total_wsize;
     }
@@ -1895,24 +2725,169 @@ class ::IO
 
   # Pushes back (“unshifts”) the given data onto the stream’s buffer,
   # placing the data so that it is next to be read; returns nil
-  alias ungetbyte __not_implemented__
+  def ungetbyte(code)
+    %x{
+      check_open(self);
+      if (self.opened === 'write' || self.closed === 'read' || self.closed === 'both')
+        #{raise IOError, 'not opened for reading'};
+      if (is_nil(code)) return nil;
+      let bytes;
+      if (code.$$is_number) {
+        // (CRuby masks the byte, it never raises RangeError)
+        bytes = [((code % 256) + 256) % 256];
+      } else {
+        // (tag aware, as in ungetc)
+        bytes = $coerce_to_or_raise(code, Opal.String, 'to_str').$bytes();
+      }
+      unget_push(self, bytes);
+      return nil;
+    }
+  end
 
   # Pushes back (“unshifts”) the given data onto the stream’s buffer,
-  # placing the data so that it is next to be read; returns nil 
-  alias ungetc __not_implemented__
+  # placing the data so that it is next to be read; returns nil
+  def ungetc(code)
+    %x{
+      check_open(self);
+      if (self.opened === 'write' || self.closed === 'read' || self.closed === 'both')
+        #{raise IOError, 'not opened for reading'};
+      if (is_nil(code)) $raise(Opal.TypeError, 'no implicit conversion of nil into String');
+      let bytes;
+      if (code.$$is_number) {
+        // (an Integer is a codepoint in the stream's external encoding)
+        let enc = self.ext_enc;
+        if (!is_nil(enc) && enc !== #{::Encoding::UTF_8} && code >= 0 && code < 256) {
+          bytes = [code];
+        } else {
+          bytes = Array.from(new TextEncoder().encode(String.fromCodePoint(code)));
+        }
+      } else {
+        code = $coerce_to_or_raise(code, Opal.String, 'to_str');
+        // (String#bytes is tag aware: it hands back the string's own bytes -
+        // UTF-8 for a decoded string, raw bytes for a BINARY-tagged one)
+        bytes = code.$bytes();
+      }
+      unget_push(self, bytes);
+      return nil;
+    }
+  end
 
   def write(*objects)
     # Writes each of the given objects to self, which must be opened for writing (see Access Modes);
     # returns the total number bytes written; each of objects that is not a string is converted via method to_s.
     %x{
+      // (CRuby's single-argument IO#write skips the mode check entirely: an
+      // empty write answers 0 even on a read-only or closed stream, and the
+      // writability error of a real write surfaces from the write itself.
+      // With two or more arguments io.c's GetWriteIO runs the mode check up
+      // front, so even an all-empty multi write raises.)
+      if (objects.length > 1) check_writable(self);
       let total_wsize = 0;
+      // (CRuby validates or transcodes against the external encoding before
+      // the bytes go to the encoder; Opal's retag-then-encode model needs
+      // the two guards io.c performs for the ASCII-compatible encodings)
+      function check_write_encoding(io, str) {
+        let ext = io.ext_enc;
+        if (is_nil(ext) || truthy(io.binmode)) return;
+        let src = str.$encoding();
+        let ext_name = ext.$name();
+        if (src === #{::Encoding::UTF_8} && ext !== #{::Encoding::UTF_8} &&
+            !/^UTF-(16|32)/.test(ext_name)) {
+          // (invalid bytes in a UTF-8 tagged String: io.c's
+          // rb_str_encode pair check reports them before conversion)
+          let bytes = str['$bytes']();
+          let i = 0, bad = null, end = 0;
+          while (i < bytes.length) {
+            let b = bytes[i];
+            if (b <= 0x7f) { i++; continue; }
+            let len = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+            if (b < 0xc2 || b > 0xf4) { bad = i; end = i + 1; break; }
+            let run = 1;
+            while (run < len && i + run < bytes.length && (bytes[i + run] & 0xc0) === 0x80) run++;
+            if (run !== len) { bad = i; end = i + run; break; }
+            i += len;
+          }
+          if (bad !== null) {
+            let hex = '';
+            for (let k = bad; k < end; k++)
+              hex += '"' + bytes[k].toString(16).padStart(2, '0') + '"';
+            $raise(#{::Encoding::InvalidByteSequenceError}, hex + ' on UTF-8');
+          }
+        } else if (src === #{::Encoding::BINARY} && ext !== #{::Encoding::BINARY} &&
+                   !(ext.$$name && ext.$$name.indexOf('ASCII') !== -1)) {
+          // (a non-ASCII BINARY String only survives into an
+          // ASCII-compatible external; CRuby fails it at the ASCII-8BIT
+          // to UTF-8 step of the conversion chain)
+          let bytes = str['$bytes']();
+          for (let i = 0; i < bytes.length; i++) {
+            if (bytes[i] >= 0x80) {
+              $raise(#{::Encoding::UndefinedConversionError},
+                '"' + bytes[i].toString(16).padStart(2, '0') + '" from ASCII-8BIT to UTF-8');
+            }
+          }
+        }
+      }
       for (const obj of objects) {
         if (is_nil(obj)) continue;
         let str = $coerce_to_or_raise(obj, Opal.String, "to_s");
+        check_write_encoding(self, str);
         // syswrite will use the str binary_encoding, encode accordingly
         if (!is_nil(self.ext_enc) && self.ext_enc !== #{::Encoding::BINARY}) str = $str(str, self.ext_enc);
+        // (text-mode newline translation on the write side; binmode
+        // switches it off, :universal and :lf write newlines as they are;
+        // the JS-level replace keeps the string's own encoding tag, which
+        // String#gsub would drop)
+        if ((self.write_nl === 'crlf' || self.write_nl === 'cr') && !truthy(self.binmode)) {
+          let target = String(str.$$is_string ? str.valueOf() : str);
+          if (target.indexOf('\n') !== -1) {
+            target = target.replace(/\n/g, self.write_nl === 'crlf' ? '\r\n' : '\r');
+            str = $str(target, str.$binary_encoding() || #{::Encoding::UTF_8});
+          }
+        }
         if (str === '') continue;
-        total_wsize += self.$syswrite(str);
+        // (the single-argument path reaches the mode check only here, when
+        // there are real bytes to write; the multi-argument check above is
+        // idempotent against this one)
+        check_writable(self);
+        // (CRuby's userspace write buffer: the bytes wait on it until a
+        // sync stream flushes, an explicit flush, or close runs them; the
+        // fd's errors - the closed-pipe EPIPE - surface there, not here)
+        if (self.write_pending === undefined || self.write_pending === nil || self.write_pending === null)
+          self.write_pending = [];
+        self.write_pending.push(str);
+        self.buffered_w = true; // (the syswrite warning guard reads this)
+        // (CRuby's stdio buffer has a capacity and empties when it fills,
+        // so a long unflushed IO#write still reaches the fd in blocks - a
+        // child process piping to a closed reader dies instead of buffering
+        // forever). The 64K figure is the OS pipe capacity the emulated
+        // Pipe mirrors; flushing a full buffer that cannot be delivered
+        // raises right here, as CRuby's mid-write fflush failure does.
+        if (self.pending_bytes === undefined) self.pending_bytes = 0;
+        self.pending_bytes += str.$bytesize();
+        if (self.pending_bytes >= 65536) {
+          try {
+            flush_pending(self);
+          } catch (e) {
+            self.pending_bytes = 0; // (the dive cleared the queue)
+            throw e;
+          }
+          self.pending_bytes = 0;
+        }
+          // (bytes queued while the pipe still stands are live buffered
+        // content: losing the other end then makes flush/close raise)
+        if (truthy(self.pipe) && !$platform.pipe_end_closed(self.fd))
+          self.pending_queued_healthy = true;
+        total_wsize += str.$bytesize();
+        if (truthy(self.sync)) {
+          try {
+            flush_pending(self);
+          } catch (e) {
+            // (io_purge_failed: the failed sync write discards the buffer)
+            self.write_pending = nil;
+            self.pending_bytes = 0;
+            throw e;
+          }
+        }
       }
       return total_wsize;
     }
@@ -1921,9 +2896,9 @@ end
 
 require 'corelib/file/constants'
 
-::STDIN = $stdin = ::IO.new(0, 'r').set_encoding(nil, nil)
-::STDOUT = $stdout = ::IO.new(1, 'w').set_encoding(nil, nil)
-::STDERR = $stderr = ::IO.new(2, 'w').set_encoding(nil, nil)
+::STDIN = $stdin = ::IO.new(0, 'r', path: '<STDIN>').set_encoding(nil, nil)
+::STDOUT = $stdout = ::IO.new(1, 'w', path: '<STDOUT>').set_encoding(nil, nil)
+::STDERR = $stderr = ::IO.new(2, 'w', path: '<STDERR>').set_encoding(nil, nil)
 
 # The default output of print/puts without an explicit IO, and of IO.copy_stream.
 $> = $stdout

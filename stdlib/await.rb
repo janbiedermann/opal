@@ -45,6 +45,17 @@ module Kernel
       block.call.await
     end
 
+    # (CRuby flushes the stdio buffers at exit, after the at_exit blocks;
+    # this path bypasses Opal.run_end_procs_and_exit (misc.rb), where the
+    # Ruby-level write buffer flush lives, so do it here too - a broken
+    # pipe still exits)
+    unless $stdout.nil?
+      begin
+        $stdout.flush
+      rescue
+      end
+    end
+
     %x{
       if (status.$$is_boolean) {
         status = status ? 0 : 1;

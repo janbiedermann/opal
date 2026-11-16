@@ -930,6 +930,52 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   real alias of readlines, and read_nonblock returns '' once at a mid-stream EOF
   before advancing - the CRuby ARGFio EOF split. IO#read_nonblock validates the
   `exception:` kwarg (CRuby's ArgumentError wording).
+- IO buffered-write emulation (the IO family close): `IO#write` queues strings in
+  the `write_pending` ivar without advancing `self.pos`; CRuby's stdio flush
+  boundaries are reads (do_sysread/plain read/gets/getbyte/getc), `pread`, `pos=`,
+  seek/sysseek (do_sysseek), `rewind`, `sync=`, `fsync`, `close`, the *`pos` reader
+  itself* (CRuby's io_flush_sync - that is why `pos` reads 15 after a buffered
+  write + copy_stream), the queue tail (boot.js `Opal.io_flush_at_queue_tail`) and
+  `run_end_procs_and_exit` (misc.rb). CRuby's stdio also flushes when its buffer
+  FILLS: auto-flush past 64KB of pending (`pending_bytes`) - without it a popen
+  child piping forever buffers in-process and never SIGPIPEs/maxBuffer-dies (the
+  infinitely-looping popen spec hung for 76 s on child OOM before this).
+  `flush_pending` re-entry is real (syswrite's `if (self.sync) self.$fsync()` tail
+  -> fsync -> flush): the guard must read `io.flushing === true` - the finally
+  clears the marker to **Opal nil, which is truthy in JS**, so a plain
+  `if (io.flushing)` guard silently no-oped every flush after the first (all puts
+  output vanished from statement 2 on, exit code 0 - the "silent death"; JS-level
+  MARK probes show the code ran, only the writes died).
+  syswrite does NOT flush or clear the pending buffer (it only warns - the buffer
+  flushes later and lands *after* the syswrite bytes: the "BBBAAAe CONTENT" probe);
+  only a FAILED direct write clears (purge_failed). copy_stream flushes the
+  destination IO's buffer once before its unbuffered chunk writes. Single-argument
+  `write` skips the writability check entirely (`f.write("")` answers 0 on
+  read-only AND closed streams); 2+ arguments check up front (CRuby's GetWriteIO),
+  so an all-empty multi write raises IOError. `IO.pipe` ends default sync=true +
+  nonblock=true - gate on `self.fd > 2`: `io_open` marks a non-tty std stream as a
+  "pipe" too, so an ungated rule makes $stdout sync=true and changes everything.
+  popen: mode 'r' spawnSyncs eagerly in the SpawnPipe constructor WITH the 15 s
+  timeout guard the deferred `_run()` also sets; a timeout-kill answers
+  `status: null` - SpawnPipe.close must pass it through (`status ?? exitCode ??
+  null`), an `undefined` there leaves `$?` nil where CRuby answers a Status with
+  nil exitstatus. Emulated Pipe mirrors the OS: 65536 capacity, EPIPE once the
+  opposite end is closed (`Errno.$new()` - no message argument), O_NONBLOCK fd
+  answers the short write, blocking-full answers EAGAIN.
+- Errno classes are one-per-number (the Errno/IO::Wait* family close): the
+  `corelib/error/errno.rb` table memoizes by errno number, so `EWOULDBLOCK`
+  (11) is the SAME class object as `EAGAIN` and `ENOTSUP`/`EOPNOTSUPP` (95)
+  likewise - CRuby shares those uclasses and the "same class as ... if they
+  represent the same errno" specs pin it. `IO::WaitReadable`/`WaitWritable`
+  are NOT included into `Errno::EAGAIN` (CRuby's ancestors say false) - they
+  ride on the per-errno uclasses `IO::EAGAINWaitReadable`/`WaitWritable`
+  (subclass of the Errno class; the EWOULDBLOCK spellings name the same
+  objects), and a would-block read/write raises THAT class from all three
+  seams (io.rb's do_sysread nb site, syswrite's short-write site, and the
+  node Pipe/SpawnPipe emulated-full sites via `Opal.IO.EAGAINWaitWritable`).
+  The `write_nonblock` `rescue ::Errno::EAGAIN` sentinel arm still matches
+  (the uclass is a subclass); the ARGF/socket `IO::EAGAINWaitReadable`
+  filter names can be harvested again whenever those families run.
 - mspec filter semantics for the name-diff gate: a plain mspec_ruby run SKIPS
   filtered examples (they leave the `N examples` count and never appear in the
   `fails` inventory), so the inventory is exactly the UNFILTERED failures - dropping
