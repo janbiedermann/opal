@@ -324,13 +324,29 @@
   end
 
   def readbyte
+    # Reads the next byte (0..255) across the file boundary; CRuby's ARGF
+    # rolls to the next named file on EOF and raises only at the end of the
+    # whole stream.
     @processed = true
-    file.readbyte
+    begin
+      file.readbyte
+    rescue EOFError
+      raise if argv.empty?
+      close
+      retry
+    end
   end
 
   def readchar
+    # Reads the next character across the file boundary, like readbyte.
     @processed = true
-    file.readchar
+    begin
+      file.readchar
+    rescue EOFError
+      raise if argv.empty?
+      close
+      retry
+    end
   end
 
   def readline(sep = $/, limit = nil, chomp: false)

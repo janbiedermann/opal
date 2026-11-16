@@ -984,6 +984,13 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   only, and a PATTERN glob is non-recursive (`spec/ruby/core/string/*_spec.rb`
   never runs `string/unpack/*_spec.rb`), so those lines cannot be judged from the
   leg and stay untouched.
+- A filter line that passes in a local harvest is not automatically stale: CI also
+  runs windows/macos/safari matrix entries (`node tasks/test.mjs` on
+  windows-latest, not permissive), and `spec/filters/bugs/*.rb` applies to ALL of
+  them (filterFiles globs `platform/<runner>/**` without an OS split - the
+  platform/node/{linux,macos,freebsd} files all load everywhere). Lines whose
+  comment quotes a `C:/...` path are Windows failures: keep them when the Linux
+  harvest shows them passing (12 of the File family's 33 were exactly that).
 - `Regexp#===` records `$~`/`$1` (match or nil; a non-string without to_str
   clears $~ too): `case arch when /re/` bodies read `$1`, and
   `stdlib/rubygems/platform.rb` boots on exactly that - a non-recording
@@ -1135,6 +1142,18 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (CRuby's join checks the pieces' mutual compatibility and joins EUC-JP-class
   encodings fine). The CompatibilityError message names the encoding and
   inspects the path: 'path name must be ASCII-compatible (UTF-16LE): "abc"'.
+- File path methods carry the path's encoding tag on their answers
+  (the File family close): basename/dirname already `$str(result, enc)`-tag;
+  `join` must accumulate a plain JS string and tag ONCE at the return
+  (`+=` on a boxed string silently drops the tag); `split` tags both array
+  elements; `extname` re-tags the slice with the basename's tag. realpath
+  FORCES the *pathname's* encoding on the answer even when the resolved bytes
+  aren't characters in it ("forces the encoding ... when conversion fails"),
+  realdirpath keeps it only while the resolved bytes are ASCII ("retains the
+  encoding of the resolved path") - and both must read `pathname.encoding`
+  BEFORE `self.$join(dir_string, pathname)` boxes the tag away. A `%x{}`
+  touching `$gvars` needs `gvars` in the file's `# helpers:` line (io.rb gets
+  it free from its Ruby `$stderr` writes; file.rb had none).
 - An rvm-exported shell pollutes suites: GEM_HOME/GEM_PATH send the
   `Gem paths` specs at /usr/local/rvm and IRBRC makes every exe/irb run
   print an RC-file error. Run suites with

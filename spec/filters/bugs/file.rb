@@ -32,4 +32,5 @@ opal_filter "File" do
   fails "File::Stat#blocks returns nil" # Expected 0 to be nil
   fails "File::Stat#inspect produces a nicely formatted description of a File::Stat object" # NotImplementedError: String#<< not supported. Mutable String methods are currently not supported in Opal.
   fails "File::Stat#zero? returns true for NUL" # Errno::ENOENT: No such file or directory - ENOENT: no such file or directory, lstat 'C:\Users\Administrator\workspace\opal\spec\NUL'
+  fails "FileTest.socket? returns true if the file is a socket" # stdlib/socket.rb is a stub: no UNIXServer to create the fixture socket (the socket family)
 end
