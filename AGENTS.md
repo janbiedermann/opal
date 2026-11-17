@@ -836,6 +836,40 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   dependent: an earlier example's leak makes a later "reads variables
   added later"-style NameError expectation pass or fail. Judge such names
   in the matrix order, not in one PATTERN run.
+- ObjectSpace each_object/_id2ref registries (boot.js): `Opal.all_modules`
+  remembers every allocated class/module/singleton in WeakRefs (fed from
+  $allocate_class/$allocate_module) and `Class#allocate` keeps per-class
+  `$$live` WeakRef lists (self-cleaned by FinalizationRegistries); `Opal.id`
+  /BasicObject `__id__` register an id -> WeakRef back-ref table
+  (`Opal.id_ref_get`) that `ObjectSpace._id2ref` reads, with number.rb's
+  `number_id_back` for big Integers and nil registered at boot (ids:
+  booleans 0/2, nil 4, small Integers 2n+1, objects even from 6). Two traps
+  cost a cycle: every walk must snapshot `all_modules.length` first, because
+  an `is_a?` inside the walk's own block materializes virtual metaclasses
+  into that very array mid-walk; and those virtual metas - plus the ones
+  boot's $allocate_class eagerly inherits onto subclasses of
+  meta-carrying classes - must be marked `$$hidden_meta` (runtime/class.rb
+  wraps is_a's ancestors() with `Opal._hidden_meta_depth` and
+  get_singleton_class marks whatever it builds; build_class_singleton_class
+  propagates the flag down the super-meta chain) or `each_object(Class)`
+  answers anonymous metas whose `#<Class:>` inspects nest each other and
+  mspec's "does not walk hidden metaclasses" finds one.
+- ObjectSpace finalizers follow CRuby's table, NOT FinalizationRegistry
+  (whose callback may never run): entries hold the targets strongly until
+  exit, dedupe callables by `==` (Proc#== original-body) answering the
+  stored [0, callable], and `Opal.run_finalizers` sweeps after the at_exit
+  blocks in BOTH exit paths (misc.rb's run_end_procs_and_exit AND await.rb's
+  async Kernel#exit - one without the other silently drops them); the sweep
+  drains the list so finalizers defined by a running finalizer also run; a
+  dying finalizer's exception - even the SystemExit of an `exit` called
+  inside one - is reported as 'warning: Exception in finalizer ...' and the
+  sweep continues; that report goes to `process.stderr.write` directly,
+  because Kernel#warn's IO buffer is NOT flushed at exit.
+  undefine_finalizer raises FrozenError first (frozen object keeps its
+  finalizer). WeakMap iteration keeps its own insertion-ordered entries
+  list (JS WeakMaps are opaque) with WeakRef key AND value slots kept
+  INDEPENDENT: `map[obj] = 1` (object key, primitive value) died the first
+  attempt with 'WeakRef: invalid target' - primitives cannot be WeakRef'd.
 - Struct family (corelib/struct.rb, close of ~14 names): `members` and
   `keyword_init?` are singleton methods of each `Struct.new` product (in
   `class << self` inside the product's `Class.new` body) - `Struct` itself

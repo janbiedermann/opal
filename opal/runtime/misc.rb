@@ -47,6 +47,11 @@ module ::Opal
       end
     end
 
+    # CRuby's shutdown runs the ObjectSpace finalizers after the at_exit
+    # procs (the table is registered by corelib/object_space when
+    # ObjectSpace is used; an exception there must not skip the exit).
+    `if (Opal.run_finalizers) { try { Opal.run_finalizers(); } catch {} }`
+
     # CRuby's exit flushes the stdio buffers (and a flush raising EPIPE on a
     # broken pipe still runs the remaining exit cleanup); our write buffer
     # only reaches a Ruby-level fd through IO#flush, so do it here.

@@ -102,9 +102,49 @@
     if (obj.$$is_number) return (obj * 2)+1;
     if (obj.$$id == null) {
       $prop(obj, '$$id', $uid());
+      Opal.id_register(obj, obj.$$id);
     }
     return obj.$$id;
   };
+
+  // Object-space tracking tables. object_id records an id -> object back-ref
+  // so ObjectSpace._id2ref can answer the object again; Class#new/allocate
+  // keeps a per-class WeakRef list of live instances for
+  // ObjectSpace.each_object; and every allocated class/module is remembered
+  // weakly for each_object(Class)/each_object(Module). The tables self-clean
+  // through FinalizationRegistry where the engine has one.
+  function $make_registry(cb) {
+    if (typeof FinalizationRegistry === "function")
+      return new FinalizationRegistry(cb);
+    return { register: function () {}, unregister: function () {} };
+  }
+
+  var id_refs = new Map();
+  var id_ref_registry = $make_registry(function (id) { id_refs.delete(id); });
+  Opal.id_register = function (obj, id) {
+    if (typeof obj !== "object" && typeof obj !== "function") return;
+    id_refs.set(id, new WeakRef(obj));
+    try { id_ref_registry.register(obj, id, obj); } catch {}
+  };
+  Opal.id_ref_get = function (id) {
+    var r = id_refs.get(id);
+    if (r === undefined) return undefined;
+    var o = r.deref();
+    if (o === undefined) { id_refs.delete(id); return undefined; }
+    return o;
+  };
+
+  Opal.live_registry = $make_registry(function (entry) {
+    var ls = entry.k.$$live;
+    if (ls) { var i = ls.indexOf(entry.r); if (i >= 0) ls.splice(i, 1); }
+  });
+
+  Opal.all_modules = [];
+  Opal.all_modules_registry = $make_registry(function (ref) {
+    var ls = Opal.all_modules;
+    var i = ls.indexOf(ref);
+    if (i >= 0) ls.splice(i, 1);
+  });
 
   // Reuse the same object for performance/memory sake
   var prop_options = {
@@ -346,9 +386,17 @@
 
       if (superclass.$$meta) {
         // If superclass has metaclass then we have explicitely inherit it.
-        Opal.build_class_singleton_class(klass);
+        // (CRuby materializes such subclass metaclasses lazily, as virtual
+        // classes ObjectSpace.each_object never yields - mark them hidden)
+        var inherited_meta = Opal.build_class_singleton_class(klass);
+        inherited_meta.$$hidden_meta = true;
       }
     }
+
+    // (remember the class weakly for ObjectSpace.each_object(Class/Module))
+    var klass_ref = new WeakRef(klass);
+    Opal.all_modules.push(klass_ref);
+    try { Opal.all_modules_registry.register(klass, klass_ref, klass); } catch {}
 
     return klass;
   };
@@ -395,6 +443,11 @@
     // $prop(module, '$$cloned_from', []);
 
     $set_proto(module, Opal.Module.prototype);
+
+    // (remember the module weakly for ObjectSpace.each_object(Module))
+    var module_ref = new WeakRef(module);
+    Opal.all_modules.push(module_ref);
+    try { Opal.all_modules_registry.register(module, module_ref, module); } catch {}
 
     return module;
   };
@@ -652,6 +705,8 @@
   $const_set(_Object, 'NilClass', Opal.NilClass);
   nil = Opal.nil = new Opal.NilClass();
   nil.$$id = nil_id;
+  // (the id -> object back-ref for nil, set before any object_id call runs)
+  Opal.id_register(nil, nil_id);
   nil.call = nil.apply = function() { Opal.raise(Opal.LocalJumpError, 'no block given'); };
   nil.$$frozen = true;
   nil.$$comparable = false;

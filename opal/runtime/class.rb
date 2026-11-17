@@ -192,13 +192,23 @@ module ::Opal
         return object.$$meta;
       }
 
+      // (metaclasses materialized while Opal.is_a computes its chain are
+      // hidden machinery, not user-visible singleton classes: CRuby never
+      // shows those to ObjectSpace.each_object, so mark them - and anything
+      // their construction nests)
+      var hidden_depth = Opal._hidden_meta_depth || 0;
+
+      var meta;
       if (object.hasOwnProperty('$$is_class')) {
-        return Opal.build_class_singleton_class(object);
+        meta = Opal.build_class_singleton_class(object);
       } else if (object.hasOwnProperty('$$is_module')) {
-        return Opal.build_module_singleton_class(object);
+        meta = Opal.build_module_singleton_class(object);
       } else {
-        return Opal.build_object_singleton_class(object);
+        meta = Opal.build_object_singleton_class(object);
       }
+
+      if (hidden_depth) meta.$$hidden_meta = true;
+      return meta;
     }
   end
 
@@ -279,6 +289,9 @@ module ::Opal
       var superclass = klass === $BasicObject ? $Class : Opal.get_singleton_class(klass.$$super);
 
       var meta = $allocate_class(null, superclass, true);
+
+      // (a metaclass above a hidden virtual one is machinery too)
+      if (superclass.$$hidden_meta) meta.$$hidden_meta = true;
 
       $prop(meta, '$$is_singleton', true);
       $prop(meta, '$$singleton_of', klass);
@@ -406,7 +419,15 @@ module ::Opal
         return (klass.$$is_integer_class) ? (object % 1) === 0 : true;
       }
 
-      var ancestors = $ancestors(object.$$is_class ? Opal.get_singleton_class(object) : (object.$$meta || object.$$class));
+      // (the chain below materializes virtual metaclasses for classes whose
+      // singleton was never asked for; get_singleton_class marks them as
+      // hidden machinery while this runs)
+      Opal._hidden_meta_depth = (Opal._hidden_meta_depth || 0) + 1;
+      try {
+        var ancestors = $ancestors(object.$$is_class ? Opal.get_singleton_class(object) : (object.$$meta || object.$$class));
+      } finally {
+        Opal._hidden_meta_depth--;
+      }
 
       return ancestors.indexOf(klass) !== -1;
     }

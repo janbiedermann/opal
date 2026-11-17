@@ -61,6 +61,8 @@ class ::Number < ::Numeric
         }
         var id = Opal.uid();
         number_id_map.set(self, id);
+        // (the id -> number back-reference ObjectSpace._id2ref reads)
+        (Opal.number_id_back || (Opal.number_id_back = new Map())).set(id, self);
         return id;
       }
     }
