@@ -765,6 +765,25 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   The define_method UM wrapper must stay a SINGLE-LINE backtick (a
   multiline body splices as a statement and `block` silently becomes
   undefined).
+- `__method__`/`__callee__` method-frame slot (corelib/kernel.rb,
+  runtime/method.rb, nodes/def.mjs + call_specials.mjs): `Opal.current_method`
+  is the dynamic frame name, stamped by a def that def.mjs marks
+  *reflective* - subtree reads the frame (a bare `__callee__` through
+  blocks, a receiver-qualified call, or a send/eval naming either one as a
+  String/Symbol ARGUMENT) - with a save/try/finally prologue, restored on
+  exit. A bare `__method__` marks and reads nothing: it stays the
+  compile-time definition-site literal (the scope walk stops at
+  class/sclass/top, where CRuby answers nil). An alias hands over its own
+  name: Opal.alias stamps `$$reflective_stamp` on the wrapper of a
+  reflective body, wrap_method_body publishes it per call and the body
+  prologue consumes it from `Opal.pending_method`, else the body stamps its
+  own name. Module#define_method's Proxy wrapper stamps the define_method
+  name on entry (the block IS the method frame; blocks inside it read the
+  same stamp). The real `Kernel#__callee__`/`#__method__` readers read the
+  slot and never restamp it (that is the shape `send "__method__"`
+  dispatches to) - never stamp the readers themselves. Trap: a Prism
+  CallNode's `arguments` is an ArgumentsNode object, not an array - a
+  for-of over it dies "object is not iterable", unwrap `.arguments` first.
 - `Method`/`UnboundMethod#==` (corelib/method.rb) compares the resolved
   *definition body*: `resolve_method_body` unwraps `$$alias_of` and compares
   JS function identity - CRuby's equality is the definition site, not where
