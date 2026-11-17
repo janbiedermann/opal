@@ -836,6 +836,30 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   dependent: an earlier example's leak makes a later "reads variables
   added later"-style NameError expectation pass or fail. Judge such names
   in the matrix order, not in one PATTERN run.
+- SystemCallError/Errno message model (corelib/error/errno.rb): the CRuby
+  table is one class per errno NUMBER (the first name defines the class,
+  aliases are extra constants; each class carries its number as the
+  `Errno` constant), `Opal.errno_classes`/`Opal.errno_msgs` feed the
+  constructor, and messages compose at construction: "<strerror> -
+  <mesg>", "<strerror> @ <loc> - <mesg>", "Unknown error N", nil errno
+  -> "unknown error". `SystemCallError.new` redirects to the Errno class
+  its errno names; a lone Integer argument is the errno ONLY on the base
+  class - on an Errno class the 2nd argument is the location. Three
+  x-string traps each cost a cycle: methods that read an ivar get
+  `$proto.<ivar> = nil` from the compiler, so a raw-JS read of
+  `self.errno` answers Opal nil, never JS undefined (track presence in a
+  local); class-level plain properties do NOT ride class objects' JS
+  prototype chain, so a subclass finds its errno by walking `$$super`;
+  and object primitives carry `$$stub` functions on their prototypes for
+  methods they lack - `5["$to_str"]` is truthy and calling it raises
+  NoMethodError - guard `!fn.$$stub` at duck-typed call sites.
+  Subclass construction must dispatch through `obj["$initialize"]` (the
+  "can be subclassed" specs override it). SyntaxError#path: attr_reader
+  on ::SyntaxError; opal-parser's compile catch sets it from the JS
+  error's `.file` (the ivar is the plain JS property `path`); the
+  fixture-path example stays filtered - the mspec runner's `-s`
+  pre-skip of ruby/core/exception/fixtures/syntax_error makes its
+  require_relative compile to a no-op answering true.
 - Reserved-word keyword arguments and Binding: `def m(if:)` compiles its
   slot as `if$` (finish()/fixVarName rename only JS-reserved names;
   argName keeps the Ruby name), but Binding#local_variable_get/
