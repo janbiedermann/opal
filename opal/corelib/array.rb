@@ -84,6 +84,17 @@ class ::Array < `Array`
       return #{`array`.to_a};
     }
 
+    // Linear scan for the small-array set operations (see &, | and -):
+    // identity first, then #eql? - the same order as the hash model's
+    // bucket check, and what keeps #hash out of these paths entirely.
+    function ary_eql_scan(array, item) {
+      for (let j = 0, jlen = array.length; j < jlen; j++) {
+        if (item === array[j] || item['$eql?'](array[j]))
+          return true;
+      }
+      return false;
+    }
+
     function fast_push(arr, objects) {
       // push(...objects) for arrays longer than 32767 may cause various argument errors in browsers
       // but may be faster than a for loop, which pushes each element separately
@@ -222,6 +233,32 @@ class ::Array < `Array`
         return [];
       }
 
+      // CRuby hashes only when both arrays are over the small-array
+      // limit (16); up to that the answer comes from linear #eql? scans
+      // and #hash is never called. Each element of other matches at
+      // most one element of self (the hash path's hash-delete
+      // semantics) and the result keeps only first occurrences.
+      if (self.length <= 16 && other.length <= 16) {
+        let lin = [], taken = new Uint8Array(other.length), li, lj, litem;
+
+        for (li = 0, litem; li < self.length; li++) {
+          litem = self[li];
+
+          if (ary_eql_scan(lin, litem))
+            continue;
+
+          for (lj = 0; lj < other.length; lj++) {
+            if (!taken[lj] && (litem === other[lj] || litem['$eql?'](other[lj]))) {
+              taken[lj] = 1;
+              lin.push(litem);
+              break;
+            }
+          }
+        }
+
+        return lin;
+      }
+
       let result = [], hash = #{{}}, i, length, item;
 
       for (i = 0, length = other.length; i < length; i++) {
@@ -243,6 +280,23 @@ class ::Array < `Array`
     other = `convertToArray(other)`
 
     %x{
+      // CRuby unions through a hash only when the combined size exceeds
+      // the small-array limit (16); up to that the answer comes from
+      // linear #eql? scans and #hash is never called.
+      if (self.length + other.length <= 16) {
+        let lin = [], li;
+
+        for (li = 0; li < self.length; li++) {
+          if (!ary_eql_scan(lin, self[li])) lin.push(self[li]);
+        }
+
+        for (li = 0; li < other.length; li++) {
+          if (!ary_eql_scan(lin, other[li])) lin.push(other[li]);
+        }
+
+        return lin;
+      }
+
       let hash = #{{}}, i, length, item;
 
       for (i = 0, length = self.length; i < length; i++) {
@@ -291,6 +345,19 @@ class ::Array < `Array`
     return `self.slice(0)` if `other.length === 0`
 
     %x{
+      // CRuby hashes the argument only when both arrays exceed the
+      // small-array limit (16); otherwise the walk is a linear #eql?
+      // scan and #hash is never called (the result keeps the receiver's
+      // duplicates, as the hash path does).
+      if (self.length <= 16 || other.length <= 16) {
+        let lin = [], li;
+
+        for (li = 0; li < self.length; li++)
+          if (!ary_eql_scan(other, self[li])) lin.push(self[li]);
+
+        return lin;
+      }
+
       let result = [], hash = #{{}}, i, length, item;
 
       for (i = 0, length = other.length; i < length; i++) {
@@ -583,10 +650,19 @@ class ::Array < `Array`
 
   def assoc(object)
     %x{
-      for (let i = 0, length = self.length, item; i < length; i++) {
-        if (item = self[i], item.length && #{`item[0]` == object}) {
-          return item;
+      // (CRuby probes non-Array elements through #to_ary and compares
+      // against the converted array - a nil answer means the element is
+      // not a candidate; the converted array is what gets returned)
+      for (let i = 0, length = self.length, item, head; i < length; i++) {
+        item = self[i];
+
+        if (!item.$$is_array) {
+          item = $coerce_to_or_nil(item, Opal.Array, 'to_ary');
+          if (item === nil || item === undefined) continue;
         }
+
+        if (item.length && (head = item[0], #{`head` == object}))
+          return item;
       }
 
       return nil;
@@ -666,7 +742,9 @@ class ::Array < `Array`
     unless block_given?
       return enum_for(:cycle, n) do
         if n.nil?
-          ::Float::INFINITY
+          # (CRuby's cycle_size: an empty receiver answers 0 even with no
+          # count - only a non-empty one cycles forever)
+          enumerator_size == 0 ? 0 : ::Float::INFINITY
         else
           n = `$coerce_to_or_raise(n, Opal.Integer, "to_int")`
           n > 0 ? enumerator_size * n : 0
@@ -1336,7 +1414,9 @@ class ::Array < `Array`
     }
   end
 
-  def index(object = undefined, &block)
+  # (CRuby's Array owns find_index and defines index as its alias - the
+  # Method#== spec pins the shared definition body)
+  def find_index(object = undefined, &block)
     %x{
       let i, length, value;
 
@@ -1361,12 +1441,14 @@ class ::Array < `Array`
         }
       }
       else {
-        return #{enum_for :index};
+        return #{enum_for :find_index};
       }
 
       return nil;
     }
   end
+
+  alias index find_index
 
   def insert(index, *objects)
     %x{
@@ -1924,13 +2006,18 @@ class ::Array < `Array`
 
   def rassoc(object)
     %x{
+      // (non-Array elements go through #to_ary as in #assoc)
       for (let i = 0, length = self.length, item; i < length; i++) {
         item = self[i];
 
+        if (!item.$$is_array) {
+          item = $coerce_to_or_nil(item, Opal.Array, 'to_ary');
+          if (item === nil || item === undefined) continue;
+        }
+
         if (item.length && item[1] !== undefined) {
-          if (#{`item[1]` == object}) {
+          if (#{`item[1]` == object})
             return item;
-          }
         }
       }
 
@@ -2570,6 +2657,29 @@ class ::Array < `Array`
 
   def union(*arrays)
     %x{
+      // CRuby's small-array rule for union: the combined length of all
+      // the arrays (self included) decides - up to the limit (16) the
+      // answer comes from linear #eql? scans, #uniq's hash included.
+      let total = self.length, ti;
+
+      for (ti = 0; ti < arrays.length; ti++) {
+        arrays[ti] = convertToArray(arrays[ti]);
+        total += arrays[ti].length;
+      }
+
+      if (total <= 16) {
+        let lin = [], li;
+
+        for (li = 0; li < self.length; li++)
+          if (!ary_eql_scan(lin, self[li])) lin.push(self[li]);
+
+        for (ti = 0; ti < arrays.length; ti++)
+          for (li = 0; li < arrays[ti].length; li++)
+            if (!ary_eql_scan(lin, arrays[ti][li])) lin.push(arrays[ti][li]);
+
+        return lin;
+      }
+
       let result = self.$uniq();
       for (let i = 0; i < arrays.length; i++) result = result['$|'](arrays[i]);
       return result;
