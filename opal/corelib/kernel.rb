@@ -336,6 +336,19 @@ module ::Kernel
 
   # callcc - is obsolete and we don't have a 'continuation' module
 
+  # CRuby defines the frame reflections as real (private) methods too: they
+  # answer the running method name for the shapes that bypass the compiler
+  # special (send "__callee__", eval of a receiver-qualified call). The
+  # frame slot is stamped by reflective defs and the define_method wrapper;
+  # these readers deliberately do not stamp it themselves.
+  def __callee__
+    `Opal.current_method === undefined ? nil : Opal.current_method`
+  end
+
+  def __method__
+    `Opal.current_method === undefined ? nil : Opal.current_method`
+  end
+
   def caller(start = 1, length = nil)
     # Returns the current execution stack—an array containing strings in the form file:line or file:line: in `method'.
     %x{

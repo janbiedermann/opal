@@ -452,6 +452,12 @@ class ::Module
             var old_name = target.$$jsid, old_lambda = target.$$is_lambda;
             target.$$jsid = name;
             target.$$is_lambda = true;
+            // (a define_method method is a method frame: it stamps the
+            // frame slot read by __callee__/__method__ in the block,
+            // consuming the name an alias wrapper handed over)
+            var old_cm = Opal.current_method, pend = Opal.pending_method;
+            Opal.pending_method = undefined;
+            Opal.current_method = pend === undefined ? (typeof name === "string" ? name : String(name)) : pend;
             try {
               return target.apply(self, args);
             } catch(e) {
@@ -463,6 +469,7 @@ class ::Module
             } finally {
               target.$$jsid = old_name;
               target.$$is_lambda = old_lambda;
+              Opal.current_method = old_cm;
             }
           }
         })
@@ -472,6 +479,9 @@ class ::Module
       block.$$s           = null;
       block.$$def         = block;
       block.$$define_meth = true;
+      // (the frame slot is stamped by the wrapper above; an alias of this
+      // method hands its own name over through Opal.pending_method)
+      block.$$reflective  = true;
 
       return Opal.defn(self, $jsid(name), block);
     }

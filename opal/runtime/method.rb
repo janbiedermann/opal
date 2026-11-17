@@ -247,6 +247,12 @@ module ::Opal
       alias.$$original_name = (definition_name === undefined || definition_name === nil) ?
         (src_stamp !== undefined ? src_stamp : old) : definition_name;
 
+      // A reflective body reads the frame slot; the wrapper hands over the
+      // name of this slot so __callee__ answers the name the call used.
+      if (body.$$reflective) {
+        alias.$$reflective_stamp = typeof name === "string" ? name : String(name);
+      }
+
       Opal.defn(obj, id, alias);
 
       return obj;
@@ -274,6 +280,13 @@ module ::Opal
         var block = wrapped.$$p;
 
         wrapped.$$p = nil;
+
+        // (a reflective body stamps the frame slot itself and takes the
+        // name from the pending one: an alias calls the shared body, but
+        // the call came in under this slot's name - see call_specials.mjs)
+        if (wrapped.$$reflective_stamp !== undefined) {
+          Opal.pending_method = wrapped.$$reflective_stamp;
+        }
 
         return Opal.send(this, body, arguments, block);
       };
