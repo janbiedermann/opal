@@ -836,6 +836,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   dependent: an earlier example's leak makes a later "reads variables
   added later"-style NameError expectation pass or fail. Judge such names
   in the matrix order, not in one PATTERN run.
+- Hash compare_by_identity/carry model (corelib/hash.rb, runtime/hash.rb):
+  the flag is `$$by_identity` (keys bucketed by `Opal.id` instead of
+  `$hash()`); CRuby's carry rules split per method - hash_clone
+  (dup/clone/to_h/merge copies) and compact carry it (compact also the
+  default/proc; the others only the flag), transform_keys does NOT,
+  replace takes the ARGUMENT's flag, and `==`/eql? flag-mismatch is
+  false only for non-empty hashes (two empty ones are equal). rehash is
+  a rebuild: first key of a collided group survives, last value wins.
+  Two gaps stay filtered: `Hash.new(unknown: true)` cannot raise while
+  `Hash.new({unknown: true})` stays a legal default (trailing kwargs and
+  a positional Hash literal reach initialize identically - never add a
+  `**kwargs` slot there, it turns every positional hash default into
+  kwargs: 663 failures), and `Hash.[]`'s "wrong element type Symbol at
+  N" names a String under Symbol==String.
 - SystemCallError/Errno message model (corelib/error/errno.rb): the CRuby
   table is one class per errno NUMBER (the first name defines the class,
   aliases are extra constants; each class carries its number as the

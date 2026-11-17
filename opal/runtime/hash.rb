@@ -40,6 +40,10 @@ module ::Opal
     %x{
       to_hash.$$none = from_hash.$$none;
       to_hash.$$proc = from_hash.$$proc;
+      // (CRuby's dup/clone/to_h carry the compare_by_identity flag over -
+      // set it before the pairs are put, hash_put reads it)
+      if (from_hash.$$by_identity === true)
+        to_hash.$$by_identity = true;
 
       for (let entry of from_hash) {
         Opal.hash_put(to_hash, entry[0], entry[1]);
@@ -147,10 +151,17 @@ module ::Opal
     %x{
       let keys = hash.$$keys;
 
-      if (keys)
-        keys.clear();
+      // CRuby rebuilds the table by walking the entries in insertion
+      // order and re-inserting them: on a Ruby-level collision the FIRST
+      // key object survives and the LAST value wins (this used to drop
+      // the old key and keep the new one, which flipped the surviving
+      // key of a collided group).
+      keys = hash.$$keys = keys || new Map();
+      keys.clear();
 
-      for (let entry of hash) {
+      let entries = Array.from(hash);
+
+      for (let entry of entries) {
         let key = entry[0],
             type = typeof key;
 
@@ -159,26 +170,29 @@ module ::Opal
 
         let key_hash = key.$$is_string ? key.valueOf() : (hash.$$by_identity ? Opal.id(key) : key.$hash());
 
-        if (!keys)
-          hash.$$keys = keys = new Map();
-
         if (!keys.has(key_hash)) {
           keys.set(key_hash, [key]);
           continue;
         }
 
         let objects = keys.get(key_hash),
-            objects_copy = (objects.length === 1) ? objects : $slice(objects);
+            collided = false;
 
-        for (let object of objects_copy) {
+        for (let object of objects) {
           if (key === object || key['$eql?'](object)) {
-            // got a duplicate, remove it
-            objects.splice(objects.indexOf(object), 1);
-            hash.delete(object);
+            // fold this entry's value into the survivor (Map.set keeps
+            // the survivor's slot and position) and drop this key
+            if (key !== object) {
+              hash.set(object, entry[1]);
+              hash.delete(key);
+            }
+            collided = true;
+            break;
           }
         }
 
-        objects.push(key);
+        if (!collided)
+          objects.push(key);
       }
 
       return hash;

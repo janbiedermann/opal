@@ -36,16 +36,31 @@ class ::Hash < `Map`
         argc = argv.length;
         hash = #{allocate};
 
+        // element TypeError/ArgumentError messages name the element's
+        // class; Opal primitives answer no #class from a raw JS site,
+        // and Symbol == String means a Symbol names as String (the
+        // "elements that are not arrays" example stays filtered for it)
+        let elem_name = function (v) {
+          if (v === nil) return 'nil';
+          if (typeof v === 'number' || typeof v === 'bigint') return 'Integer';
+          if (typeof v === 'boolean') return v ? 'TrueClass' : 'FalseClass';
+          if (typeof v === 'string' || v.$$is_string) return 'String';
+          return v.$$class ? v.$$class.$to_s() : typeof v;
+        };
+
         for (i = 0; i < argc; i++) {
           arg = argv[i];
           if (!arg.$$is_array)
-            #{::Kernel.raise ::ArgumentError, "invalid element #{`arg`.inspect} for Hash"};
+            #{
+              ::Kernel.raise ::ArgumentError,
+              "wrong element type #{`elem_name(arg)`} at #{`i`} (expected array)"
+            };
           if (arg.length === 1) {
             hash.$store(arg[0], nil);
           } else if (arg.length === 2) {
             hash.$store(arg[0], arg[1]);
           } else {
-            #{::Kernel.raise ::ArgumentError, "invalid number of elements (#{`arg.length`} for #{`arg`.inspect}), must be 1..2"};
+            #{::Kernel.raise ::ArgumentError, "invalid number of elements (#{`arg.length`} for 1..2)"};
           }
         }
 
@@ -101,9 +116,28 @@ class ::Hash < `Map`
     `$coerce_to_or_nil(obj, Opal.Hash, "to_hash")`
   end
 
-  def initialize(defaults = undefined, &block)
+  def initialize(defaults = undefined, capacity = undefined, &block)
     %x{
       $deny_frozen_access(self);
+
+      // Opal hands trailing kwargs (Hash.new(capacity: 42)) in as the
+      // positional trailing hash, indistinguishable from a literal
+      // default hash (Hash.new({foo: 1}) - CRuby 3.4+ keeps that as the
+      // default). A hash whose only key is capacity: is the keyword
+      // form; any other hash stays the default value, so CRuby's
+      // "unknown keyword:" raises for kwargs stay unmatchable (filtered
+      // as the hash/kwargs model gap).
+      function $hash_only_capacity(h) {
+        return h != null && h.$$is_hash && h['$size']() === 1 && h['$key?']('capacity');
+      }
+      if ($hash_only_capacity(defaults)) defaults = undefined;
+      if (capacity !== undefined && capacity !== null) {
+        if ($hash_only_capacity(capacity)) capacity = undefined;
+        else if (capacity.$$is_hash)
+          #{::Kernel.raise ::ArgumentError, 'unknown keyword'};
+        else
+          #{::Kernel.raise ::ArgumentError, 'wrong number of arguments (given 2, given 1)'};
+      }
 
       if (defaults !== undefined && block !== nil) {
         #{::Kernel.raise ::ArgumentError, 'wrong number of arguments (1 for 0)'}
@@ -126,6 +160,13 @@ class ::Hash < `Map`
       }
 
       if (self.size !== other.size) {
+        return false;
+      }
+
+      // a compare_by_identity hash never equals a plain one, in either
+      // direction - CRuby's flag check in rb_hash_equal - except that two
+      // empty hashes are equal regardless of the flag
+      if (self.size !== 0 && !!self.$$by_identity !== !!other.$$by_identity) {
         return false;
       }
 
@@ -255,6 +296,13 @@ class ::Hash < `Map`
   def compact
     %x{
       let hash = new Map();
+
+      // (CRuby's compact carries the default value, the default_proc and
+      // the compare_by_identity flag over to the new hash)
+      hash.$$none = self.$$none;
+      hash.$$proc = self.$$proc;
+      if (self.$$by_identity === true)
+        hash.$$by_identity = true;
 
       for (let entry of self) {
         if (entry[1] !== nil && entry[1] != null)
@@ -452,7 +500,9 @@ class ::Hash < `Map`
   def except(*keys)
     %x{
       // MRI always returns a plain Hash without a default or default proc
+      // (but CRuby does carry the compare_by_identity flag over)
       let hash = new Map(), i;
+      if (self.$$by_identity === true) hash.$$by_identity = true;
 
       for (let entry of self) {
         $hash_put(hash, entry[0], entry[1]);
@@ -766,6 +816,7 @@ class ::Hash < `Map`
 
     %x{
       let hash = new Map();
+      if (self.$$by_identity === true) hash.$$by_identity = true;
 
       for (let entry of self) {
         let obj = block(entry[0], entry[1]);
@@ -808,6 +859,11 @@ class ::Hash < `Map`
     %x{
       self.$clear();
 
+      // CRuby's replace transfers the argument's compare_by_identity flag
+      // (and drops self's own); set it before the puts so the keys get
+      // bucketed in the right model
+      self.$$by_identity = (other.$$by_identity === true);
+
       for (let entry of other) {
         $hash_put(self, entry[0], entry[1]);
       }
@@ -827,6 +883,7 @@ class ::Hash < `Map`
 
     %x{
       let hash = new Map();
+      if (self.$$by_identity === true) hash.$$by_identity = true;
 
       for (let entry of self) {
         let obj = block(entry[0], entry[1]);
@@ -880,6 +937,7 @@ class ::Hash < `Map`
   def slice(*keys)
     %x{
       let result = new Map();
+      if (self.$$by_identity === true) result.$$by_identity = true;
 
       for (let i = 0, length = keys.length; i < length; i++) {
         let key = keys[i], value = $hash_get(self, key);
@@ -898,7 +956,18 @@ class ::Hash < `Map`
   end
 
   def to_h(&block)
-    return map(&block).to_h if block_given?
+    if block
+      %x{
+        // the block gets the pair's key and value as two arguments (a
+        // wrapped pair through Hash#each would show up as [[k, v]] to an
+        // |*args| block); the collected array then runs Array#to_h's
+        // element checks, as CRuby's does
+        let result = [];
+        for (let entry of self)
+          result.push(block(entry[0], entry[1]));
+        return result.$to_h();
+      }
+    end
 
     %x{
       if (self.$$class === Opal.Hash) {
@@ -921,15 +990,20 @@ class ::Hash < `Map`
     ->(key) { self[key] }
   end
 
-  def transform_keys(keys_hash = nil, &block)
-    return enum_for(:transform_keys) { size } if !block && !keys_hash
+  # (the keys_hash argument defaults to undefined, not nil: CRuby
+  # distinguishes an omitted mapping from an explicit nil, and
+  # transform_keys(nil) is a TypeError "no implicit conversion of nil
+  # into Hash")
+  def transform_keys(keys_hash = undefined, &block)
+    return enum_for(:transform_keys) { size } if !block && `keys_hash === undefined`
+    keys_hash = `$coerce_to_or_raise(keys_hash, Opal.Hash, 'to_hash')` if `keys_hash !== undefined`
 
     %x{
       let result = new Map();
 
       for (let entry of self) {
         let key = entry[0], value = entry[1], new_key;
-        if (keys_hash !== nil)
+        if (keys_hash !== nil && keys_hash !== undefined)
           new_key = $hash_get(keys_hash, key);
         if (new_key === undefined && block !== nil && block !== undefined)
           new_key = block(key);
@@ -942,8 +1016,9 @@ class ::Hash < `Map`
     }
   end
 
-  def transform_keys!(keys_hash = nil, &block)
-    return enum_for(:transform_keys!) { size } if !block && !keys_hash
+  def transform_keys!(keys_hash = undefined, &block)
+    return enum_for(:transform_keys!) { size } if !block && `keys_hash === undefined`
+    keys_hash = `$coerce_to_or_raise(keys_hash, Opal.Hash, 'to_hash')` if `keys_hash !== undefined`
 
     %x{
       $deny_frozen_access(self);
@@ -955,7 +1030,7 @@ class ::Hash < `Map`
       for (let entry of Array.from(self)) {
         let new_key;
         let key = entry[0], value = entry[1];
-        if (keys_hash !== nil)
+        if (keys_hash !== nil && keys_hash !== undefined)
           new_key = $hash_get(keys_hash, key);
         if (new_key === undefined && block !== nil && block !== undefined)
           new_key = block(key);
@@ -976,6 +1051,7 @@ class ::Hash < `Map`
 
     %x{
       let result = new Map();
+      if (self.$$by_identity === true) result.$$by_identity = true;
 
       for (let entry of self)
         $hash_put(result, entry[0], block(entry[1]));

@@ -25,6 +25,8 @@ opal_filter "Hash" do
   fails "Hash#to_s does not call #to_s on a String returned from #inspect" # Expected "{\"a\"=>\"abc\"}" == "{:a=>\"abc\"}" to be truthy but was false
   fails "Hash#to_s does not call #to_str on the object returned from #inspect when it is not a String" # Expected "{\"a\"=>#<MockObject:0xb4f9a>}" =~ /^\{:a=>#<MockObject:0x[0-9a-f]+>\}$/ to be truthy but was nil
   fails "Hash#to_s does not call #to_str on the object returned from #to_s when it is not a String" # Exception: Cannot convert object to primitive value
+  fails "Hash.[] raises for elements that are not arrays" # Symbol is String in Opal: CRuby's "wrong element type Symbol at N" cannot be named from a String key
+  fails "Hash.new raises an error if unknown keyword arguments are passed" # Opal hands trailing kwargs and a positional Hash literal to initialize the same way, so Hash.new(unknown: true) cannot raise while Hash.new({unknown: true}) stays legal
   fails "Hash.ruby2_keywords_hash copies instance variables" # Expected nil == 42 to be truthy but was false
   fails "Hash.ruby2_keywords_hash returns a copy of a Hash and marks the copy as a keywords Hash" # Expected false == true to be truthy but was false
   fails "Hash.ruby2_keywords_hash returns an instance of the subclass if called on an instance of a subclass of Hash" # Expected false == true to be truthy but was false
