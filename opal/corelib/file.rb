@@ -1,4 +1,4 @@
-# helpers: platform, truthy, str, is_star_star_slash, mbinc, mbclen, is_dirsep, coerce_to_or_raise, raise, glob_brace_expand, pop_exception, yield1
+# helpers: platform, truthy, str, is_star_star_slash, mbinc, mbclen, is_dirsep, coerce_to_or_raise, raise, glob_brace_expand, pop_exception, yield1, gvars
 # backtick_javascript: true
 
 class ::File < ::IO
@@ -91,7 +91,14 @@ class ::File < ::IO
       def birthtime
         # Returns the birth time for stat.
         # If the platform doesn’t have birthtime, raises NotImplementedError.
-        `time_at_ms(self.stat.birthtimeMs)`
+        # (node answers birthtimeMs 0 for filesystems without a birth time -
+        # /proc on Linux, NFS exports - CRuby's stat raises there)
+        %x{
+          var bt = self.stat.birthtimeMs;
+          if (!(bt > 0))
+            $raise(Opal.NotImplementedError, 'birthtime is unimplemented on this filesystem');
+          return time_at_ms(bt);
+        }
       end
 
       def blksize
@@ -865,14 +872,17 @@ class ::File < ::IO
       %x{
         path = coerce_to_path(path);
         let filename = self.$basename(path);
-        if (filename.length === 0) return $str('');
+        // (CRuby tags the answer with the path's encoding - basename carries
+        // it already, and the slice below must keep it)
+        let enc = filename.encoding;
+        if (filename.length === 0) return $str('', enc);
         let last_dot_idx = filename['$rindex']('.');
-        if (last_dot_idx === nil) return $str('');
+        if (last_dot_idx === nil) return $str('', enc);
         // a leading run of dots is not an extension ("..", ".bashrc")
         let run_start = last_dot_idx;
         while (run_start > 0 && filename[run_start - 1] == '.') run_start--;
-        if (run_start === 0) return $str('');
-        return $str(filename.slice(last_dot_idx));
+        if (run_start === 0) return $str('', enc);
+        return $str(filename.slice(last_dot_idx), enc);
       }
     end
 
@@ -1164,7 +1174,10 @@ class ::File < ::IO
             }
           }
         }
-        let result = $str('', enc);
+        // (CRuby's join keeps the pieces' mutual encoding on the answer:
+        // accumulate a plain JS string and tag once at the return, since
+        // `+=` on a boxed string drops the tag)
+        let result = '';
         let sep_rx = new RegExp(Opal.escape_regexp(sep) + '+$');
         for (let i = 0; i < paths.length; i++) {
           let item = paths[i];
@@ -1178,7 +1191,7 @@ class ::File < ::IO
           }
           result += item;
         }
-        return result;
+        return $str(result, enc);
       }
     end
 
@@ -1326,9 +1339,15 @@ class ::File < ::IO
         # The real pathname doesn’t contain symlinks or useless dots.
         %x{
           pathname = coerce_to_path(pathname);
+          // (CRuby keeps the pathname's tag on the answer while the resolved
+          // bytes fit it, and the filesystem's own tag when the conversion
+          // fails - the "retains the encoding of the resolved path" spec;
+          // the read happens before join boxes it away)
+          var penc = pathname.encoding;
           if (dir_string !== nil && dir_string !== false) pathname = self.$join(dir_string, pathname);
           try {
-            return $platform.file_realpath(pathname.toString(), #{::File::SEPARATOR}.toString());
+            var resolved = $platform.file_realpath(pathname.toString(), #{::File::SEPARATOR}.toString());
+            return $str(resolved, /^[\0-\x7f]*$/.test(resolved) ? penc : nil);
           } catch (e) {
             if (!(e && e.$$is_exception && e['$is_a?'](#{::Errno::ENOENT}))) throw e;
             $pop_exception(e);
@@ -1349,8 +1368,13 @@ class ::File < ::IO
         # All components of the pathname must exist when this method is called.
         %x{
           pathname = coerce_to_path(pathname);
+          // (CRuby FORCES the pathname's encoding on the answer, even when
+          // the resolved bytes are not characters in it - the "forces the
+          // encoding of the path when encoding conversion fails" spec; the
+          // read happens before join boxes it away)
+          var penc = pathname.encoding;
           if (dir_string !== nil && dir_string !== false) pathname = self.$join(dir_string, pathname);
-          return $platform.file_realpath(pathname.toString(), #{::File::SEPARATOR}.toString());
+          return $str($platform.file_realpath(pathname.toString(), #{::File::SEPARATOR}.toString()), penc);
         }
       end
     else
@@ -1374,19 +1398,21 @@ class ::File < ::IO
       # Splits the given string into a directory and a file component and returns them in a two-element array.
       %x{
         path = coerce_to_path(path);
-        if (path.length === 0) return ['.', ''];
+        // (CRuby tags both components with the path's encoding)
+        var senc = path.encoding;
+        if (path.length === 0) return [$str('.', senc), $str('', senc)];
         let parts, sep;
         if (path.indexOf(#{SEPARATOR}) !== -1) {
           parts = path.split(#{SEPARATOR}); sep = #{SEPARATOR};
         } else if (#{ALT_SEPARATOR} !== nil && path.indexOf(#{ALT_SEPARATOR}) !== -1) {
           parts = path.split(#{ALT_SEPARATOR}); sep = #{ALT_SEPARATOR};
         } else {
-          return ['.', path];
+          return [$str('.', senc), $str(path, senc)];
         }
         // Ruby's String#split discards trailing empty fields
         while (parts.length > 0 && parts[parts.length - 1] === '') parts.pop();
         let file = parts.pop();
-        return [parts.join(sep), file];
+        return [$str(parts.join(sep), senc), $str(file, senc)];
       }
     end
 
@@ -1468,10 +1494,17 @@ class ::File < ::IO
     alias zero? empty?
   end
 
-  def initialize(path, mode = nil, perm = nil, **opts)
+  def initialize(path, mode = nil, perm = nil, **opts, &blk)
     # Opens the file at the given path according to the given mode;
     # creates and returns a new File object for that file.
     %x{
+      // (CRuby's rb_file_initialize: File.new is not the block-taking
+      // constructor - File.open is - a block warns and is ignored)
+      if (blk !== nil && blk !== undefined) {
+        let fname = self.$class().$name();
+        fname = (fname === nil || fname === undefined) ? 'File' : fname;
+        $gvars['stderr'].$puts('warning: ' + fname + '::new() does not take block; use ' + fname + '::open() instead');
+      }
       if (mode.$$is_hash) { opts = mode; mode = nil; }
 
       let ag_mode = mode;

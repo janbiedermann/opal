@@ -105,7 +105,16 @@ module ::Process
     # Detaches the current process from its controlling terminal and runs
     # it in the background as system daemon; returns zero.
     # Ruby implements this via fork(), which we cannot support yet in that way.
-    alias daemon __not_implemented__
+    # The argument checks CRuby performs before forking still answer here.
+    def daemon(nochdir = nil, noclose = nil)
+      unless nochdir == true || nochdir == false || nochdir.nil?
+        raise ArgumentError, "expected true or false as nochdir: #{nochdir.inspect}"
+      end
+      unless noclose == true || noclose == false || noclose.nil?
+        raise ArgumentError, "expected true or false as noclose: #{noclose.inspect}"
+      end
+      raise NotImplementedError, 'Process.daemon is not supported'
+    end
 
     # Avoids the potential for a child process to become a zombie process.
     # Ruby implements this via Threads, which we cannot support yet.

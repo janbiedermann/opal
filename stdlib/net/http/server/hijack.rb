@@ -13,8 +13,8 @@ module Net
       # (#pending reports what is still queued). The read side belongs to
       # the event loop: bytes are buffered as the socket delivers them,
       # and a read answers what has already come in or raises
-      # Errno::EAGAIN - which answers IO::WaitReadable - when nothing has
-      # yet. A hijacked connection therefore never blocks the server;
+      # IO::EAGAINWaitReadable (an Errno::EAGAIN carrying IO::WaitReadable)
+      # when nothing has yet. A hijacked connection therefore never blocks the server;
       # #on_data says when there is more to read.
       #
       # Reads and writes carry text: a read decodes the bytes as UTF-8, a
@@ -57,7 +57,7 @@ module Net
         end
 
         # Reads like IO#sysread: up to length bytes, at least one. It
-        # raises Errno::EAGAIN when nothing has arrived yet, and EOFError
+        # raises IO::EAGAINWaitReadable when nothing has arrived, and EOFError
         # once the connection closed and the buffer drained.
         def sysread(length, out_string = nil)
           raise NotImplementedError, 'out_string buffer is currently not supported' unless out_string.nil?
@@ -65,7 +65,7 @@ module Net
           data = hijack_take(length)
           return data unless data.nil?
           raise EOFError, 'end of file reached' if @ended
-          raise Errno::EAGAIN, 'Read failed: temporary would block'
+          raise IO::EAGAINWaitReadable, 'Read failed: temporary would block'
         end
 
         def readpartial(maxlen, out_string = nil)
@@ -80,11 +80,11 @@ module Net
           data = hijack_take(maxlen)
           return data unless data.nil?
           return nil if @ended
-          raise Errno::EAGAIN, 'Read failed: temporary would block'
+          raise IO::EAGAINWaitReadable, 'Read failed: temporary would block'
         end
 
         # The next line up to and including the separator, out of what has
-        # arrived. With no complete line buffered it raises Errno::EAGAIN,
+        # arrived. With no complete line buffered it raises the EAGAIN uclass,
         # unless the connection closed - then the partial line ends the
         # read, as IO#gets does.
         def gets(sep = "\n")
@@ -92,12 +92,12 @@ module Net
           line = hijack_line(sep)
           return line if line != false
           return nil if @ended
-          raise Errno::EAGAIN, 'Read failed: temporary would block'
+          raise IO::EAGAINWaitReadable, 'Read failed: temporary would block'
         end
 
         # Every line the connection has sent, yielded as they are
         # available. It stops at the end of the connection and raises
-        # Errno::EAGAIN when the next line has not arrived yet.
+        # IO::EAGAINWaitReadable when the next line has not arrived yet.
         def each_line(sep = "\n")
           return to_enum(:each_line, sep) unless block_given?
           while (line = gets(sep))

@@ -18,7 +18,18 @@ class ::Class
   end
 
   def allocate
-    `new self.$$constructor()`
+    %x{
+      var obj = new self.$$constructor();
+      // (the per-class live-instance list ObjectSpace.each_object walks;
+      // WeakRef entries and boot's live_registry drop collected objects)
+      if (Object.isExtensible(self)) {
+        var live = self.$$live || (self.$$live = []);
+        var ref = new WeakRef(obj);
+        live.push(ref);
+        try { Opal.live_registry.register(obj, { k: self, r: ref }, obj); } catch {}
+      }
+      return obj;
+    }
   end
 
   def clone(freeze: nil)

@@ -571,6 +571,9 @@ module ::Kernel
       for (let i = 0; i < args.length; i++) {
         $gvars.stdout['$puts'](args[i].$inspect());
       }
+      // (CRuby's rb_p flushes when the answer went to a File-typed stdout -
+      // that is what makes $stdout = f; p x readable before the close)
+      if ($gvars.stdout['$is_a?'](Opal.File)) $gvars.stdout.$flush();
       return args.length > 1 ? args : (args[0] ?? nil);
     }
   end
