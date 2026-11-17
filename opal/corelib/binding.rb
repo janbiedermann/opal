@@ -8,13 +8,25 @@ class ::Binding
     // way Method/UnboundMethod hide theirs.
     function binding_ivars(self) {
       var skip = ['jseval', 'scope_variables', 'receiver', 'source_location',
-                  'implicit_parameters', 'irb_vars'];
+                  'implicit_parameters', 'kwarg_renames', 'irb_vars'];
       var result = [];
       Opal.each_ivar(self, function (name) {
         if (name[name.length - 1] === '$') { name = name.slice(0, name.length - 1); }
         if (!skip.includes(name)) { result.push('@' + name); }
       });
       return result;
+    }
+
+    // A keyword argument named a JavaScript reserved word (def m(if:))
+    // compiles its slot as `if$` (JsReservedWords); the compiler hands
+    // such a def's bindings a Ruby-name -> JS-slot map (kwarg_renames,
+    // only when the def has those kwargs). The string-eval bridge reads
+    // through it: plain eval("if") would be a SyntaxError, which the
+    // local_variable_* methods would report as a NameError.
+    function $kwarg_slot(self, name) {
+      var map = self.kwarg_renames;
+      if (map && Object.hasOwn(map, name)) return map[name];
+      return name;
     }
   }
 
@@ -23,10 +35,11 @@ class ::Binding
   end
 
   # @private
-  def initialize(jseval, scope_variables = [], receiver = undefined, source_location = nil, implicit_parameters = nil, irb_vars: nil)
+  def initialize(jseval, scope_variables = [], receiver = undefined, source_location = nil, implicit_parameters = nil, kwarg_renames = nil, irb_vars: nil)
     @jseval, @scope_variables, @receiver, @source_location = \
       jseval, scope_variables, receiver, source_location
     @implicit_parameters = implicit_parameters
+    @kwarg_renames = kwarg_renames
     @irb_vars = irb_vars
 
     receiver = js_eval('self') if `typeof receiver === "undefined"`
@@ -72,7 +85,7 @@ class ::Binding
       return `Opal.irb_vars[name]`
     end
     begin
-      js_eval(symbol)
+      js_eval(`$kwarg_slot(self, symbol)`)
     rescue ::Exception
       ::Kernel.raise ::NameError, "local variable `#{symbol}' is not defined for #{inspect}"
     end
@@ -88,7 +101,8 @@ class ::Binding
       return value
     end
     `Opal.Binding.tmp_value = value`
-    js_eval("#{symbol} = Opal.Binding.tmp_value")
+    slot = `$kwarg_slot(self, symbol)`
+    js_eval("#{slot} = Opal.Binding.tmp_value")
     `delete Opal.Binding.tmp_value`
     value
   end

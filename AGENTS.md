@@ -836,6 +836,17 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   dependent: an earlier example's leak makes a later "reads variables
   added later"-style NameError expectation pass or fail. Judge such names
   in the matrix order, not in one PATTERN run.
+- Reserved-word keyword arguments and Binding: `def m(if:)` compiles its
+  slot as `if$` (finish()/fixVarName rename only JS-reserved names;
+  argName keeps the Ruby name), but Binding#local_variable_get/
+  local_variable_set js_eval the bare name, and eval("if") is a JS
+  SyntaxError the rescue reports as NameError. The bridge: ExtractKwarg/
+  ExtractKwoptarg record the rename on ScopeNode.kwargRenames, the
+  `binding` special form passes it as Binding.$new's 6th positional arg
+  (merged up the iter chain via kwargRenamesChain, so blocks in the def
+  work), and corelib/binding.rb's $kwarg_slot rewrites the eval name.
+  Eval'd code still cannot see ANY kwarg - kwargs never enter
+  scope_variables (the general eval gap, untouched).
 - ObjectSpace each_object/_id2ref registries (boot.js): `Opal.all_modules`
   remembers every allocated class/module/singleton in WeakRefs (fed from
   $allocate_class/$allocate_module) and `Class#allocate` keeps per-class
