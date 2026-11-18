@@ -210,9 +210,31 @@
   // Initialize the top level constant cache generation counter
   Opal.const_cache_version = 1;
 
+  // CRuby's class/module keywords reusing a constant of the wrong kind
+  // ("class X" over a Module, "module X" over a Class) append the definition
+  // site of the previous constant to the TypeError ("path/X.rb:40: previous
+  // definition of X was here"). This registry carries ['file', line] stamps
+  // for class and module definitions, keyed by the qualified name.
+  Opal.const_locations = Object.create(null);
+
+  // The registry key for a constant at (cref, name): the qualified path.
+  // Answers null for an anonymous base, where no stable key exists.
+  function $const_loc_key(cref, name) {
+    if (cref === _Object) return name;
+    if (!cref.$$is_module && !cref.$$is_class) return null;
+    var base = cref.$$full_name != null && cref.$$full_name !== Opal.nil
+      ? cref.$$full_name : (cref.$$name || '');
+    if (base === '') return name;
+    if (!base) return null;
+    return base + '::' + name;
+  }
+  Opal.const_loc_key = $const_loc_key;
+
   // Register the constant on a cref and opportunistically set the name of
-  // unnamed classes/modules.
-  function $const_set(cref, name, value) {
+  // unnamed classes/modules. `file` and `line` are the definition stamp the
+  // class/module keyword nodes and constant assignments pass (a per-file
+  // temp plus a literal line at the call sites).
+  function $const_set(cref, name, value, file, line) {
     var new_const = true;
 
     if (cref == null || cref === '::') cref = _Object;
@@ -221,6 +243,14 @@
     // when the path's base isn't a class or module (never a JS crash)
     if (!cref.$$is_module && !cref.$$is_class) {
       Opal.raise(Opal.TypeError, cref.toString() + " is not a class/module");
+    }
+
+    // Remember where a class, module or constant was defined (CRuby's
+    // "previous definition of X was here" line); a definition with no
+    // stamp passed (the runtime paths) keeps the previous entry.
+    if (file != null) {
+      var loc_key = $const_loc_key(cref, name);
+      if (loc_key != null) Opal.const_locations[loc_key] = [file, line];
     }
 
     if (value.$$is_a_module) {

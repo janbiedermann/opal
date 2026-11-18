@@ -1,7 +1,7 @@
 # backtick_javascript: true
 # use_strict: true
 # opal_runtime_mode: true
-# helpers: prop, raise, Object, allocate_module, const_get_name, const_lookup_ancestors, ancestors, const_set, set_proto, has_own
+# helpers: prop, raise, Object, allocate_module, const_get_name, const_lookup_ancestors, ancestors, const_set, set_proto, has_own, const_loc_key
 
 module ::Opal
   %x{
@@ -41,9 +41,12 @@ module ::Opal
   # updated `$nesting` array. The return value of the callback becomes the
   # value of the module expression; when no callback is given the expression
   # evaluates to `nil`.
-  def self.module_def(scope, name, body, parent_nesting)
+  # The +file+ and +line+ arguments (one file-level temp and a literal line
+  # at each call site) build the ['file', line] stamp the constant registry
+  # keeps for CRuby's "previous definition of X was here" TypeError line.
+  def self.module_def(scope, name, body, parent_nesting, file, line)
     %x{
-      var module = Opal.module(scope, name);
+      var module = Opal.module(scope, name, file == null ? null : [file, line]);
 
       if (body != null) {
         var ret;
@@ -79,7 +82,11 @@ module ::Opal
 
       if (module) {
         if (!module.$$is_module && module !== $Object) {
-          $raise(Opal.TypeError, name + " is not a module");
+          // CRuby appends the previous definition's site when it is known
+          var msg = name + " is not a module";
+          var prev = Opal.const_locations[$const_loc_key(scope, name)];
+          if (prev) msg += "\n" + prev[0] + ":" + prev[1] + ": previous definition of " + name + " was here";
+          $raise(Opal.TypeError, msg);
         }
       }
 
@@ -87,7 +94,9 @@ module ::Opal
     }
   end
 
-  def self.module(scope, name)
+  # The +loc+ argument is the ['file', line] definition stamp kept for
+  # CRuby's "previous definition of X was here" TypeError line.
+  def self.module(scope, name, loc)
     %x{
       var module;
 
@@ -95,8 +104,8 @@ module ::Opal
         // Global scope
         scope = $Object;
       } else if (!scope.$$is_class && !scope.$$is_module) {
-        // Scope is an object, use its class
-        scope = scope.$$class;
+        // CRuby refuses a constant path whose base is not a class/module
+        $raise(Opal.TypeError, Opal.$inspect(scope) + " is not a class/module");
       }
 
       module = Opal.find_existing_module(scope, name);
@@ -104,7 +113,7 @@ module ::Opal
       if (module == null) {
         // Module doesnt exist, create a new one...
         module = $allocate_module(name);
-        $const_set(scope, name, module);
+        $const_set(scope, name, module, loc == null ? null : loc[0], loc == null ? null : loc[1]);
       }
 
       if (Opal.trace_class) { Opal.invoke_tracers_for('class', module); }
