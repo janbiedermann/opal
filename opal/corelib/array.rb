@@ -1,4 +1,4 @@
-# helpers: truthy, falsy, yield1, hash_get, hash_put, hash_delete, coerce_to, coerce_to_or_nil, coerce_to_or_raise, respond_to, deny_frozen_access, freeze, opal32_init, opal32_add, hash_ids, cyclic_hash, has_own, eqeq, find_super, send2, raise
+# helpers: truthy, falsy, yield1, hash_get, hash_put, hash_delete, coerce_to, coerce_to_or_nil, coerce_to_or_raise, respond_to, deny_frozen_access, freeze, opal32_init, opal32_add, hash_ids, cyclic_hash, has_own, eqeq, find_super, send2, raise, gvars
 # backtick_javascript: true
 
 require 'corelib/enumerable'
@@ -82,6 +82,17 @@ class ::Array < `Array`
         array = $coerce_to(array, #{::Array}, 'to_ary');
       }
       return #{`array`.to_a};
+    }
+
+    // Linear scan for the small-array set operations (see &, | and -):
+    // identity first, then #eql? - the same order as the hash model's
+    // bucket check, and what keeps #hash out of these paths entirely.
+    function ary_eql_scan(array, item) {
+      for (let j = 0, jlen = array.length; j < jlen; j++) {
+        if (item === array[j] || item['$eql?'](array[j]))
+          return true;
+      }
+      return false;
     }
 
     function fast_push(arr, objects) {
@@ -222,6 +233,32 @@ class ::Array < `Array`
         return [];
       }
 
+      // CRuby hashes only when both arrays are over the small-array
+      // limit (16); up to that the answer comes from linear #eql? scans
+      // and #hash is never called. Each element of other matches at
+      // most one element of self (the hash path's hash-delete
+      // semantics) and the result keeps only first occurrences.
+      if (self.length <= 16 && other.length <= 16) {
+        let lin = [], taken = new Uint8Array(other.length), li, lj, litem;
+
+        for (li = 0, litem; li < self.length; li++) {
+          litem = self[li];
+
+          if (ary_eql_scan(lin, litem))
+            continue;
+
+          for (lj = 0; lj < other.length; lj++) {
+            if (!taken[lj] && (litem === other[lj] || litem['$eql?'](other[lj]))) {
+              taken[lj] = 1;
+              lin.push(litem);
+              break;
+            }
+          }
+        }
+
+        return lin;
+      }
+
       let result = [], hash = #{{}}, i, length, item;
 
       for (i = 0, length = other.length; i < length; i++) {
@@ -243,6 +280,23 @@ class ::Array < `Array`
     other = `convertToArray(other)`
 
     %x{
+      // CRuby unions through a hash only when the combined size exceeds
+      // the small-array limit (16); up to that the answer comes from
+      // linear #eql? scans and #hash is never called.
+      if (self.length + other.length <= 16) {
+        let lin = [], li;
+
+        for (li = 0; li < self.length; li++) {
+          if (!ary_eql_scan(lin, self[li])) lin.push(self[li]);
+        }
+
+        for (li = 0; li < other.length; li++) {
+          if (!ary_eql_scan(lin, other[li])) lin.push(other[li]);
+        }
+
+        return lin;
+      }
+
       let hash = #{{}}, i, length, item;
 
       for (i = 0, length = self.length; i < length; i++) {
@@ -291,6 +345,19 @@ class ::Array < `Array`
     return `self.slice(0)` if `other.length === 0`
 
     %x{
+      // CRuby hashes the argument only when both arrays exceed the
+      // small-array limit (16); otherwise the walk is a linear #eql?
+      // scan and #hash is never called (the result keeps the receiver's
+      // duplicates, as the hash path does).
+      if (self.length <= 16 || other.length <= 16) {
+        let lin = [], li;
+
+        for (li = 0; li < self.length; li++)
+          if (!ary_eql_scan(other, self[li])) lin.push(self[li]);
+
+        return lin;
+      }
+
       let result = [], hash = #{{}}, i, length, item;
 
       for (i = 0, length = other.length; i < length; i++) {
@@ -583,10 +650,19 @@ class ::Array < `Array`
 
   def assoc(object)
     %x{
-      for (let i = 0, length = self.length, item; i < length; i++) {
-        if (item = self[i], item.length && #{`item[0]` == object}) {
-          return item;
+      // (CRuby probes non-Array elements through #to_ary and compares
+      // against the converted array - a nil answer means the element is
+      // not a candidate; the converted array is what gets returned)
+      for (let i = 0, length = self.length, item, head; i < length; i++) {
+        item = self[i];
+
+        if (!item.$$is_array) {
+          item = $coerce_to_or_nil(item, Opal.Array, 'to_ary');
+          if (item === nil || item === undefined) continue;
         }
+
+        if (item.length && (head = item[0], #{`head` == object}))
+          return item;
       }
 
       return nil;
@@ -666,7 +742,9 @@ class ::Array < `Array`
     unless block_given?
       return enum_for(:cycle, n) do
         if n.nil?
-          ::Float::INFINITY
+          # (CRuby's cycle_size: an empty receiver answers 0 even with no
+          # count - only a non-empty one cycles forever)
+          enumerator_size == 0 ? 0 : ::Float::INFINITY
         else
           n = `$coerce_to_or_raise(n, Opal.Integer, "to_int")`
           n > 0 ? enumerator_size * n : 0
@@ -1336,7 +1414,9 @@ class ::Array < `Array`
     }
   end
 
-  def index(object = undefined, &block)
+  # (CRuby's Array owns find_index and defines index as its alias - the
+  # Method#== spec pins the shared definition body)
+  def find_index(object = undefined, &block)
     %x{
       let i, length, value;
 
@@ -1361,12 +1441,14 @@ class ::Array < `Array`
         }
       }
       else {
-        return #{enum_for :index};
+        return #{enum_for :find_index};
       }
 
       return nil;
     }
   end
+
+  alias index find_index
 
   def insert(index, *objects)
     %x{
@@ -1478,21 +1560,72 @@ class ::Array < `Array`
   end
 
   def join(sep = nil)
-    return '' if `self.length === 0`
-
-    if `sep === nil`
-      sep = $,
+    if `sep === nil && $gvars[','] !== nil && $gvars[','] !== undefined`
+      # (CRuby warns when join takes its separator from $, - both the
+      # zero-argument and the explicit nil shape; a passed separator
+      # never warns)
+      ::Kernel.warn 'warning: $, is set to non-nil value'
     end
 
     %x{
+      // CRuby concatenates the parts through the append protocol, so the
+      // answer carries the encodings' fold (Encoding.compatible? rules):
+      // the first tagged part starts it, an ASCII-only part never changes
+      // it, a non-ASCII part takes over its tag, and two non-ASCII parts
+      // in different encodings raise Encoding::CompatibilityError. The
+      // separator joins the fold only between elements, and an empty
+      // Array answers a US-ASCII string. A plain JavaScript answer
+      // carries no tag (UTF-8), so only a foreign fold needs re-tagging.
+      let enc = null, nonAscii = false;
+
+      function join_fold(s) {
+        const e = s.$encoding();
+        if (e === nil || e === undefined)
+          return; // boot: the Encoding model is not up yet
+
+        const chars = typeof s === 'string' ? s : s.valueOf();
+        const ascii = !/[^\x00-\x7f]/.test(chars);
+
+        if (enc === null) {
+          enc = e;
+          nonAscii = !ascii;
+        } else if (ascii) {
+          // (two ASCII-only parts keep the accumulator's tag)
+        } else if (!nonAscii || enc.name === e.name) {
+          enc = e;
+          nonAscii = true;
+        } else {
+          $raise(Opal.Encoding['$const_get']('CompatibilityError'),
+            'incompatible character encodings: ' + enc.name + ' and ' + e.name);
+        }
+      }
+
+      // CRuby's number to_s answers carry their own 7-bit tag but never
+      // move the fold, and a plain JavaScript number joins as ASCII
+      // anyway, so the fold loop skips numbers.
+      function join_tagged(joined) {
+        if (enc && enc.name !== 'UTF-8') return Opal.str(joined, enc);
+        return joined;
+      }
+
+      if (self.length === 0) {
+        const us_ascii = Opal.Encoding && Opal.Encoding['$const_get'] ?
+          Opal.Encoding['$const_get']('US_ASCII') : null;
+        return us_ascii ? Opal.str('', us_ascii) : '';
+      }
+
+      let sep_str = '';
+      if (sep !== nil && sep !== undefined) {
+        sep_str = $coerce_to_or_raise(sep, Opal.String, 'to_str');
+      } else if ($gvars[','] !== nil && $gvars[','] !== undefined) {
+        // (both the zero-argument and the explicit nil shape take the
+        // separator from $,)
+        sep_str = $coerce_to_or_raise($gvars[','], Opal.String, 'to_str');
+      }
+
       // Fast path: an array of plain strings and numbers needs no coercion
       // protocol and no second array, native join does it in one pass.
-      // While checking plainness, also track one encoding tag shared by the
-      // boxed elements: CRuby's join keeps the encoding all the parts have
-      // in common (a BINARY Array#chr#join stays BINARY); a plain JavaScript
-      // answer is UTF-8, so only a foreign common tag needs re-tagging.
       let plain = true;
-      let tag = null;
 
       for (let i = 0, length = self.length; i < length; i++) {
         const item = self[i];
@@ -1502,19 +1635,14 @@ class ::Array < `Array`
           break;
         }
 
-        if (item.$$is_string) {
-          const encoding = item.encoding;
-          if (encoding && encoding.name && encoding.names) {
-            if (tag === null) tag = encoding;
-            else if (tag !== encoding) tag = false;
-          }
-        }
+        if (item.$$is_string)
+          join_fold(item);
       }
 
       if (plain) {
-        const joined = self.join(sep === nil ? '' : $coerce_to_or_raise(sep, Opal.String, 'to_str').toString());
-        if (tag && tag.name !== 'UTF-8') return Opal.str(joined, tag);
-        return joined;
+        if (self.length > 1 && sep_str !== '')
+          join_fold(sep_str);
+        return join_tagged(self.join(typeof sep_str === 'string' ? sep_str : sep_str.toString()));
       }
 
       const result = [];
@@ -1526,6 +1654,8 @@ class ::Array < `Array`
         // Fast path: native strings and numbers need no coercion protocol;
         // Array#join stringifies them the same way to_str/to_s would.
         if (item.$$is_string || item.$$is_number) {
+          if (item.$$is_string)
+            join_fold(item);
           result.push(item);
 
           continue;
@@ -1535,7 +1665,9 @@ class ::Array < `Array`
           tmp = #{`item`.to_str};
 
           if (tmp !== nil) {
-            result.push(#{`tmp`.to_s});
+            tmp = #{`tmp`.to_s};
+            join_fold(tmp);
+            result.push(tmp);
 
             continue;
           }
@@ -1549,7 +1681,11 @@ class ::Array < `Array`
           }
 
           if (tmp !== nil) {
-            result.push(#{`tmp`.join(sep)});
+            // (the recursion gets the resolved separator, as CRuby's C
+            // join_wsep does - $, is looked up and warned about once)
+            tmp = tmp.$join(sep_str);
+            join_fold(tmp);
+            result.push(tmp);
 
             continue;
           }
@@ -1559,6 +1695,7 @@ class ::Array < `Array`
           tmp = #{`item`.to_s};
 
           if (tmp !== nil) {
+            join_fold(tmp);
             result.push(tmp);
 
             continue;
@@ -1568,12 +1705,10 @@ class ::Array < `Array`
         #{::Kernel.raise ::NoMethodError.new("#{Opal.inspect(item)} doesn't respond to #to_str, #to_ary or #to_s", 'to_str')};
       }
 
-      if (sep === nil) {
-        return result.join('');
-      }
-      else {
-        return result.join($coerce_to_or_raise(sep, Opal.String, "to_str").toString());
-      }
+      if (result.length > 1 && sep_str !== '')
+        join_fold(sep_str);
+
+      return join_tagged(result.join(typeof sep_str === 'string' ? sep_str : sep_str.toString()));
     }
   end
 
@@ -1871,13 +2006,18 @@ class ::Array < `Array`
 
   def rassoc(object)
     %x{
+      // (non-Array elements go through #to_ary as in #assoc)
       for (let i = 0, length = self.length, item; i < length; i++) {
         item = self[i];
 
+        if (!item.$$is_array) {
+          item = $coerce_to_or_nil(item, Opal.Array, 'to_ary');
+          if (item === nil || item === undefined) continue;
+        }
+
         if (item.length && item[1] !== undefined) {
-          if (#{`item[1]` == object}) {
+          if (#{`item[1]` == object})
             return item;
-          }
         }
       }
 
@@ -2517,6 +2657,29 @@ class ::Array < `Array`
 
   def union(*arrays)
     %x{
+      // CRuby's small-array rule for union: the combined length of all
+      // the arrays (self included) decides - up to the limit (16) the
+      // answer comes from linear #eql? scans, #uniq's hash included.
+      let total = self.length, ti;
+
+      for (ti = 0; ti < arrays.length; ti++) {
+        arrays[ti] = convertToArray(arrays[ti]);
+        total += arrays[ti].length;
+      }
+
+      if (total <= 16) {
+        let lin = [], li;
+
+        for (li = 0; li < self.length; li++)
+          if (!ary_eql_scan(lin, self[li])) lin.push(self[li]);
+
+        for (ti = 0; ti < arrays.length; ti++)
+          for (li = 0; li < arrays[ti].length; li++)
+            if (!ary_eql_scan(lin, arrays[ti][li])) lin.push(arrays[ti][li]);
+
+        return lin;
+      }
+
       let result = self.$uniq();
       for (let i = 0; i < arrays.length; i++) result = result['$|'](arrays[i]);
       return result;

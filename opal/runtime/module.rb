@@ -275,6 +275,22 @@ module ::Opal
       $set_proto(start_chain_after, chain.first);
       $set_proto(chain.last, end_chain_on);
 
+      // A module object's singleton class inherits from the module object
+      // in CRuby, so an include into the module shows in its singleton's
+      // ancestors (the `extend self` + later `include` shape). Opal models
+      // the singleton as a separate chain, so mirror the include onto it -
+      // through Opal.append_features directly, which keeps the
+      // append_features hook off the metaclass path. Only for module
+      // objects: class objects' singletons chain through the superclass'
+      // singleton, which already carries the module.
+      if (includer.$$is_module && !includer.$$is_class && includer.$$meta &&
+          $ancestors(includer.$$meta).indexOf(mod) === -1) {
+        // Opal.$append_features, not the $append_features helper: the
+        // method slot on ::Opal is live at call time, the boot-time
+        // helper binding reads the undefined Opal.append_features slot
+        Opal.$append_features(mod, includer.$$meta);
+      }
+
       // recalculate own_included_modules cache
       includer.$$own_included_modules = Opal.own_included_modules(includer);
 

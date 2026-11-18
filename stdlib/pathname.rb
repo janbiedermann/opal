@@ -169,7 +169,6 @@ class Pathname
     0
   end
 
-  undef =~
 
   def absolute?
     # Predicate method for testing whether a path is absolute.

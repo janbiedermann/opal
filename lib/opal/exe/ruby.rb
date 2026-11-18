@@ -198,7 +198,9 @@ module RubyCommand
         program_options[:coverage] = true if RuntimeLoader.coverage_enabled?
         js = RuntimeLoader.cached_compile(source, program_options)
       rescue Opal::SyntaxError => e
-        $stderr.puts "#{file}: #{e.message}"
+        # CRuby names the exception class in the line so probes can match
+        # the report (the at_exit parse-failure spec looks for SyntaxError).
+        $stderr.puts "#{file}: #{e.message} (#{e.class})"
         exit 1
       end
       `eval(js)`

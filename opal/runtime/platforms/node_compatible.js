@@ -995,6 +995,22 @@ if (Opal.platform.name == "node") {
           this.cmd = cmd;
           this.args = args;
         }
+        if (this.err == "out") {
+          // err: [:child, :out] merges like a shell's `2>&1`: ONE stream in
+          // write order. spawnSync's separate stdout/stderr Buffers lose
+          // the interleaving (the join is always stdout-then-stderr, which
+          // breaks mspec's at_exit probes that read one merged result), so
+          // do the merge at the fd level: `exec 2>&1` first, then exec the
+          // command. The child then only ever answers on stdout.
+          const sq = function (w) {
+            return "'" + String(w).replace(/'/g, `'\\''`) + "'";
+          };
+          const script = this.args === null || this.args === undefined
+            ? "exec 2>&1\nexec " + String(this.cmd)
+            : "exec 2>&1\nexec " + [this.cmd].concat(this.args.map(sq)).join(" ");
+          this.cmd = "/bin/sh";
+          this.args = ["-c", script];
+        }
         this.mode = mode;
         if (mode == "r") {
           // simply spawnSync and read data afterwards

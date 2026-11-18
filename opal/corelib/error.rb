@@ -435,7 +435,14 @@ end
 
 # keep the indentation, it makes the exception hierarchy clear
 class ::ScriptError       < ::Exception; end
-class ::SyntaxError         < ::ScriptError; end
+
+# CRuby's SyntaxError carries the file the bad source came from (@path,
+# filled by the parser; nil when constructed directly). opal-parser sets
+# it from the JS compiler error's file.
+class ::SyntaxError < ::ScriptError
+  attr_reader :path
+end
+
 class ::LoadError           < ::ScriptError; end
 class ::NotImplementedError < ::ScriptError; end
 

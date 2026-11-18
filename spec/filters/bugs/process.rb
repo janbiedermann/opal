@@ -44,9 +44,8 @@ opal_filter "Process" do
   fails "Process.detach raises TypeError when pid argument does not have #to_int method" # Expected TypeError (no implicit conversion of Object into Integer) but got: NotImplementedError (NotImplementedError)
   fails "Process.detach tolerates not existing child process pid" # NameError: uninitialized constant Errno::ESRCH
   fails "Process.exit raises the SystemExit in the main thread if it reaches the top-level handler of another thread" # NotImplementedError: Thread creation not available
-  fails "Process.exit! exits when called from a fiber" # Expected exit status is 21 but actual is 1 for command ruby_exe("bundle exec opal /home/jan/workspace/opal/tmp/rubyspec_temp/rubyexe.rb") Output:
-  fails "Process.exit! exits when called from a thread" # Expected exit status is 21 but actual is 1 for command ruby_exe("bundle exec opal /home/jan/workspace/opal/tmp/rubyspec_temp/rubyexe.rb") Output:
-  fails "Process.exit! overrides the original exception and exit status when called from #at_exit" # Expected exit status is 21 but actual is 1 for command ruby_exe("bundle exec opal /home/jan/workspace/opal/tmp/rubyspec_temp/rubyexe.rb") Output:
+  fails "Process.exit! exits when called from a fiber" # the probe dies with NameError: uninitialized constant Fiber (Opal has no Fiber), status 1 instead of 21
+  fails "Process.exit! exits when called from a thread" # the probe dies with NotImplementedError: Thread creation not available, status 1 instead of 21
   fails "Process.getpgid coerces the argument to an Integer" # NoMethodError: undefined method `arguments' for #<MockIntObject:0xc9800 @value=87797 @calls=0>
   fails "Process.getpgid returns the process group ID for the calling process id when passed 0" # NotImplementedError: NotImplementedError
   fails "Process.getpgid returns the process group ID for the given process id" # NotImplementedError: NotImplementedError

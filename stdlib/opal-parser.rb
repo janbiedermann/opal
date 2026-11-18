@@ -67,6 +67,9 @@ module Opal
             if (e.name === "OpalSyntaxError") {
               var error = #{::Opal::SyntaxError.new(`e.message`)};
               error.$location = e.location;
+              // CRuby's SyntaxError#path names the source the parser
+              // failed on; Opal's ivar is the plain JS property (path)
+              if (e.file != null) error.path = e.file;
               throw error;
             }
             throw e;

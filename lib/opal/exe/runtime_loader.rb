@@ -109,23 +109,96 @@ module RuntimeLoader
         # String(): File.read returns a boxed String object, and JS eval
         # returns non-primitive arguments without evaluating them
         cached = `String(#{File.read(entry)})`
-        return cached unless cached.empty?
+        unless cached.empty?
+          # Parser warnings (the "END in method; use at_exit" family) are
+          # printed at compile time, so a cached program would otherwise
+          # answer no warnings at all once its entry is warm - CRuby re-
+          # parses every run and keeps warning. The warnings ride a sidecar
+          # file beside the entry and replay here.
+          replay_warnings(entry)
+          return cached
+        end
       rescue ::StandardError
         # no entry for this source yet
       end
-      js = Opal::Compiler.new(source, options).compile
+      warnings = []
+      js = with_captured_warnings(warnings) do
+        Opal::Compiler.new(source, options).compile
+      end
       begin
         # String(): Opal strings carry an encoding and can be boxed String
-        # objects, which node's fs and crypto reject
-        `require("fs").mkdirSync(String(#{File.dirname(entry)}), { recursive: true })`
+        # objects, which node's fs and crypto reject. The mkdir runs in a JS
+        # try: a raw JS error passes through every Ruby rescue (its class
+        # test fails on a JS Error), so only the JavaScript can bound it.
+        `try { require("fs").mkdirSync(String(#{File.dirname(entry)}), { recursive: true }) } catch {}`
         tmp = "#{entry}.#{`process.pid`}.tmp"
         File.write(tmp, js)
         File.rename(tmp, entry)
+        unless warnings.empty?
+          tmp = "#{entry}.warn.#{`process.pid`}.tmp"
+          File.write(tmp, warnings.join("\n"))
+          File.rename(tmp, "#{entry}.warn")
+        end
         evict_cache(File.dirname(entry))
       rescue ::StandardError
         # a read-only or vanished cache dir: run without caching
       end
       js
+    end
+
+    # Compiles with the block and records every warning the compile sends
+    # to Warning.warn (the single sink every warning - the compiler's parse
+    # warnings through Kernel#warn included - reaches before $stderr). The
+    # messages are written as the compile produces them (CRuby's rb_warning
+    # writes straight to stderr) and $stderr flushes after each one: the
+    # Ruby-level $stderr buffer would otherwise only drain at the queue
+    # tail, after the program's own output and any at_exit report. The
+    # recorded texts fill the "<entry>.warn" sidecar for replay_warnings.
+    def with_captured_warnings(sink)
+      Warning.instance_variable_set(:@__opal_warn_sink__, sink)
+      # the singleton Warning.warn swapped for a recording copy; both the
+      # original Method and the sink ride ivars on Warning itself, since
+      # every one of these calls runs with self == Warning. The override
+      # writes the message first (a broken sink must not lose the
+      # warning), then records it.
+      Warning.singleton_class.send(:alias_method, :__opal_warn_orig__, :warn)
+      def Warning.warn(message, *rest)
+        message = message.to_s
+        __opal_warn_orig__(message)
+        begin
+          @__opal_warn_sink__.push(message.chomp)
+        rescue ::StandardError
+          nil
+        end
+        begin
+          $stderr.flush
+        rescue ::StandardError
+          nil
+        end
+      end
+      begin
+        yield
+      ensure
+        Warning.singleton_class.send(:remove_method, :warn)
+        Warning.singleton_class.send(:remove_method, :__opal_warn_orig__)
+        Warning.remove_instance_variable(:@__opal_warn_sink__)
+      end
+    end
+
+    # Reads the "<entry>.warn" sidecar written by cached_compile and prints
+    # each recorded compiler warning (the parse-time warnings a cache hit
+    # would otherwise lose).
+    def replay_warnings(entry)
+      # corelib File, not the raw node fs: a missing sidecar then raises a
+      # rescuable SystemCallError (a raw JS error from readFileSync passes
+      # through every Ruby rescue, its class test failing on a JS Error)
+      text = File.read("#{entry}.warn")
+      text.split("\n").each do |line|
+        ::Kernel.warn(line)
+        $stderr.flush
+      end
+    rescue ::SystemCallError
+      # no sidecar: this source compiled without warnings
     end
 
     def cache_entry(source, options)
@@ -144,9 +217,11 @@ module RuntimeLoader
 
     MAX_CACHE_BYTES = 32 * 1024 * 1024
 
-    # Keeps the cache under MAX_CACHE_BYTES, dropping the oldest entries.
+    # Keeps the cache under MAX_CACHE_BYTES, dropping the oldest entries
+    # (the "<entry>.warn" sidecars of the parser warnings ride along: the
+    # glob covers both shapes, and an orphan sidecar just costs its bytes).
     def evict_cache(dir)
-      entries = Dir.glob(File.join(dir, '*.js')).map { |f| [File.mtime(f).to_f, File.size(f), f] }
+      entries = Dir.glob(File.join(dir, '*.{js,warn}')).map { |f| [File.mtime(f).to_f, File.size(f), f] }
       total = entries.sum { |(_, size, _)| size }
       return if total <= MAX_CACHE_BYTES
       entries.sort!

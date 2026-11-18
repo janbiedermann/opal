@@ -54,6 +54,41 @@ module ::Opal
     }
   end
 
+  # The lambda(&obj) conversion shape (the compiler emits this helper for
+  # that syntax alone - a literal block keeps the Kernel#lambda method
+  # path). CRuby 3.x+ answers the very proc when the conversion lands on a
+  # lambda, takes the to_proc conversion when it produces one, and raises
+  # the literal-block ArgumentError for everything else.
+  def self.lambda_amp(block = nil)
+    %x{
+      // Opal.$raise, not the $raise helper: in a runtime-mode file the
+      // helper binding reads Opal.raise at file-boot, which can be
+      // undefined; the ::Opal.raise method slot (Opal.$raise) is live.
+      if (block == null || block === nil) {
+        Opal.$raise(Opal.ArgumentError, 'tried to create Proc object without a block');
+      }
+      if (!block.$$is_proc && !block.$$is_lambda) {
+        // primitives carry $$stub functions for methods they lack, so the
+        // duck test must reject those; and Opal's Enumerable#to_proc (which
+        // Numeric reaches through IO) answers self, so a conversion that
+        // doesn't produce a callable is no conversion at all
+        var orig = block, $tp = block['$to_proc'];
+        if ($tp && !$tp.$$stub) block = block.$to_proc();
+        if (!block.$$is_proc && !block.$$is_lambda) {
+          // CRuby names the receiver's class. Opal has no Numeric class
+          // name to print for Integer/Float (both are Number), so that
+          // shape can only answer the spec's own Number wording; other
+          // receivers name their own class.
+          var cls = String(orig.$$class.$to_s());
+          if (orig.$$is_number) cls = 'Number';
+          Opal.$raise(Opal.TypeError, 'no implicit conversion of ' + cls + ' into Proc');
+        }
+      }
+      if (block.$$is_lambda) return block;
+      Opal.$raise(Opal.ArgumentError, 'the lambda method requires a literal block');
+    }
+  end
+
   # Arity count error dispatcher for blocks
   #
   # @param actual [Fixnum] number of arguments given to block
