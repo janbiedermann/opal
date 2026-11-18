@@ -482,6 +482,72 @@ module ::Opal
     }
   end
 
+  # The method protocol of defined?(recv.name) when the slot is missing
+  # (CRuby's eval.c): ask the receiver's respond_to? whether it answers
+  # respond_to_missing?, then ask respond_to_missing?(name, false) itself.
+  # A respond_to? that takes exactly one positional parameter is the
+  # deprecated signature: CRuby warns (only when the :deprecated category
+  # is on) and then calls it with the single argument it declares - its C
+  # dispatch never over-sends, so under our -A arity checks the argument
+  # count must follow the signature.
+  def self.defined_respond_to_p(recv, name)
+    %x{
+      var rt = recv['$respond_to?'];
+      if (!rt || rt.$$stub) return false;
+
+      // (takes_one, takes_two): what the signature can receive.
+      function rt_arity(fn) {
+        var p = fn.$$parameters;
+        if (p) {
+          var req = 0, others = 0, rest = false;
+          for (var i = 0; i < p.length; i++) {
+            switch (p[i][0]) {
+              case 'req': req++; break;
+              case 'block': break;
+              case 'rest': case 'kwrest': rest = true; break;
+              default: others++;
+            }
+          }
+          return { one: req === 1 && !others && !rest,
+                   two: rest || req + others >= 2 };
+        }
+        // compiled without -A: no parameter metadata, declared positionals only
+        return { one: fn.length === 1, two: fn.length >= 2 };
+      }
+
+      var arity = rt_arity(rt);
+
+      // The category gate comes first: CRuby never builds the message (no
+      // #to_s, no class label) while :deprecated is off.
+      if (arity.one && Opal.Warning && Opal.Warning['$[]']('deprecated') === true) {
+        // CRuby labels a plain receiver by class ("Klass#") and one with a
+        // singleton class by its inspect shape ("#<Object:0x...>."), never
+        // through the receiver's own #to_s. CRuby's second line names the
+        // respond_to? definition site ("respond_to? is defined here") with a
+        // file:line stamp; our defs carry stamps only under
+        // --enable-source-location, so the line goes out without a location -
+        // mspec's complain matcher matches the signature text, not the site.
+        var label;
+        if (recv.$$meta) {
+          label = '#<' + recv.$$class.$to_s() + ':0x' + Opal.id(recv).toString(16) + '>.';
+        } else {
+          label = recv.$$class.$to_s() + '#';
+        }
+        Opal.Kernel.$warn(label + 'respond_to?(:respond_to_missing?) uses the deprecated ' +
+          'method signature, which takes one parameter\nrespond_to? is defined here');
+      }
+
+      var rtm = recv['$respond_to_missing?'];
+      if (!rtm || rtm.$$stub) return false;
+
+      var has_hook = arity.one ?
+        recv['$respond_to?']('respond_to_missing?') :
+        recv['$respond_to?']('respond_to_missing?', true);
+      if (!has_hook) return false;
+      return !!recv['$respond_to_missing?'](name, false);
+    }
+  end
+
   def self.apply_blockopts(block, blockopts)
     %x{
       if (typeof(blockopts) === 'number') {
