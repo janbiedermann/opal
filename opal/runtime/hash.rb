@@ -36,6 +36,52 @@ module ::Opal
     }
   end
 
+  # Keyword-form call arguments (the compiler's KeywordHashNode sites) build
+  # their Hash through the flagged variants, so a def or block declaring
+  # `**nil` can tell `m(a: 1)` from the positional `m({a: 1})` and raise
+  # CRuby's "no keywords accepted" ArgumentError. The flag never rides on a
+  # user-owned Hash (mark_kwargs duplicates first), so a Hash the program
+  # passes positionally is never mistaken for keywords.
+  def self.hash_new_kw(*args)
+    %x{
+      var h = Opal.hash_new.apply(null, arguments);
+      h.$$is_kwargs = true;
+      return h;
+    }
+  end
+
+  def self.hash_new2_kw(*args)
+    %x{
+      var h = Opal.hash_new2.apply(null, arguments);
+      h.$$is_kwargs = true;
+      return h;
+    }
+  end
+
+  # The **hash (kwsplat) call site: mark the callee's kwargs. to_hash answers
+  # the user's own Hash, so the flag goes on a copy.
+  def self.mark_kwargs(hash)
+    %x{
+      if (hash != null && hash.$$is_hash && !hash.$$is_kwargs) {
+        var h = new Map();
+        h.$$is_kwargs = true;
+        Opal.hash_clone(hash, h);
+        return h;
+      }
+      return hash;
+    }
+  end
+
+  # ** in a Hash literal or a call argument list: Ruby 3.4 expands any nil
+  # value (the **nil marker or a nil-valued expression) to nothing, before
+  # the to_hash conversion that every other non-Hash goes through.
+  def self.kwsplat(value)
+    %x{
+      if (value == null || value === Opal.nil) return new Map();
+      return Opal.to_hash(value);
+    }
+  end
+
   def self.hash_clone(from_hash, to_hash)
     %x{
       to_hash.$$none = from_hash.$$none;
