@@ -72,6 +72,18 @@ class ::Rational < ::Numeric
 
     when ::Float
       [other, to_f]
+
+    when ::Complex
+      # CRuby keeps Complex(5) coercing to Rational (zero imaginary part);
+      # a true Complex complexifies both sides.
+      if other.imaginary.zero?
+        [other.to_r, self]
+      else
+        [other, self.to_c]
+      end
+
+    else
+      ::Kernel.raise ::TypeError, "#{other.class} can't be coerced into #{self.class}"
     end
   end
 
@@ -240,6 +252,10 @@ class ::Rational < ::Numeric
   def abs
     ::Kernel.Rational(@num.abs, @den.abs)
   end
+
+  # CRuby's Rational#magnitude is an alias of the Rational#abs above, not the
+  # Numeric one (Numeric's alias would bind the wrong body here).
+  alias magnitude abs
 
   def ceil(precision = 0)
     if precision == 0
