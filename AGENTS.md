@@ -2173,6 +2173,19 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   compiler_rewrites.json pairs pinned the old re-evaluating desugaring
   and were dropped; Opal warns nowhere on constant re-assignment, so the
   two 'already initialized constant' &&=/op= warning names stay filtered.
+- Implicit parameters vs Binding (family closed 182ef14c1): CRuby keeps
+  it/_1.._9 in the frame but OFF the local-variable table —
+  binding.local_variables hides them; local_variable_get/set/defined?
+  raise NameError 'numbered parameter \'_1\' is not a local variable'
+  for _N, while :it reads as undefined (get raises the normal not-found
+  NameError, defined? false) and local_variable_set(:it) is ACCEPTED and
+  must not rebind the it-param. The compiler marks those descriptors
+  implicitParam and passes Binding.$new a hidden-locals chain (an inner
+  block's binding hides the enclosing block's implicit params too); trap:
+  the inline-args builder args.mjs `node()` rebuilds each descriptor with
+  only {name, argName} and drops any extra descriptor field silently.
+  An explicit `|it|` param stays a normal visible local — the split must
+  be a compile-time marker, never a name regex at run time.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
