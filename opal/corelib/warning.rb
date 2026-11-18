@@ -1,5 +1,5 @@
 # backtick_javascript: true
-# helpers: gvars, truthy, raise
+# helpers: gvars, truthy, raise, respond_to
 
 module ::Warning
   # The warning categories and their default flags. A nil entry follows
@@ -13,7 +13,15 @@ module ::Warning
 
     function warn_category(category) {
       if (!category.$$is_string) {
-        $raise(Opal.TypeError, 'category must be a Symbol');
+        // CRuby converts through #to_sym; anything else is the TypeError
+        if ($respond_to(category, '$to_sym')) {
+          category = category.$to_sym();
+          if (!category.$$is_string) {
+            $raise(Opal.TypeError, 'category must be a Symbol');
+          }
+        } else {
+          $raise(Opal.TypeError, 'category must be a Symbol');
+        }
       }
       if (!Object.hasOwn($categories, category)) {
         $raise(Opal.ArgumentError, 'unknown category: ' + category);

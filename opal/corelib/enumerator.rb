@@ -194,14 +194,30 @@ class ::Enumerator
         // sees the raw yielded values, as next_values needs them)
         const values = [];
         self.$each.$$p = function () { values.push(Array.prototype.slice.call(arguments)); };
-        self.$each();
+        var walk_answer = self.$each();
         self.values = values;
+        // the value the walk ends on is CRuby's end-of-walk
+        // StopIteration#result: the generator form records it on the
+        // Generator (its each answers the generator itself), a
+        // source-method walk answers the source method's return value
+        self.walk_end = self.object.$$is_generator ? self.object.gen_end : walk_answer;
       }
       if (self.cursor >= self.values.length) {
-        #{::Kernel.raise ::StopIteration, 'iteration reached an end'}
+        #{raise_end_of_iteration}
       }
       return self.values[self.cursor];
     }
+  end
+
+  # The end-of-walk StopIteration carries the walk's end value as
+  # #result (CRuby's loop { e.next } answers it through StopIteration,
+  # Kernel#loop returns): the generator body's return value or the
+  # source method's. Built at Ruby level so raise bookkeeping stays
+  # intact; @walk_end is only set once the walk has run.
+  def raise_end_of_iteration
+    exc = ::StopIteration.new('iteration reached an end')
+    exc.instance_variable_set(:@result, @walk_end) if `#@walk_end !== undefined`
+    ::Kernel.raise exc
   end
 
   def peek

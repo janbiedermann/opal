@@ -32,10 +32,8 @@ module ::Kernel
     alias :` __not_implemented__
   end
 
-  def =~(obj)
-    false
-  end
-
+  # No =~ here: CRuby 3.0+ removed Object#=~ - a bare object answering
+  # `x =~ y` gets a NoMethodError for '=~' (NilClass owns its own =~).
   def !~(obj)
     !(self =~ obj)
   end
@@ -89,10 +87,20 @@ module ::Kernel
     %x{
       var str;
 
-      exception = $truthy(#{exception});
+      // CRuby validates the keyword strictly: only true/false pass (nil
+      // gets the expected-true-or-false ArgumentError here, unlike the
+      // spawn options), anything else too. The message composes in plain
+      // JS: this file's x-strings bind no $raise/$inspect helpers, and a
+      // Ruby-level interpolation of a JS-side value hits the .$name parse
+      // trap. #to_s on the value stands in for inspect (the spec matches
+      // the message by /expected true or false/).
+      if (!(exception === true || exception === false)) {
+        var exc_lbl = (exception === nil || exception === undefined) ? 'nil' : String(exception.$to_s ? exception.$to_s() : exception);
+        Opal.$raise(Opal.ArgumentError, "expected true or false as exception: " + exc_lbl);
+      }
 
       if (value === nil) {
-        if (exception) {
+        if (exception !== false) {
           #{::Kernel.raise ::TypeError, "can't convert nil into Float"}
         } else {
           return nil;
@@ -104,15 +112,22 @@ module ::Kernel
 
         str = str.replace(/(\d)_(?=\d)/g, '$1');
 
-        //Special case for hex strings only:
-        if (/^\s*[-+]?0[xX][0-9a-fA-F]+\s*$/.test(str)) {
-          return #{::Kernel.Integer(`str`)};
+        // Hexadecimal floats: 0xHEX[.HEX][pEXP], the fraction a CRuby 3.4+
+        // form, the p binary exponent with a DECIMAL exponent (Infinity/0 on
+        // overflow/underflow, both from Math.pow). A p with no exponent
+        // digits ("0x1p") and a bare 0xp ("0xp1") simply miss the match.
+        var hx = str.match(/^\s*([-+]?)0[xX]([0-9a-fA-F]+)?(?:\.([0-9a-fA-F]*))?([pP]([-+]?[0-9]+))?\s*$/);
+        if (hx && (hx[2] !== undefined || (hx[3] !== undefined && hx[3].length > 0))) {
+          var v = (hx[2] !== undefined ? parseInt(hx[2], 16) : 0) +
+              (hx[3] && hx[3].length ? parseInt(hx[3], 16) / Math.pow(16, hx[3].length) : 0);
+          if (hx[5] !== undefined) v = v * Math.pow(2, parseInt(hx[5], 10));
+          return hx[1] === '-' ? -v : v;
         }
 
         // CRuby 3.4+ also accepts the trailing-dot form ("10.", "10.e5"),
         // but still no bare "." and no "10..0"
         if (!/^\s*[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?\s*$/.test(str)) {
-          if (exception) {
+          if (exception !== false) {
             #{::Kernel.raise ::ArgumentError, "invalid value for Float(): \"#{value}\""}
           } else {
             return nil;
@@ -122,7 +137,7 @@ module ::Kernel
         return parseFloat(str);
       }
 
-      if (exception) {
+      if (exception !== false) {
         return $coerce_to_or_raise(value, #{::Float}, "to_f");
       } else {
         return $coerce_to(value, #{::Float}, 'to_f');
@@ -525,8 +540,9 @@ module ::Kernel
   end
 
   def global_variables
-    # Returns an array of the names of global variables.
-    `Object.keys(Opal.gvars)`
+    # Returns an array of the names of global variables - CRuby names them
+    # with the leading $ (Opal's gvars table keeps it off the keys).
+    `Object.keys(Opal.gvars).map(function (name) { return '$' + name; })`
   end
 
   # gsub - not supported
@@ -538,7 +554,15 @@ module ::Kernel
   # jj - in stdlib/json.rb; not
 
   def lambda(&block)
-    # Equivalent to Proc.new, except the resulting Proc objects check the number of parameters passed when called.
+    # Equivalent to Proc.new, except the resulting Proc objects check the
+    # number of parameters passed when called. A bare lambda (no block at
+    # all) is CRuby's ArgumentError, not a TypeError on the nil slot; the
+    # lambda(&obj) conversion shape is answered by the compiler's special
+    # form (Opal.lambda_amp), the only place that can tell a &-conversion
+    # from a literal block.
+    unless block
+      ::Kernel.raise ::ArgumentError, 'tried to create Proc object without a block'
+    end
     `Opal.lambda(block)`
   end
 
@@ -610,7 +634,9 @@ module ::Kernel
       ::Kernel.raise ::ArgumentError, 'tried to create Proc object without a block'
     end
 
-    `block.$$is_lambda = false`
+    # CRuby answers the very Proc when the block came from one
+    # (proc(&a_lambda) keeps the lambda? flag; a wrapped literal block is
+    # proc-style already), so only the captured-block slot gets cleared.
     `block.$$p = nil`
     block
   end
@@ -841,12 +867,13 @@ module ::Kernel
 
   def readline(*args)
     # Equivalent to method Kernel#gets, except that it raises an exception if called at end-of-stream.
-    $stdin.readline(*args)
+    # CRuby's reader is ARGF (the mock-based spec pins the send).
+    ::ARGF.readline(*args)
   end
 
   def readlines(*args)
     # Returns an array containing the lines returned by calling Kernel#gets until the end-of-stream is reached.
-    $stdin.readlines(*args)
+    ::ARGF.readlines(*args)
   end
 
   def require(file)
@@ -972,6 +999,7 @@ module ::Kernel
       # Creates a new child process by doing one of the following in that process:
       #   Passing string command_line to the shell.
       #   Invoking the executable at exe_path.
+      ::Opal.check_spawn_bool_opt('exception', exception)
       cmdname, out = ::Opal.process_spawn_opts_and_execute(
         argv,
         `{ stdio: [#{$stdin.fileno}, #{$stdout.fileno}, #{$stderr.fileno}], wait: true }`
