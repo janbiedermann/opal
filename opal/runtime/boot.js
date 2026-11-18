@@ -593,11 +593,17 @@
   // CRuby flushes the stdio buffers at exit, including the plain fall-off-
   // the-end one. The Ruby-level write buffer (IO#write with sync off) only
   // reaches the fd through IO#flush, so the queue drain runs this hook.
-  // (misc.rb's run_end_procs_and_exit covers the Kernel#exit path.)
+  // (misc.rb's run_end_procs_and_exit covers the Kernel#exit path.) The
+  // $stderr buffer rides along: Warning.warn writes through $gvars.stderr,
+  // so a compile-time warning would otherwise never reach the fd on a
+  // clean exit (the mspec END-in-method probe answers "").
   Opal.io_flush_at_queue_tail = function () {
-    var out = Opal.gvars && Opal.gvars.stdout;
-    if (out && out.$flush) {
-      try { out.$flush(); } catch { /* a broken pipe still exits */ }
+    var gvars = Opal.gvars;
+    if (!gvars) return;
+    for (const stream of [gvars.stdout, gvars.stderr]) {
+      if (stream && stream.$flush) {
+        try { stream.$flush(); } catch { /* a broken pipe still exits */ }
+      }
     }
   };
 
@@ -606,7 +612,27 @@
 
   // Uncaught exception handling, shared by the synchronous and the queued
   // path: SystemExit runs the at_exit blocks, a listener takes over if there
-  // is one, otherwise the message goes to stderr and execution aborts.
+  // is one, otherwise the at_exit blocks run with $! set to the exception
+  // and its report goes out after the walk (CRuby's shutdown order), which
+  // run_end_procs_and_exit performs. An exception reports once: the uncaught
+  // path and the CLI's trailing Kernel#exit can both reach the walk with
+  // the same exception.
+  Opal.print_uncaught_exception = function (error) {
+    if (error && error.$$at_exit_reported) return;
+    if (error) error.$$at_exit_reported = true;
+    var message = error;
+    if (Opal.respond_to && Opal.respond_to(error, '$full_message')) {
+      message = error.$full_message();
+    }
+    // terser strips console.* from the exe bundles; the human reports go
+    // straight to the fd.
+    if (typeof process !== 'undefined' && process.stderr) {
+      process.stderr.write(String(message) + '\n');
+    } else {
+      console.error(String(message));
+    }
+  };
+
   function $uncaught_exception(error) {
     if (error instanceof Opal.SystemExit) {
       // exit() raises SystemExit; run the at_exit blocks and exit with
@@ -616,13 +642,15 @@
     if (Opal.uncaught_exception_listener) {
       return Opal.uncaught_exception_listener(error);
     }
-    if (Opal.respond_to && Opal.respond_to(error, '$full_message')) {
-      error = error.$full_message();
-    }
-    console.error(error.toString());
-    // Abort further execution
+    // An uncaught exception: CRuby runs the at_exit blocks first (with $!
+    // set to the exception) and prints the report after them, status 1.
+    // The CLI's trailing Kernel#exit reaches the walk again after this one;
+    // the recorded status keeps that second sequence at 1 unless a handler
+    // asks for another status (CRuby's single exit_status through shutdown).
+    Opal.recorded_exit_status = 1;
+    // Abort further execution.
     Opal.promise_unhandled_exception = true;
-    Opal.platform.exit(1);
+    return Opal.run_end_procs_and_exit(new Opal.SystemExit(1), error);
   }
 
   // Run a block of code, but if it returns a Promise, don't run the next

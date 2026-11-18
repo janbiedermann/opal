@@ -30,21 +30,50 @@ module ::Opal
     };
   }
 
-  # Exit handler, see #create_builder in lib/opal/cli.rb
-  def self.run_end_procs_and_exit(system_exit)
-    status = system_exit.status
+  # Exit handler, see #create_builder in lib/opal/cli.rb. The `uncaught`
+  # argument is the exception that ended the program (nil on a plain exit):
+  # CRuby runs the handlers with $! set to it and prints the report only
+  # after the walk; a handler that dies has its report printed immediately
+  # and leaves its exception in $! for the handlers that still run.
+  def self.run_end_procs_and_exit(system_exit, uncaught = nil)
+    # an uncaught exception exits 1 unless a handler asks for another
+    # status; a previous sequence in this process (the uncaught path of a
+    # queue entry, then the CLI's trailing Kernel#exit) carries its 1 over
+    # through Opal.recorded_exit_status - CRuby has one exit_status through
+    # the whole shutdown, later plain exits cannot downgrade it.
+    recorded = `Opal.recorded_exit_status ?? system_exit.status`
+    status = uncaught.nil? ? recorded : 1
+    # $! is exception-machinery-only at the Ruby level (CRuby's read-only
+    # global), so the uncaught exception is parked in the gvar table here.
+    %x{ $gvars['!'] = #{uncaught.nil? ? nil : uncaught}; }
 
     $__at_exit__ ||= []
 
+    # CRuby flushes the stdio buffer before running the handlers, so the
+    # program's prints precede whatever the handlers print; the same flush
+    # runs between handlers when one of them dies and its report goes out.
+    `Opal.io_flush_at_queue_tail()`
+
     until $__at_exit__.empty?
       block = $__at_exit__.pop
+      handler_error = nil
       begin
         block.call
       rescue ::SystemExit => e
         status = e.status
-      rescue => e
-        # ignore
+      rescue ::Exception => e
+        `if (Opal.io_flush_at_queue_tail) Opal.io_flush_at_queue_tail()`
+        `Opal.print_uncaught_exception(e)`
+        # CRuby: a dying handler reports 1 (an earlier handler's explicit
+        # exit status is overridden; a later one can still replace it).
+        status = 1
+        handler_error = e
       end
+      # Opal's rescue epilogue restores the previous $! in its finally, so
+      # the handler-error assignment must land after the begin/rescue block -
+      # that is what makes "$!.message = foo" see the earlier handler's
+      # exception (CRuby keeps the last handler error in $! for the rest).
+      %x{ if (#{handler_error} !== nil) $gvars['!'] = #{handler_error}; }
     end
 
     # CRuby's shutdown runs the ObjectSpace finalizers after the at_exit
@@ -54,14 +83,22 @@ module ::Opal
 
     # CRuby's exit flushes the stdio buffers (and a flush raising EPIPE on a
     # broken pipe still runs the remaining exit cleanup); our write buffer
-    # only reaches a Ruby-level fd through IO#flush, so do it here.
-    unless $stdout.nil?
+    # only reaches a Ruby-level fd through IO#flush, so do it here. The
+    # $stderr buffer flushes too (Warning.warn writes through $gvars.stderr).
+    [$stdout, $stderr].compact.each do |stream|
       begin
-        $stdout.flush
+        stream.flush
       rescue
       end
     end
 
+    # The uncaught exception's report goes out after the handlers ran (the
+    # $uncaught_exception caller passed it in; its own printing moved here).
+    unless uncaught.nil?
+      `Opal.print_uncaught_exception(uncaught)`
+    end
+
+    `delete Opal.recorded_exit_status`
     `$platform.exit(status)`
   end
 
