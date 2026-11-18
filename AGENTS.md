@@ -938,6 +938,60 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   list (JS WeakMaps are opaque) with WeakRef key AND value slots kept
   INDEPENDENT: `map[obj] = 1` (object key, primitive value) died the first
   attempt with 'WeakRef: invalid target' - primitives cannot be WeakRef'd.
+- at_exit/shutdown semantics (opal/runtime/misc.rb's
+  `Opal.run_end_procs_and_exit(system_exit, uncaught)`, boot.js's
+  `$uncaught_exception` and `Opal.recorded_exit_status`): handlers run
+  with `$!` set to the uncaught exception, the walk runs before its report;
+  `$!` must be written from an x-string `` %x{ $gvars['!'] = ... } `` (the
+  compiler treats `$!` as read-only, and a Ruby-level `$gvars[...]` write
+  double-mangles). A dying handler reports immediately and leaves its
+  exception in `$!` for the later handlers - Opal's rescue epilogue
+  restores `$!` in its finally, so that `$gvars['!']` assignment belongs
+  AFTER the begin/rescue block; a raising handler forces status 1, an
+  `exit N` in a handler overrides it, and an uncaught exception carries its
+  1 over into the exe's trailing second `Kernel#exit` walk (CRuby has one
+  exit_status through the whole shutdown, later plain exits cannot
+  downgrade it).
+- IO.popen `err: [:child, :out]` must merge at the fd level - the node
+  seam wraps the command as `/bin/sh -c "exec 2>&1\nexec ..."`
+  (node_compatible.js's SpawnPipe): concatenating stdout then stderr
+  loses the write ORDER, and mspec's `ruby_exe(..., args: "2>&1")` turns
+  into exactly that popen option (the at_exit/END stderr specs read the
+  merged stream).
+- exe/ruby's compile cache keeps parse warnings (lib/opal/exe/runtime_loader.rb):
+  a cached program never parses, so the "END in method; use at_exit"
+  family went silent on warm entries - CRuby re-parses every run and keeps
+  warning. cached_compile records the texts through a temporary swap of the
+  `Warning.warn` singleton (the single sink every warning reaches -
+  stdlib/opal-parser.rb's Opal::Compiler wrapper overwrites any caller
+  `warning:` option with its own handler), writes a `<entry>.warn`
+  sidecar, and replays it on hits; `$stderr` flushes after each warning,
+  since the Ruby-level $stderr buffer only drains at the queue tail
+  (Warning.warn writes through `$gvars.stderr`; that buffered loss made
+  the END probe's stderr answer "") - boot.js's `io_flush_at_queue_tail`
+  and misc.rb's walk now flush both std streams. Traps there cost a
+  cycle: a raw JS error from `require("fs")` in an x-string escapes every
+  Ruby rescue (the rescue's class test fails on a JS Error) - use corelib
+  File (rescuable SystemCallError) or a JS try/catch; and `proc_ref.call(x)`
+  inside an x-string body is Function.prototype.call - the Proc runs with
+  `this` = x and NO arguments (its parameter sees undefined; call
+  `['$call'](x)` or call from Ruby).
+- Array set operations follow CRuby's small-array model (corelib/array.rb,
+  the Array family close): the hash path only engages for big arrays, per
+  operation (probed on 4.0.9): union/| hashes when the COMBINED length of
+  all arrays (self included) exceeds 16 - not per-array; &/intersection
+  hashes unless BOTH arrays are within 16; -/difference hash only when
+  BOTH exceed 16. The linear path never sends `#hash`: it matches identity
+  first, then `#eql?` (which is what dedups `[x].|x` under a non-reflexive
+  `eql?` without calling it), and a linear intersection must reproduce the
+  hash path's hash-delete semantics exactly - consumption alone (each
+  other-element matches at most once) answers `[1,1] & [1,1] == [1,1]`,
+  dedup alone breaks the eql?-stubbed example. `Array#union` under the cap
+  walks all arrays with the linear scan (never `self.uniq` - that reaches
+  `#hash`). `Array#assoc`/`#rassoc` probe non-Array elements through
+  `#to_ary` (nil = not a candidate, a non-Array answer = the TypeError) and
+  return the converted array; real Arrays never see `to_ary`. `Array#index`
+  is an alias of a real `find_index` (the Method#== body-sharing pin).
 - Struct family (corelib/struct.rb, close of ~14 names): `members` and
   `keyword_init?` are singleton methods of each `Struct.new` product (in
   `class << self` inside the product's `Class.new` body) - `Struct` itself
