@@ -958,6 +958,34 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   loses the write ORDER, and mspec's `ruby_exe(..., args: "2>&1")` turns
   into exactly that popen option (the at_exit/END stderr specs read the
   merged stream).
+- Kernel functional odds (c43707592): CRuby 4 has NO Object#=~ (the
+  Kernel stub is gone, `x =~ y` on a bare object is the NoMethodError,
+  `nil =~ x` answers nil through NilClass's own =~, `Kernel#!~` stays and
+  raises through the missing send; a stdlib `undef =~` then dies at boot -
+  pathname.rb's went). `lambda(&obj)` splits at compile time (nodes/call.mjs
+  addSpecial("lambda") only when the block is an *expression*
+  BlockArgumentNode) into `Opal.lambda_amp`: the very proc for a lambda,
+  #to_proc conversion otherwise, the literal-block ArgumentError for plain
+  Procs; the method body answers CRuby's ArgumentError for a bare lambda.
+  Beware Opal's Enumerable#to_proc (Numeric reaches it through IO, answers
+  self) and that primitives carry real `to_proc` stubs - guard `!fn.$$stub`
+  AND the result's shape. StopIteration#result: the Enumerator Generator
+  records its body's finished value (`gen_end`, the breaker value too,
+  marker on `$$prototype` - a class-body JS property is not on instances'
+  chain!) and Enumerator#peek_values raises the end-of-walk StopIteration
+  with it attached at Ruby level. A module object's singleton INHERITS the
+  module in CRuby, so `Module#include` mirrors onto `includer.$$meta`
+  (module objects only, through `Opal.$append_features` so the
+  append_features hook stays un-fired). Runtime-mode file traps
+  (opal/runtime/*.rb): `# helpers: raise` binds `var $raise = Opal.raise`
+  at FILE BOOT, when the method slot is often still undefined - call
+  `Opal.$raise` (the live ::Opal method) instead; `this.helper("x")` in a
+  node class only DECLARES `$x`, the pushed code must spell it; and an
+  inner `#{x.$name()}` inside an x-string parses `$name` as a Ruby global
+  - backtick-wrap the whole call `#{`x.$name()`}`. corelib/kernel.rb's
+  x-strings bind NO $raise/$inspect (add_stubs doesn't reach x-string
+  bodies; the helpers line lacks them) - build those messages in plain JS
+  with `Opal.$raise` or at Ruby-level `#{::Kernel.raise ...}`.
 - exe/ruby's compile cache keeps parse warnings (lib/opal/exe/runtime_loader.rb):
   a cached program never parses, so the "END in method; use at_exit"
   family went silent on warm entries - CRuby re-parses every run and keeps
