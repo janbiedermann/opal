@@ -2211,6 +2211,26 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   defined" — it must be `tmp.call(recvValueTmp)`. That accident kept the
   protected-method spec passing; its true answer is the visibility gap
   (no model), filtered like the private line.
+ - The keyword-argument family (**nil + nil-splat, closed full103): Opal's
+   call convention delivers trailing kwargs as a plain positional Hash, so a
+   `**nil` def could not tell `m(a: 1)` from `m({a: 1})` — the fix flags the
+   keyword FORM at the call site: KeywordHashNode arguments compile through
+   `$hash_new_kw`/`$hash_new2_kw` (HashNode `kwmarked`), kwsplats through
+   `$mark_kwargs` (it DUPLICATES before flagging — flagging a user Hash
+   breaks a later positional call with "no keywords accepted"), and
+   ArityCheckNode emits the `arguments[last].$$is_kwargs` guard for
+   kwnilarg defs/blocks BEFORE the $ac/$block_ac call (CRuby names the
+   keyword error over the arity one), gated independent of -A and excluded
+   from the body SHORTCUTS (`compileBodyOrShortcut` must bail for kwnilarg).
+   `Opal.kwsplat` is Ruby 3.4's ** expansion: nil (literal OR dynamic) →
+   empty Map before to_hash; `{**h}`/`m(**h)` with h nil answer {}/{}; a
+   literal `**{}` in a call is dropped at compile time (CRuby counts no
+   argument — a dynamic empty hash still passes one, positionally, as
+   `mkw(**{})` shows: CRuby binds x = {}). The mark_kwargs copy also fixed
+   CRuby's two "makes a copy" pins. mspec_opal's puts_spec `IO.new(123,
+   'w')` EINVAL deaths are order-dependent fd reuse (an earlier spec's pipe
+   transiently holds fd 123 read-only, so io_open's mode check refuses it):
+   random seeds hit it, pinned seeds green on rerun.
  - The class-definition TypeError family (closed full101, 5 names): the
    compiler stamps every class/module/constant write with a file-level temp
    `$lf$` (base.mjs `fileLocVar`, one string literal per file — per-site
