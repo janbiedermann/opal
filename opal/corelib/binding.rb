@@ -8,7 +8,7 @@ class ::Binding
     // way Method/UnboundMethod hide theirs.
     function binding_ivars(self) {
       var skip = ['jseval', 'scope_variables', 'receiver', 'source_location',
-                  'implicit_parameters', 'kwarg_renames', 'irb_vars'];
+                  'implicit_parameters', 'hidden_locals', 'kwarg_renames', 'irb_vars'];
       var result = [];
       Opal.each_ivar(self, function (name) {
         if (name[name.length - 1] === '$') { name = name.slice(0, name.length - 1); }
@@ -35,10 +35,11 @@ class ::Binding
   end
 
   # @private
-  def initialize(jseval, scope_variables = [], receiver = undefined, source_location = nil, implicit_parameters = nil, kwarg_renames = nil, irb_vars: nil)
+  def initialize(jseval, scope_variables = [], receiver = undefined, source_location = nil, implicit_parameters = nil, hidden_locals = nil, kwarg_renames = nil, irb_vars: nil)
     @jseval, @scope_variables, @receiver, @source_location = \
       jseval, scope_variables, receiver, source_location
     @implicit_parameters = implicit_parameters
+    @hidden_locals = hidden_locals
     @kwarg_renames = kwarg_renames
     @irb_vars = irb_vars
 
@@ -75,8 +76,28 @@ class ::Binding
     ::Kernel.raise ::TypeError, "#{name.nil? ? 'nil' : name} is not a symbol nor a string"
   end
 
+  # Implicit parameters (it, _1.._9) live in the frame but outside CRuby's
+  # local-variable view: a numbered parameter is rejected by every
+  # local_variable_* call, while :it reads as undefined (get raises, defined?
+  # answers false) and a set is accepted without touching the it-parameter.
+  # @private
+  def hidden_local?(name)
+    @hidden_locals && @hidden_locals.include?(name)
+  end
+
+  # @private
+  def numbered_local?(name)
+    !!/\A_[1-9]\z/.match(name)
+  end
+
   def local_variable_get(symbol)
     symbol = check_variable_name(symbol)
+    if hidden_local?(symbol)
+      if numbered_local?(symbol)
+        ::Kernel.raise ::NameError, "numbered parameter '#{symbol}' is not a local variable"
+      end
+      ::Kernel.raise ::NameError, "local variable '#{symbol}' is not defined for #{inspect}"
+    end
     if @irb_vars
       name = symbol.to_s
       unless `Object.prototype.hasOwnProperty.call(Opal.irb_vars || {}, name)`
@@ -93,6 +114,12 @@ class ::Binding
 
   def local_variable_set(symbol, value)
     symbol = check_variable_name(symbol)
+    if hidden_local?(symbol)
+      if numbered_local?(symbol)
+        ::Kernel.raise ::NameError, "numbered parameter '#{symbol}' is not a local variable"
+      end
+      return value
+    end
     if @irb_vars
       %x{
         if (!Opal.irb_vars) { Opal.irb_vars = {}; }
@@ -109,11 +136,18 @@ class ::Binding
 
   def local_variables
     return `Object.keys(Opal.irb_vars || {})` if @irb_vars
+    return @scope_variables - @hidden_locals if @hidden_locals
     @scope_variables
   end
 
   def local_variable_defined?(value)
     value = check_variable_name(value)
+    if hidden_local?(value)
+      if numbered_local?(value)
+        ::Kernel.raise ::NameError, "numbered parameter '#{value}' is not a local variable"
+      end
+      return false
+    end
     return `Object.prototype.hasOwnProperty.call(Opal.irb_vars || {}, #{value.to_s})` if @irb_vars
     @scope_variables.include?(value)
   end
