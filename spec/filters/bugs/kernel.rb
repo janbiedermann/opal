@@ -205,6 +205,7 @@ opal_filter "Kernel" do
   fails "Kernel.at_exit is a private method" # Expected Kernel to have private instance method 'at_exit' but it does not
   fails "Kernel.autoload calls #to_path on non-String filenames" # Mock 'path' expected to receive to_path("any_args") exactly 1 times but received it 0 times
   fails "Kernel.autoload when called from included module's method setups the autoload on the included module" # Expected nil == "ruby/core/kernel/fixtures/autoload_from_included_module2.rb" to be truthy but was false
+  fails "Kernel.autoload after the autoload was satisfied by requiring the file directly defines a regular constant that no longer depends on $LOADED_FEATURES" # the example's Marshal-load line runs through Thread.new, which Opal doesn't implement
   fails "Kernel.autoload when called from included module's method the autoload relative to the included module works" # NameError: uninitialized constant KernelSpecs::AutoloadMethod2::AutoloadFromIncludedModule2
   fails "Kernel.exit raises the SystemExit in the main thread if it reaches the top-level handler of another thread" # NotImplementedError: Thread creation not available
   fails "Kernel.exit! skips ensure clauses" # Expected "" ==  "before " to be truthy but was false

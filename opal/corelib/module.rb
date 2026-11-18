@@ -202,6 +202,11 @@ class ::Module
 
   def autoload(const, path)
     %x{
+      // Kernel.autoload names the toplevel constant table (CRuby's Kernel
+      // autoload runs against the cref, Object at the top level), not
+      // Kernel's own table
+      if (self === Opal.Kernel) self = Opal.Object;
+
       $deny_frozen_access(self);
 
       if (!#{Opal.const_name?(const)}) {
@@ -229,6 +234,9 @@ class ::Module
 
   def autoload?(const)
     %x{
+      // same toplevel-table redirect as autoload itself
+      if (self === Opal.Kernel) self = Opal.Object;
+
       if (self.$$autoload && self.$$autoload[#{const}] && !self.$$autoload[#{const}].required && !self.$$autoload[#{const}].success) {
         return self.$$autoload[#{const}].path;
       }
