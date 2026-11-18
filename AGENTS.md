@@ -2154,6 +2154,25 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   An mspec "NotImplementedError: String#<< not supported" on a `should.raise(...)`
   example is often mspec's own failure-message formatting dying: the real mismatch
   (e.g. Symbol≡String making CRuby's conversion TypeError unraisable) hides behind it.
+- Assignment evaluation order (family closed be89d9bf3): CRuby evaluates
+  each assignment target's receiver, index arguments and constant-path
+  parent exactly once, left to right, BEFORE the RHS. The
+  operator_assignment transform caches non-pure receivers/args into
+  `$logical_op_recvr_tmp_N`/`$binary_op_recvr_tmp_N` (a splat ALWAYS
+  caches - its #to_a is part of the single evaluation even for a pure
+  lvar - and the temp holds the built Array, both call sites re-splat it;
+  KeywordHash/ForwardingArguments args are excluded because a temp would
+  strip their call-site flags). masgn emits a hoisted prelude before its
+  RHS temp. Traps: a `*nil` RHS arrives as ArrayNode [SplatNode(nil)],
+  not a bare SplatNode (CRuby 4.0 converts it to [] with NO method call);
+  a ConstantPathNode target parent can be nil (`::C ||=`); ConstantReadNode
+  counts as pure (CRuby 4 fires no const_missing for op-assign bases); and
+  `Opal.const_set` (boot.js) must guard a non-module cref with the Ruby
+  TypeError '... is not a class/module' - a primitive String base
+  otherwise dies in JS *after* the value evaluated. Six
+  compiler_rewrites.json pairs pinned the old re-evaluating desugaring
+  and were dropped; Opal warns nowhere on constant re-assignment, so the
+  two 'already initialized constant' &&=/op= warning names stay filtered.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
