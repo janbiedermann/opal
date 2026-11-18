@@ -2186,6 +2186,31 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   only {name, argName} and drops any extra descriptor field silently.
   An explicit `|it|` param stays a normal visible local — the split must
   be a compile-time marker, never a name regex at run time.
+ - The defined? method protocol (family closed 624e280bf): when the slot
+  is missing, `defined?(recv.name)` asks `recv.respond_to?(:respond_to_missing?,
+  true)` (ONE argument when respond_to? has the deprecated 1-param
+  signature, warning then — gated on `Warning[:deprecated] === true`,
+  default off in CRuby 4.0.9 and Opal) and then `respond_to_missing?(name,
+  false)`; the helper is `Opal.defined_respond_to_p` (opal/runtime/method.rb)
+  and must send the arity the signature declares (under -A a 2-arg send to
+  a 1-param respond_to? raises ArgumentError; read `$$parameters`, fall back
+  to fn.length without -A). CRuby labels a plain receiver "Klass#" and a
+  singleton one "#<Object:0x...>."; its "respond_to? is defined here"
+  second line carries a definition-site stamp we only have under
+  --enable-source-location, so it goes out bare (mspec's complain matches
+  the signature text). Compiler traps in nodes/defined.mjs: the protocol is
+  consulted ONLY when the slot is absent (a `||` chain runs the warning
+  beside a live slot and lets the helper's false poison the chain); a
+  stub slot answers falsy with no protocol at all; argument conditions need
+  `$truthy(...)` (AND-ing raw values makes `defined?(a[0] = 1)` nil because
+  JS `0 &&` is falsy); CallWriteNode/IndexWriteNode are no default case —
+  compile them as `name=`/`[]=` sends; and the call code compileDefinedSend
+  returns is the EXTRACTED slot: a bare `tmp()` in the strict-mode compiled
+  module arrives with `this === undefined`, so every evaluated defined?
+  receiver-call (`defined?(R1.new.tap)`) died in the try/catch as "not
+  defined" — it must be `tmp.call(recvValueTmp)`. That accident kept the
+  protected-method spec passing; its true answer is the visibility gap
+  (no model), filtered like the private line.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
