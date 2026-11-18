@@ -217,6 +217,12 @@
 
     if (cref == null || cref === '::') cref = _Object;
 
+    // CRuby evaluates the whole assignment and then refuses with a TypeError
+    // when the path's base isn't a class or module (never a JS crash)
+    if (!cref.$$is_module && !cref.$$is_class) {
+      Opal.raise(Opal.TypeError, cref.toString() + " is not a class/module");
+    }
+
     if (value.$$is_a_module) {
       // Name unnamed modules. Rename a not-yet-permanent module when the
       // constant path it is assigned to is permanent (A::Y = m2::M names
