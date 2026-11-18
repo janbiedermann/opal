@@ -442,7 +442,7 @@ describe("logical operator assignment", () => {
   });
 
   test("keeps the defined? guard of a constant or class variable read", () => {
-    includes("A ||= 1", "? 'constant' : nil", "$const_set($nesting[0], 'A', 1)");
+    includes("A ||= 1", "? 'constant' : nil", "$const_set($nesting[0], 'A', 1, $lf$, ");
     includes("@@a ||= 1", "? 'class variable' : nil", "$class_variable_set($nesting[0], '@@a', 1)");
     excludes("A ||= 1", "$const_set($nesting[0], 'A', ($truthy");
   });
