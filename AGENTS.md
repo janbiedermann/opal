@@ -2211,6 +2211,26 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   defined" — it must be `tmp.call(recvValueTmp)`. That accident kept the
   protected-method spec passing; its true answer is the visibility gap
   (no model), filtered like the private line.
+- The BigDecimal family (stdlib/bigdecimal.rb over the vendored bignumber.js
+  2.1.4, closed b13e798ef): an interpolated constructor inside an x-string,
+  `new #{BigNumber}(x)`, compiles to `new $$('BigNumber')(x)` and JS takes
+  the first parens as the `new` arguments — the class is then called as a
+  plain function ("BigNumber() constructor call without new"); bind it
+  first (`var BN = #{BigNumber}; new BN(x)`). bignumber.js stores its
+  coefficient in base-1e14 CHUNKS: `c.join('')` is garbage — read the
+  significant-digit string from `toFixed()` and take `sd()` digits, and
+  remember `bn.e` is already the first significant digit's exponent.
+  CRuby 4's BigDecimal#sign range: 0 NaN, ±1 signed zero, ±2 finite,
+  ±3 infinite (the SIGN_* constants already matched); Float compare goes
+  through the shortest round-trip decimal TRUNCATED (round DOWN) at 16
+  significant digits; `BigDecimal.new` is really gone (undef_method on the
+  singleton). Model gap pins stay filtered: Opal float primitives report
+  class Number and whole-valued floats report Integer, so the
+  `coerce`-produces-Float class pins fail, and Rational#coerce's
+  "given a Float" vs "given an Integer" arms cannot both be satisfied
+  (1.0 IS 1 as a JS number). BigMath.log rides the atanh series with
+  square-root argument reduction under a raised DECIMAL_PLACES config
+  (v2.1.4 has no ln; div honors it globally).
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
