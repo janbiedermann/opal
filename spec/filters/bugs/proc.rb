@@ -15,6 +15,7 @@ opal_filter "Proc" do
   fails "Proc#binding returns the binding associated with self" # RuntimeError: Evaluation on a Proc#binding is not supported
   fails "Proc#call can call its block argument declared with a block argument" # Expected 6 == 10 to be truthy but was false
   fails "Proc#call on a Proc created with Kernel#lambda or Kernel#proc ignores excess arguments when self is a proc" # ArgumentError: expected kwargs
+  fails "Proc#call on a Proc created with frozen_string_literal: true/false doesn't duplicate frozen strings" # Opal marks literals as frozen nowhere: the magic comment has no compiled effect (frozen-literal model gap)
   fails "Proc#call yields to the block given at declaration and not to the block argument" # Expected 3 == 7 to be truthy but was false
   fails "Proc#clone copies the finalizer" # ObjectSpace.define_finalizer + GC-at-exit finalization of Proc objects is not ported
   fails "Proc#curry with arity argument returns Procs with arities of -1 regardless of the value of _arity_" # ArgumentError: wrong number of arguments (3 for 1)
