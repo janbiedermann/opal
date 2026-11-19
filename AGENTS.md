@@ -2278,6 +2278,29 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    Symbol≡String model gap means `:sym.instance_variable_set` cannot
    raise while mutable-string ivar specs stay filtered, so do not add
    strings to that guard.
+ - The Refinement API family (closed full108, 5 matrix names + 2 filter
+   lines): CRuby's `Module#include`/`#prepend` and `Object#extend` refuse a
+   refinement with TypeError ('Cannot include refinement' / 'Cannot prepend
+   refinement' / 'Cannot extend object with refinement') BEFORE
+   append_features/prepend_features/extend_object run, and
+   `Refinement#include`/`#prepend` are removed entry points answering
+   'Refinement#include has been removed'. Refinement instances carry
+   `$$is_refinement` (set on `$$prototype` from the class body - the `$$`
+   prefix keeps it out of the ivar and method walks); the guards sit in the
+   three public loops in corelib/module.rb and corelib/kernel.rb#extend.
+   Letting those through is a CONTAMINATION source, not merely a wrong
+   message: `module/include_spec.rb` includes a refinement into
+   `ModuleSpecs::Basic`, which then surfaces in `Module#included_modules`
+   and `ancestors` names from OTHER spec files, so those names shuffle in
+   and out of the inventory. Ruby 4.0 renamed `Refinement#refined_class` to
+   `#target` (the old name must not respond at all); the internal JS
+   property keeps the old spelling because `Module#refinements` and
+   `Refinement#inspect` read it. What gates the 14 `Refinement#import_methods`
+   lines and the `using`/`used_refinements` cluster: Opal activates a
+   refinement only through `using`, while CRuby also activates it lexically
+   inside the `refine` block - `refine String do; def foo_bar; end; p
+   "x".foo_bar; end` answers NoMethodError in Opal (a two-line drill probe
+   shows it), and every import_methods spec asserts inside that block.
  - The block-autosplat-with-keywords family (closed full106, 12 filter
    lines + 2 unfiltered names): CRuby's rule is that a block/lambda with
    keyword parameters NEVER autosplats a yielded Array, a positional
