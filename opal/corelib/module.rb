@@ -5,16 +5,20 @@
 class ::Module
   %x{
     function ensure_symbol_or_string(name) {
-      if (name.$$is_string) {
+      // The typeof test is what keeps this usable during the corelib boot: a
+      // string primitive has no $$is_string property until corelib/string
+      // installs the bridge, and reaching for the String constant before that
+      // dies in const_missing.
+      if (typeof name === 'string' || name.$$is_string) {
         return name;
       };
       var converted_name = #{::Opal.try_convert(`name`, ::String, :to_str)};
-      if (converted_name.$$is_string) {
+      if (typeof converted_name === 'string' || converted_name.$$is_string) {
         return converted_name;
       } else if (converted_name === nil) {
         #{::Kernel.raise ::TypeError, "#{`name`} is not a symbol nor a string"}
       } else {
-        #{::Kernel.raise ::TypeError, "can't convert #{`name`.class} to String (#{`name`.class}#to_str gives #{`converted_name`.class}"}
+        #{::Kernel.raise ::TypeError, "can't convert #{`name`.class} to String (#{`name`.class}#to_str gives #{`converted_name`.class})"}
       }
     }
   }
@@ -131,8 +135,9 @@ class ::Module
   end
 
   def attr_accessor(*names)
-    attr_reader(*names)
-    attr_writer(*names)
+    # CRuby answers the reader and the writer of each name, in the order the
+    # names were given.
+    attr_reader(*names).zip(attr_writer(*names)).flatten
   end
 
   def attr(*args)
@@ -140,8 +145,8 @@ class ::Module
       if (args.length == 2 && (args[1] === true || args[1] === false)) {
         #{warn 'optional boolean argument is obsoleted', uplevel: 1}
 
-        args[1] ? #{attr_accessor(`args[0]`)} : #{attr_reader(`args[0]`)};
-        return nil;
+        var res = args[1] ? #{attr_accessor(`args[0]`)} : #{attr_reader(`args[0]`)};
+        return res;
       }
     }
 
@@ -153,9 +158,10 @@ class ::Module
       $deny_frozen_access(self);
 
       var proto = self.$$prototype;
+      var defined_names = [];
 
       for (var i = names.length - 1; i >= 0; i--) {
-        var name = names[i],
+        var name = ensure_symbol_or_string(names[i]),
             id   = $jsid(name),
             ivar = $ivar(name);
 
@@ -168,10 +174,12 @@ class ::Module
         body.$$arity = 0;
 
         Opal.defn(self, id, body);
+
+        defined_names.unshift(name);
       }
     }
 
-    nil
+    `defined_names`
   end
 
   def attr_writer(*names)
@@ -179,9 +187,10 @@ class ::Module
       $deny_frozen_access(self);
 
       var proto = self.$$prototype;
+      var defined_names = [];
 
       for (var i = names.length - 1; i >= 0; i--) {
-        var name = names[i],
+        var name = ensure_symbol_or_string(names[i]),
             id   = $jsid(name + '='),
             ivar = $ivar(name);
 
@@ -194,10 +203,12 @@ class ::Module
         Opal.prop(proto, ivar, nil);
 
         Opal.defn(self, id, body);
+
+        defined_names.unshift(name + '=');
       }
     }
 
-    nil
+    `defined_names`
   end
 
   def autoload(const, path)
