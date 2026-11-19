@@ -14,6 +14,4 @@ opal_filter "refinement" do
   fails "Refinement#import_methods when methods are defined in Ruby code throws an exception when argument is not a module" # Expected TypeError (wrong argument type Class (expected Module)) but got: NoMethodError (undefined method `import_methods' for #<refinement:String@#<Module:0x42cda>>)
   fails "Refinement#import_methods when methods are not defined in Ruby code raises ArgumentError when importing methods from C extension" # Expected ArgumentError (/Can't import method which is not defined with Ruby code: Zlib#*/) but got: NameError (uninitialized constant Zlib)
   fails "Refinement#import_methods when methods are not defined in Ruby code raises ArgumentError" # Expected ArgumentError but got: NoMethodError (undefined method `import_methods' for #<refinement:String@#<Module:0x42cf0>>)
-  fails "Refinement#include raises a TypeError" # Expected TypeError (Refinement#include has been removed) but no exception was raised (#<refinement:String@#<Module:0x43ea8>> was returned)
-  fails "Refinement#prepend raises a TypeError" # Expected TypeError (Refinement#prepend has been removed) but no exception was raised (#<refinement:String@#<Module:0x2ee12>> was returned)
 end

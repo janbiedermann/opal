@@ -228,8 +228,10 @@ class Time
   def_formatter :rfc2822, '%a, %d %b %Y %T ', utc_tz: '-00:00', tz_format: '%z'
   alias rfc822 rfc2822
   def_formatter :httpdate, '%a, %d %b %Y %T GMT', on_utc: true
-  def_formatter :xmlschema, '%FT%T', utc_tz: 'Z', tz_format: '%:z', fractions: true
-  alias iso8601 xmlschema
+  # Time#iso8601/#xmlschema need CRuby's >=4-digit year and the offset split,
+  # and corelib/time.rb now implements both; re-defining them here through
+  # def_formatter used to clobber the corelib version (its %FT%T spells a
+  # 12-year AD year "12" and always ended UTC times in Z).
 
   def to_date
     Date.wrap(self)

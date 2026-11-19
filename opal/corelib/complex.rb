@@ -5,6 +5,15 @@ require 'corelib/complex/base'
 
 class ::Complex < ::Numeric
   def self.rect(real, imag = 0)
+    # CRuby's seam: a Complex argument is accepted when its imaginary part is
+    # zero, and then contributes its real part.
+    if ::Complex === real && real.imag == 0
+      real = real.real
+    end
+    if ::Complex === imag && imag.imag == 0
+      imag = imag.real
+    end
+
     unless ::Numeric === real && real.real? && ::Numeric === imag && imag.real?
       ::Kernel.raise ::TypeError, 'not a real'
     end

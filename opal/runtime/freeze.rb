@@ -69,8 +69,15 @@ module ::Opal
   # Helper that can be used from methods
   def self.deny_frozen_access(obj)
     %x{
-      if (obj.$$frozen)
-        $raise(Opal.FrozenError, "can't modify frozen " + (obj.$class()) + ": " + (obj), new Map([["receiver", obj]]));
+      // nil/true/false/Integer/Float are always frozen in CRuby, but a JS
+      // primitive carries no $$frozen flag, so name them here - without this a
+      // write to one dies with a bare JS TypeError ("Cannot create property...")
+      // that escapes every Ruby rescue.
+      if (obj.$$frozen || typeof obj === 'boolean' || typeof obj === 'number') {
+        var $cls = typeof obj === 'number' ? (Number.isInteger(obj) ? 'Integer' : 'Float') : (obj.$class());
+        var $val = obj === Opal.nil ? 'nil' : obj;
+        $raise(Opal.FrozenError, "can't modify frozen " + $cls + ": " + $val, new Map([["receiver", obj]]));
+      }
     }
   end
 end
