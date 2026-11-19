@@ -2242,10 +2242,42 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    literal `**{}` in a call is dropped at compile time (CRuby counts no
    argument — a dynamic empty hash still passes one, positionally, as
    `mkw(**{})` shows: CRuby binds x = {}). The mark_kwargs copy also fixed
-   CRuby's two "makes a copy" pins. mspec_opal's puts_spec `IO.new(123,
-   'w')` EINVAL deaths are order-dependent fd reuse (an earlier spec's pipe
-   transiently holds fd 123 read-only, so io_open's mode check refuses it):
-   random seeds hit it, pinned seeds green on rerun.
+   CRuby's two "makes a copy" pins. mspec_opal's puts_spec once wrote to a
+   bare `IO.new(123, 'w')`, which assumed fd 123 was free — an earlier
+   spec's pipe landing on it made io_open's mode check answer EINVAL, and
+   adding or reordering ANY spec/opal file reshuffles that (it now takes
+   its own `IO.pipe` pair).
+ - The Module#attr + frozen-primitives family (closed full107, 16 filter
+   lines): `attr`/`attr_reader`/`attr_writer` answer CRuby's array of
+   defined names (attr_accessor interleaves reader,writer per name — and
+   it is now plain Ruby `attr_reader(...).zip(attr_writer(...)).flatten`,
+   which works because attr_* return real Arrays), and every name goes
+   through the file's `ensure_symbol_or_string` helper (CRuby's two
+   messages: "X is not a symbol nor a string" / "can't convert X to
+   String (X#to_str gives Y)" — note Opal names the class `Number` there,
+   the bridging model gap). That helper's fast path must test
+   `typeof name === 'string'` FIRST: a string primitive has no
+   `$$is_string` until corelib/string installs the bridge, so a
+   `$$is_string`-only test makes corelib's own boot-time `attr_reader`
+   reach for the String constant and die in const_missing — masked at
+   boot by `$uncaught_exception`'s own `e instanceof Opal.SystemExit`
+   crash ("Right-hand side of 'instanceof' is not an object"), which is
+   how a boot failure presents; to see the real error, sed the built
+   bundle's `if (error instanceof Opal.SystemExit)` line to print the raw
+   error first. Same family: `Opal.deny_frozen_access`
+   (opal/runtime/freeze.rb) now treats JS primitives as the frozen
+   values CRuby says they are — `typeof obj === 'boolean' ||
+   typeof obj === 'number'` — because a primitive carries no `$$frozen`
+   flag, and without this `true.instance_variable_set` / an attr writer
+   defined on TrueClass died with the raw JS TypeError ("Cannot create
+   property...") that escapes every Ruby rescue. Its message needs
+   `Number.isInteger` to answer Integer/Float (Opal primitives report the
+   bridged Number class, and the pins say "can't modify frozen Integer:
+   1") and `obj === Opal.nil` to render "nil" (there is no `$$is_nil`
+   flag). String primitives stay able to "carry" nothing silently — the
+   Symbol≡String model gap means `:sym.instance_variable_set` cannot
+   raise while mutable-string ivar specs stay filtered, so do not add
+   strings to that guard.
  - The block-autosplat-with-keywords family (closed full106, 12 filter
    lines + 2 unfiltered names): CRuby's rule is that a block/lambda with
    keyword parameters NEVER autosplats a yielded Array, a positional
