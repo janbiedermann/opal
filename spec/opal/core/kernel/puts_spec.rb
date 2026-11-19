@@ -1,7 +1,10 @@
 describe "IO#puts" do
   before :each do
     @before_separator = $/
-    @io = IO.new(123, 'w')
+    # A fresh pipe owns both ends, unlike a bare IO.new(123, 'w'): that assumed
+    # fd 123 was free, and an earlier spec's pipe landing on it made io_open's
+    # mode check answer EINVAL (order-dependent, seed-dependent).
+    @rd, @io = IO.pipe
     ScratchPad.record []
     def @io.write(str)
       ScratchPad << str
@@ -11,6 +14,7 @@ describe "IO#puts" do
   after :each do
     ScratchPad.clear
     @io.close if @io
+    @rd.close if @rd
     suppress_warning {$/ = @before_separator}
   end
 
