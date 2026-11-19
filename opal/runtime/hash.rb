@@ -319,6 +319,37 @@ module ::Opal
     }
   end
 
+  # The block (iter) shape: a positional argument can land in the inlined
+  # kwargs slot (the block dispatch helpers apply argument lists whole), and
+  # CRuby ignores it - keywords arrive only flagged. Never raise here.
+  def self.ensure_kwargs_soft(kwargs)
+    %x{
+      if (kwargs != null && kwargs.$$is_hash && kwargs.$$is_kwargs) {
+        return kwargs;
+      }
+      return new Map();
+    }
+  end
+
+  # CRuby names ALL missing required keywords in one ArgumentError, with the
+  # symbol spelling, before any kwarg is read: 'missing keyword: :a' for one,
+  # 'missing keywords: :a, :b' for more, in definition order.
+  def self.check_kwargs(kwargs, names)
+    %x{
+      var missing = [];
+      for (var i = 0; i < names.length; i++) {
+        if (Opal.hash_get(kwargs, names[i]) === undefined) {
+          missing.push(':' + names[i]);
+        }
+      }
+      if (missing.length === 1) {
+        $raise(Opal.ArgumentError, 'missing keyword: ' + missing[0]);
+      } else if (missing.length > 1) {
+        $raise(Opal.ArgumentError, 'missing keywords: ' + missing.join(', '));
+      }
+    }
+  end
+
   def self.get_kwarg(kwargs, key)
     %x{
       let kwarg = Opal.hash_get(kwargs, key);
@@ -339,6 +370,20 @@ module ::Opal
     %x{
       let kwargs = parameters.at(-1);
       if (kwargs != null && Opal.respond_to(kwargs, '$to_hash', true)) {
+        $splice(parameters, parameters.length - 1);
+        return kwargs;
+      }
+    }
+  end
+
+  # The block (iter) shape of the above: CRuby never converts a yielded
+  # positional Hash into keywords, so only the flagged keyword-form Hashes
+  # ($hash_new_kw / $mark_kwargs answers) may leave the argument list for
+  # the kwargs slot. An unflagged tail stays a positional value.
+  def self.extract_kwargs_soft(parameters)
+    %x{
+      let kwargs = parameters.at(-1);
+      if (kwargs != null && kwargs.$$is_kwargs) {
         $splice(parameters, parameters.length - 1);
         return kwargs;
       }
