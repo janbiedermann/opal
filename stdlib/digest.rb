@@ -78,10 +78,10 @@ module Digest
       self
     end
 
-    def <<(string)
-      feed(string)
-      self
-    end
+    # CRuby's Digest_Base defines #<< and #update as the SAME C function
+    # (owner Digest::Base), so the alias pin Digest#update == Digest#<<
+    # needs a real alias, not a lookalike def.
+    alias << update
 
     def digest(string = nil)
       return binary_digest if string.nil?
