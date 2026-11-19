@@ -197,6 +197,8 @@ class Pathname
       break if path.empty?
       yield Pathname.new(del_trailing_separator.call(path))
     end
+
+    nil
   end
 
   def atime
