@@ -1160,6 +1160,34 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   The `write_nonblock` `rescue ::Errno::EAGAIN` sentinel arm still matches
   (the uclass is a subclass); the ARGF/socket `IO::EAGAINWaitReadable`
   filter names can be harvested again whenever those families run.
+- `&obj` block-pass codegen (`BlockPassNode` + `Opal.to_proc_check`,
+  opal/runtime/proc.rb): `&expr` compiles to `(t = expr, $to_proc_check(t,
+  t.$to_proc()))` — the to_proc send must stay a real compiler-emitted call
+  (synthetic `OpalCall` over an `OpalJsTmp` receiver — NOT `OpalJsTemp`, an
+  unregistered type that dies "Unsupported node") so `using`-scope files get
+  the refined_send form (the Refinement "honored by &" spec pins it);
+  CRuby's split: "no implicit conversion of X into Proc" when to_proc is missing
+  or answers nil, "can't convert X into Proc (X#to_proc gives Y)" on a
+  non-Proc answer, and Opal needs one extra rule because BasicObject#to_proc
+  answers self — `converted === value` is CRuby's "has no to_proc". `&nil`
+  works through that chain (nil.to_proc -> nil -> passthrough = no block).
+  A helper that calls `value.to_proc` itself (no compiler dispatch) silently
+  loses refinement reachability.
+- `Opal.defs` frozen guard (opal/runtime/method.rb): CRuby answers FrozenError
+  for `def o.m` on a frozen Object, but nil/true/false are ALLOWED
+  (`def nil.foo; end; nil.foo` answers the method — only Integer/Symbol reach
+  "can't define singleton"), so the `obj.$$frozen` guard must exempt the three
+  primitives; a leaked FrozenError from `nil/singleton_method_spec`'s ensure
+  contaminated an unrelated `Kernel#raise` name in the full-matrix inventory.
+  `Opal.to_proc_check`'s class names print Integer/Float by shape (the
+  bridged Number carries no Ruby class name) and `ENV.replace` must apply
+  the hash left-to-right with NO rollback (CRuby keeps the prefix applied
+  before a mid-way TypeError, and drops the absent names only after every
+  pair set). `stdlib/time.rb` used to clobber corelib's `Time#iso8601`/`xmlschema`
+  (its `def_formatter` predates the corelib port — check for double owners
+  before chasing a formatter bug). `Encoding.locale_charmap` is the locale
+  captured AT BOOT (glibc nl_langinfo), memoized on `Opal.locale_charmap`:
+  `ENV['LC_ALL'] = ...` mid-process must not move it (mspec pins that).
 - mspec filter semantics for the name-diff gate: a plain mspec_ruby run SKIPS
   filtered examples (they leave the `N examples` count and never appear in the
   `fails` inventory), so the inventory is exactly the UNFILTERED failures - dropping
