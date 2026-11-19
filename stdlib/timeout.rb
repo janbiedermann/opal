@@ -30,6 +30,11 @@ module Timeout
   # deadline, as in CRuby) but not acted on; `klass` and `message` would name
   # the error to raise, so they are validated to catch a bad call early.
   def self.timeout(sec = nil, klass = nil, message = nil, do_something: nil)
+    # CRuby's order: nil/zero sec runs the block straight away, a negative
+    # sec answers its ArgumentError before the missing-block one.
+    unless sec.nil? || sec.zero?
+      raise ArgumentError, 'Timeout sec must be a non-negative number' if 0 > sec
+    end
     raise ArgumentError, 'must be called with a block' unless block_given?
 
     unless klass.nil?
