@@ -367,6 +367,42 @@ describe("x-strings", () => {
   });
 });
 
+describe("for-loop rewrites and eval scope", () => {
+  const compile = (code, options) =>
+    new Compiler(code, { file: "sc.rb", warning() {}, ...options }).compile();
+
+  test("a for hoists the loop variable but not block-body locals", () => {
+    const out = compile("for i in a\n  proc { j = 1 }.call\nend");
+    const header = out.match(/^ {2}var [^\n]*$/m)[0];
+    assert.match(header, /\bi = nil\b/);
+    assert.ok(!/\bj\b/.test(header));
+    assert.match(out, /=> \{var j = nil;/);
+  });
+
+  test("a for still hoists variables of a nested for", () => {
+    const out = compile("for a in [6]\n  for b in [7]\n    c = a * b\n  end\nend");
+    const header = out.match(/^ {2}var [^\n]*$/m)[0];
+    assert.match(header, /\ba = nil\b/);
+    assert.match(header, /\bb = nil\b/);
+    assert.match(header, /\bc = nil\b/);
+  });
+
+  test("eval'd code reads caller locals inside blocks, not only at top", () => {
+    const opts = { eval: true, scope_variables: ["arr", "ofor"] };
+    const out = compile("arr.each { |x| p ofor }", opts);
+    assert.match(out, /\$send\(arr, 'each'/);
+    assert.match(out, /self\.\$p\(ofor\)/);
+    assert.ok(!out.includes("self.$ofor"));
+    // a receiver-qualified name stays a send even when the caller has that local
+    assert.ok(!compile("arr.each { |x| p ofor.x }", opts).includes("$p(ofor["));
+  });
+
+  test("outside eval the same name is still a method call", () => {
+    const out = compile("arr.each { |x| p ofor }");
+    assert.match(out, /self\.\$ofor\(\)/);
+  });
+});
+
 describe("magic comments", () => {
   const magic = (...lines) => compilerFor(lines.join("\n")).magicComments;
 
