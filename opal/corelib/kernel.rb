@@ -1147,6 +1147,11 @@ module ::Kernel
           #{::Kernel.raise ::TypeError, "wrong argument type #{`mod`.class} (expected Module)"};
         }
 
+        // CRuby names this one too, and it runs before extend_object
+        if (mod.$$is_refinement) {
+          #{::Kernel.raise ::TypeError, 'Cannot extend object with refinement'}
+        }
+
         #{`mod`.append_features `singleton`};
         #{`mod`.extend_object self};
         #{`mod`.extended self};

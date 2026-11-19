@@ -554,6 +554,11 @@ class ::Module
           #{::Kernel.raise ::TypeError, "wrong argument type #{`mod`.class} (expected Module)"};
         }
 
+        // CRuby refuses a refinement before append_features ever runs
+        if (mod.$$is_refinement) {
+          #{::Kernel.raise ::TypeError, 'Cannot include refinement'}
+        }
+
         #{`mod`.append_features self};
         #{`mod`.included self};
       }
@@ -882,6 +887,10 @@ class ::Module
           #{::Kernel.raise ::TypeError, "wrong argument type #{`mod`.class} (expected Module)"};
         }
 
+        if (mod.$$is_refinement) {
+          #{::Kernel.raise ::TypeError, 'Cannot prepend refinement'}
+        }
+
         #{`mod`.prepend_features self};
         #{`mod`.prepended self};
       }
@@ -1046,7 +1055,26 @@ class ::Module
 end
 
 class ::Refinement < ::Module
-  attr_reader :refined_class
+  %x{
+    // The marker the include/prepend/extend guards read. CRuby also removed the
+    // Refinement#include and Refinement#prepend entry points entirely, so they
+    // answer a TypeError naming the removal rather than reaching Module.
+    self.$$prototype.$$is_refinement = true;
+  }
+
+  # CRuby 3.4 renamed Refinement#refined_class to #target and removed the old
+  # name; the value still rides on the internal property.
+  def target
+    `self.refined_class === undefined ? nil : self.refined_class`
+  end
+
+  def include(*args)
+    ::Kernel.raise ::TypeError, 'Refinement#include has been removed'
+  end
+
+  def prepend(*args)
+    ::Kernel.raise ::TypeError, 'Refinement#prepend has been removed'
+  end
 
   def inspect
     if @refinement_module
