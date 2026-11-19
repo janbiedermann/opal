@@ -267,16 +267,12 @@
 
   def replace(hash)
     # Replaces the entire content of the environment variables with the name/value
-    # pairs in the given hash; returns ENV
+    # pairs in the given Hash; returns ENV. CRuby sets the pairs left to right -
+    # an error partway leaves what it already applied and clears nothing else -
+    # and drops the names the Hash does not carry only once every pair is set.
     hash = `$coerce_to_or_raise(#{hash}, Opal.Hash, "to_hash")`
-    orig = to_hash
-    clear
-    begin
-      hash.each { |k, v| self[k] = v }
-    rescue => e
-      replace orig
-      raise e
-    end
+    hash.each { |k, v| self[k] = v }
+    keys.each { |k| delete k unless hash.key?(k) }
     self
   end
 
