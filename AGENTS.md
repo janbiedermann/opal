@@ -2246,6 +2246,35 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    'w')` EINVAL deaths are order-dependent fd reuse (an earlier spec's pipe
    transiently holds fd 123 read-only, so io_open's mode check refuses it):
    random seeds hit it, pinned seeds green on rerun.
+ - The block-autosplat-with-keywords family (closed full106, 12 filter
+   lines + 2 unfiltered names): CRuby's rule is that a block/lambda with
+   keyword parameters NEVER autosplats a yielded Array, a positional
+   tail Hash NEVER becomes keywords, and the positional arity counts
+   POSITIONAL slots only. The compiler stamps `$$expand_pos` (positional
+   slot count) in the iter's blockopts — yield1_expanding/yieldX must
+   expand on that, not JS `length` (kwargs slots inflate `length`);
+   `yield k: 1` kwmarks its trailing KeywordHashNode with `$$is_kwargs`,
+   and that kwmark belongs in callArguments/yield.mjs — a `yield`
+   compiles through callArguments, NOT expandArguments. Blocks use the
+   flag-aware soft helpers `extract_kwargs_soft`/`ensure_kwargs_soft`
+   (opal/runtime/hash.rb): a positional Hash landing in a kwargs slot is
+   IGNORED, never CRuby's "expected kwargs" raise; required block kwargs
+   raise through `OpalCheckRequiredKwargs` with CRuby's one-error naming
+   ALL missing in def order ("missing keywords: :b, :c"). The old HARD
+   `$ensure_kwargs` raise had been MASKING positional arity errors
+   (`lambda { |**| }.(1)` must ArgumentError and answered it only by
+   accident), so arity must come first: maxArity = args+optargs+postargs
+   and the tail Hash leaves `$arity` under a FLAG ASYMMETRY —
+   lambdas/blocks subtract it only when flagged `$$is_kwargs` (CRuby
+   rejects a positional tail Hash for them), plain DEFS subtract any Hash
+   tail (`$$is_hash`) because corelib's own JS bridges call e.g.
+   `File.new(path, mode, perm, opts)` with their **opts Hash
+   positionally — keying defs on `$$is_kwargs` turned those bridges into
+   "wrong number of arguments (given 4, expected -2)" and took down all
+   14 END_spec examples (a -2 expected in that message is a legal
+   arity-with-kwargs encoding, not a bug). spec/opal/core/block_kwargs_spec.rb
+   pins the semantics; "empty kwargs treated as if not passed" stays
+   filtered (the kwsplat-empty-tail gap).
  - The class-definition TypeError family (closed full101, 5 names): the
    compiler stamps every class/module/constant write with a file-level temp
    `$lf$` (base.mjs `fileLocVar`, one string literal per file — per-site
