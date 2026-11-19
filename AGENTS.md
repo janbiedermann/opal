@@ -2211,6 +2211,21 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   defined" — it must be `tmp.call(recvValueTmp)`. That accident kept the
   protected-method spec passing; its true answer is the visibility gap
   (no model), filtered like the private line.
+ - The for-expression scope family (closed full105): the for-rewriter's
+   LocalVariableAssigns walk must stop at BLOCK_SCOPES = BlockNode AND
+   LambdaNode (`-> { }` parses as a LambdaNode in Prism 1.9 - stopping at
+   BlockNode alone leaves the lambda names leaking) - CRuby for-leaks
+   chain through nested for bodies only; blocks start new scopes. And the
+   eval bridge: usingEval() must NOT gate on scope.isTop() - a bare name
+   that is a caller local resolves at ANY depth of the eval'd program
+   (eval closes over the caller frame; the for rewrite puts the body in
+   an each-block, which is how `for ofor&.target in m` inside eval died);
+   isVariableLike (no receiver/args/block) is what keeps Process.pid-style
+   sends. Probe eval'd shapes by compiling directly:
+   new Compiler(src, { eval: true, scope_variables: [...] }).compile() -
+   both options are needed (isEval gates the scope_variables wiring), and
+   bare names in the output are JS-closure reads, exactly how the bridge
+   works at run time.
  - The keyword-argument family (**nil + nil-splat, closed full103): Opal's
    call convention delivers trailing kwargs as a plain positional Hash, so a
    `**nil` def could not tell `m(a: 1)` from `m({a: 1})` — the fix flags the
