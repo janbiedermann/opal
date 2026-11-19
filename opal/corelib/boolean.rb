@@ -58,6 +58,21 @@ class ::Boolean < `Boolean`
     `(self == true) ? (other === false || other === nil) : (other !== false && other !== nil)`
   end
 
+  # CRuby's FalseClass#^ is defined from the SAME C function false_or as
+  # FalseClass#| (TrueClass#^ is the separate true_xor), and the alias pin
+  # false.method(:^) == false.method(:|) pins that identity. Primitive
+  # Method lookups resolve slots off Boolean.prototype - Opal's
+  # TrueClass/FalseClass branches aren't on a boolean primitive's JS
+  # chain - so the closest Opal can model is the one receiver-aware body
+  # above (whose false case already answers |'s semantics) stamped as an
+  # alias of | the way Opal.alias records one. UnboundMethod/Method#==
+  # resolve through $$alias_of; dispatch never unwraps, so the semantics
+  # stay per-receiver.
+  %x{
+    var boolean_proto = self.$$prototype;
+    boolean_proto['$^'].$$alias_of = boolean_proto['$|'];
+  }
+
   def ==(other)
     `(self == true) === other.valueOf()`
   end

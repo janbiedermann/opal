@@ -1,9 +1,20 @@
 # backtick_javascript: true
 # use_strict: true
 # opal_runtime_mode: true
-# helpers: raise, prop, Object, BasicObject, Class, Module, set_proto, allocate_class, const_get_name, const_set, has_own, ancestors, jsid, invoke_tracers_for_class, type_error
+# helpers: raise, prop, Object, BasicObject, Class, Module, set_proto, allocate_class, const_get_name, const_set, has_own, ancestors, jsid, invoke_tracers_for_class, type_error, const_loc_key
 
 module ::Opal
+  %x{
+    // CRuby names a non-Class superclass by its Ruby class for the
+    // "superclass must be an instance of Class (given an instance of X)"
+    // TypeError.
+    function $superclass_label(superclass) {
+      return (superclass.$$class && superclass.$$class.$$name) ||
+        (superclass.constructor && superclass.constructor.name) ||
+        typeof(superclass);
+    }
+  }
+
   def self.find_existing_class(scope, name)
     %x{
       // Try to find the class in the current scope
@@ -13,7 +24,11 @@ module ::Opal
       if (klass) {
         // Make sure the existing constant is a class, or raise error
         if (!klass.$$is_class) {
-          $raise(Opal.TypeError, name + " is not a class");
+          // CRuby appends the previous definition's site when it is known
+          var msg = name + " is not a class";
+          var loc = Opal.const_locations[$const_loc_key(scope, name)];
+          if (loc) msg += "\n" + loc[0] + ":" + loc[1] + ": previous definition of " + name + " was here";
+          $raise(Opal.TypeError, msg);
         }
 
         return klass;
@@ -29,7 +44,7 @@ module ::Opal
     }
   end
 
-  def self.klass(scope, superclass, name)
+  def self.klass(scope, superclass, name, loc)
     %x{
       var bridged;
 
@@ -37,8 +52,15 @@ module ::Opal
         // Global scope
         scope = $Object;
       } else if (!scope.$$is_class && !scope.$$is_module) {
-        // Scope is an object, use its class
-        scope = scope.$$class;
+        // CRuby refuses a constant path whose base is not a class/module
+        // (a plain object is not a cref; the old code silently re-scoped to
+        // its class, which CRuby never does)
+        $raise(Opal.TypeError, Opal.$inspect(scope) + " is not a class/module");
+      }
+
+      // CRuby refuses a metaclass as a superclass
+      if (superclass != null && superclass.$$is_class && superclass.$$is_singleton) {
+        $raise(Opal.TypeError, "can't make subclass of singleton class");
       }
 
       // If the superclass is not an Opal-generated class then we're bridging a native JS class
@@ -49,10 +71,7 @@ module ::Opal
           bridged = superclass;
           superclass = $Object;
         } else {
-          $raise(Opal.TypeError, "superclass must be a Class (" + (
-            (superclass.constructor && (superclass.constructor.name || superclass.constructor.$$name)) ||
-            typeof(superclass)
-          ) + " given)");
+          $raise(Opal.TypeError, "superclass must be an instance of Class (given an instance of " + $superclass_label(superclass) + ")");
         }
       }
 
@@ -74,7 +93,7 @@ module ::Opal
 
         // Create the class object (instance of Class)
         klass = $allocate_class(name, superclass);
-        $const_set(scope, name, klass);
+        $const_set(scope, name, klass, loc == null ? null : loc[0], loc == null ? null : loc[1]);
 
         // Call .inherited() hook with new class on the superclass
         if (superclass.$inherited) {
@@ -219,9 +238,9 @@ module ::Opal
   # updated `$nesting` array. The return value of the callback becomes the
   # value of the class expression; when no callback is given the expression
   # evaluates to `nil` (to match Ruby semantics for `class X; end`).
-  def self.klass_def(scope, superclass, name, body, parent_nesting)
+  def self.klass_def(scope, superclass, name, body, parent_nesting, file, line)
     %x{
-      var klass = Opal.klass(scope, superclass, name);
+      var klass = Opal.klass(scope, superclass, name, file == null ? null : [file, line]);
 
       if (body != null) {
         var ret;

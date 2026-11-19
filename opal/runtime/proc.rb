@@ -24,11 +24,16 @@ module ::Opal
           has_trailing_comma = block.$$has_trailing_comma_in_args,
           is_returning_lambda = block.$$is_lambda && block.$$ret;
 
-      if (block.length > 1 || ((has_mlhs || has_trailing_comma) && block.length === 1)) {
+      // Keyword parameters do not count toward the positional arity that
+      // decides the expansion (see the $$expand_pos blockopt): the JS
+      // formal count includes the kwargs slot and the deferred-arg dummies.
+      var plen = block.$$expand_pos === undefined ? block.length : block.$$expand_pos;
+
+      if (plen > 1 || ((has_mlhs || has_trailing_comma) && plen === 1)) {
         arg = Opal.to_ary(arg);
       }
 
-      if ((block.length > 1 || (has_trailing_comma && block.length === 1)) && arg.$$is_array) {
+      if ((plen > 1 || (has_trailing_comma && plen === 1)) && arg.$$is_array) {
         if (is_returning_lambda) {
           return call_lambda(block.apply.bind(block, null), arg, block.$$ret);
         }
@@ -126,7 +131,11 @@ module ::Opal
         $raise(Opal.LocalJumpError, "no block given");
       }
 
-      if (block.length > 1 && args.length === 1) {
+      // Keyword parameters do not count toward the positional expansion
+      // arity (see the $$expand_pos blockopt).
+      var plen = block.$$expand_pos === undefined ? block.length : block.$$expand_pos;
+
+      if (plen > 1 && args.length === 1) {
         if (args[0].$$is_array) {
           args = args[0];
         }

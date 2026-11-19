@@ -7,7 +7,7 @@ class ::Class
   def self.new(superclass = Object, &block)
     %x{
       if (!superclass.$$is_class) {
-        throw Opal.TypeError.$new("superclass must be a Class");
+        throw Opal.TypeError.$new("superclass must be an instance of Class (given an instance of " + (superclass.$$class && superclass.$$class.$$name || typeof superclass) + ")");
       }
 
       var klass = Opal.allocate_class(nil, superclass);

@@ -1037,4 +1037,17 @@ class ::Float < ::Numeric
   self::RADIX    = 2
 
   self::EPSILON = `Number.EPSILON || 2.2204460492503130808472633361816E-16`
+
+  # CRuby's Init_float defines each of these pairs from ONE C function, so
+  # the UnboundMethod alias pins hold: real aliases (wrappers sharing the
+  # source body through $$alias_of), not lookalike defs. to_i has no slot
+  # reachable from Float's prototype chain (it lives on the bridged native
+  # Number prototype), so Float carries it and aliases to_int to it.
+  alias === ==
+  alias inspect to_s
+  alias quo fdiv
+  def to_i
+    `self < 0 ? Math.ceil(self) : Math.floor(self)`
+  end
+  alias to_int to_i
 end
