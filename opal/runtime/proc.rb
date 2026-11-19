@@ -59,6 +59,33 @@ module ::Opal
     }
   end
 
+  # The &obj block-pass conversion (the compiler emits this helper for it,
+  # passing the receiver and the result of its to_proc send - which keeps
+  # the compiler's normal dispatch so refinements reach it): CRuby takes
+  # the conversion when it produces a Proc, and raises "no implicit
+  # conversion of X into Proc" when the object has no to_proc and "can't
+  # convert X into Proc (X#to_proc gives Y)" when it answers something
+  # else. nil passes through: `f(&nil)` means no block.
+  def self.to_proc_check(value, converted)
+    %x{
+      if (converted == null || converted === nil) return nil;
+      if (typeof converted === "function" || converted.$$is_proc || converted.$$is_lambda) return converted;
+      var cls = function (obj) {
+        // Opal has no Integer/Float class names to print (both are the
+        // bridged Number), so those answer their own names by shape.
+        if (obj.$$is_number) return Number.isInteger(obj) ? "Integer" : "Float";
+        return String(obj.$$class.$to_s());
+      };
+      // Opal's Kernel#to_proc answers self - a conversion that just returns
+      // the receiver is CRuby's "the object has no to_proc at all".
+      if (converted === value) {
+        Opal.$raise(Opal.TypeError, "no implicit conversion of " + cls(value) + " into Proc");
+      }
+      Opal.$raise(Opal.TypeError, "can't convert " + cls(value) + " into Proc (" +
+        cls(value) + "#to_proc gives " + cls(converted) + ")");
+    }
+  end
+
   # The lambda(&obj) conversion shape (the compiler emits this helper for
   # that syntax alone - a literal block keeps the Kernel#lambda method
   # path). CRuby 3.x+ answers the very proc when the conversion lands on a
