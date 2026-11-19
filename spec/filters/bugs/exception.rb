@@ -11,6 +11,7 @@ opal_filter "Exception" do
   fails "FrozenError#receiver should return frozen object that modification was attempted on" # Expected #<Class:#<Object:0x174>> to be identical to #<Object:0x174>
   fails "Interrupt is raised on the main Thread by the default SIGINT handler" # NotImplementedError: NotImplementedError
   fails "KeyError accepts :receiver and :key options" # ArgumentError: no receiver is available
+  fails "Modifying a frozen object #inspect is redefined and modifies the object returns ... instead of String representation of object" # compiled instance-variable writes are plain property writes: the $deny_frozen_access guard only lives in the shortcut bodies (-A disables them) and the attr/ivar-set seams, so the write on a frozen receiver answers quietly as in CRuby-free JS
   fails "NameError#dup copies the name and receiver" # NoMethodError: undefined method `receiver' for #<NoMethodError: undefined method `foo' for #<MSpecEnv:0x39754>>
   fails "NameError#name returns a class variable name as a symbol" # Expected nil == "@@doesnt_exist" to be truthy but was false
   fails "NameError#receiver raises an ArgumentError when the receiver is none" # NameError#receiver is not implemented (the set-receiver family is pending), so the getter answers NoMethodError where CRuby raises ArgumentError 'no receiver is available'

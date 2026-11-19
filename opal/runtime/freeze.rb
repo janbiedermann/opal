@@ -1,7 +1,7 @@
 # backtick_javascript: true
 # use_strict: true
 # opal_runtime_mode: true
-# helpers: prop, raise, uid, return_val
+# helpers: prop, raise, uid, return_val, pop_exception
 
 module ::Opal
   # Support for #freeze
@@ -74,8 +74,20 @@ module ::Opal
       // write to one dies with a bare JS TypeError ("Cannot create property...")
       // that escapes every Ruby rescue.
       if (obj.$$frozen || typeof obj === 'boolean' || typeof obj === 'number') {
-        var $cls = typeof obj === 'number' ? (Number.isInteger(obj) ? 'Integer' : 'Float') : (obj.$class());
-        var $val = obj === Opal.nil ? 'nil' : obj;
+        var $cls = typeof obj === 'number' ? (Number.isInteger(obj) ? 'Integer' : 'Float') : obj.$class();
+        // CRuby names the class and renders the receiver with #inspect; when
+        // that raises or answers a non-String it writes "..." instead (the
+        // redefined-inspect spec pins this).
+        var $val;
+        try {
+          var $inspected = obj.$inspect();
+          $val = (typeof $inspected === 'string' || ($inspected && $inspected.$$is_string))
+            ? String($inspected)
+            : '...';
+        } catch ($err) {
+          $pop_exception($err);
+          $val = '...';
+        }
         $raise(Opal.FrozenError, "can't modify frozen " + $cls + ": " + $val, new Map([["receiver", obj]]));
       }
     }

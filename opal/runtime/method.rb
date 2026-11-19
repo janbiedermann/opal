@@ -110,6 +110,15 @@ module ::Opal
       if (obj.$$is_string || obj.$$is_number) {
         $raise(Opal.TypeError, "can't define singleton");
       }
+      // CRuby refuses with a FrozenError naming the receiver itself, before
+      // the (sealed, and here frozen) singleton class is ever written to -
+      // but nil/true/false are allowed special cases (CRuby answers
+      // def nil.foo the method, FrozenError only for ordinary frozen
+      // objects; numbers and symbols fall to "can't define singleton"
+      // above).
+      if (obj.$$frozen && obj !== nil && obj !== true && obj !== false) {
+        $deny_frozen_access(obj);
+      }
       return Opal.defn(Opal.get_singleton_class(obj), jsid, body);
     }
   end
