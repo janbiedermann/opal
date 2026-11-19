@@ -259,9 +259,85 @@ class ::Number < ::Numeric
         }
       }
       else {
+        // An infinite self compares through the other's #infinite? before any
+        // coercion: (Infinity <=> obj_with_infinite_1) is 0 in CRuby.
+        if (!isFinite(self) && !isNaN(self) &&
+            other['$respond_to?'] && other['$respond_to?']('infinite?')) {
+          var inf = other['$infinite?']();
+          var sign = self > 0 ? 1 : -1;
+          if (inf === 1 || inf === -1) {
+            if (inf === sign) {
+              return 0;
+            }
+            return inf === 1 ? -1 : 1;
+          }
+          return sign;
+        }
         return #{__coerced__ :<=>, `other`};
       }
     }
+
+    // CRuby rounds the SHORTEST round-trip decimal of the double, not the
+    // binary value: 5.55.round(1) is a decimal tie and answers 5.6 even
+    // though the exact binary value is 5.5499998...; 767573.187585 is a tie
+    // for half: :down too. So the digits of String(value) are cut at the
+    // requested precision and the tail compared with 5000...; the mode picks
+    // the side of a tie (0 up = away from zero, 1 down, 2 even).
+    var round_decimal = function(value, ndigits, mode) {
+      var neg = value < 0;
+      var s = String(neg ? -value : value);
+      var eidx = s.indexOf('e'), mant = s, exp10 = 0;
+      if (eidx >= 0) {
+        mant = s.slice(0, eidx);
+        exp10 = parseInt(s.slice(eidx + 1), 10);
+      }
+      var dot = mant.indexOf('.');
+      var digits = mant.replace('.', '');
+      var dot_pos = (dot < 0 ? mant.length : dot) + exp10;
+      var cut = dot_pos + ndigits;
+
+      if (cut >= digits.length) {
+        // exact at the requested precision
+        return value;
+      }
+
+      var kept, tail;
+      if (cut > 0) {
+        kept = digits.slice(0, cut);
+        tail = digits.slice(cut);
+      } else {
+        kept = '';
+        tail = '0'.repeat(-cut) + digits;
+      }
+
+      var cmp = 0;
+      for (var i = 0; i < tail.length; i++) {
+        var d = tail.charCodeAt(i) - 48, h = i === 0 ? 5 : 0;
+        if (d !== h) {
+          cmp = d > h ? 1 : -1;
+          break;
+        }
+      }
+
+      var away = cmp > 0;
+      if (cmp === 0) {
+        if (mode === 1) {
+          away = false;
+        } else if (mode === 2) {
+          var last = kept.length ? kept.charCodeAt(kept.length - 1) - 48 : 0;
+          away = last % 2 === 1;
+        } else {
+          away = true;
+        }
+      }
+
+      var k = kept === '' ? 0n : BigInt(kept);
+      if (away) {
+        k += 1n;
+      }
+      var res = parseFloat(k.toString() + 'e' + (dot_pos - cut));
+      return neg ? -res : res;
+    };
   }
 
   def <=>(other)
@@ -438,8 +514,16 @@ class ::Number < ::Numeric
         return f;
       }
 
-      var factor = Math.pow(10, ndigits),
-          result = Math.ceil(f * factor) / factor;
+      var result;
+      if (ndigits >= 0) {
+        var factor = Math.pow(10, ndigits);
+        result = Math.ceil(f * factor) / factor;
+      } else {
+        // Divide by a positive power: Math.pow(10, -20) is not exact and
+        // 1 / it answers 99999999999999980000 instead of 10**20.
+        var scale = Math.pow(10, -ndigits);
+        result = Math.ceil(f / scale) * scale;
+      }
 
       if (f % 1 === 0) {
         result = Math.round(result);
@@ -506,8 +590,14 @@ class ::Number < ::Numeric
         return f;
       }
 
-      var factor = Math.pow(10, ndigits),
-          result = Math.floor(f * factor) / factor;
+      var result;
+      if (ndigits >= 0) {
+        var factor = Math.pow(10, ndigits);
+        result = Math.floor(f * factor) / factor;
+      } else {
+        var scale = Math.pow(10, -ndigits);
+        result = Math.floor(f / scale) * scale;
+      }
 
       if (f % 1 === 0) {
         result = Math.round(result);
@@ -676,7 +766,7 @@ class ::Number < ::Numeric
     self - y * (self / y).truncate
   end
 
-  def round(ndigits = undefined)
+  def round(ndigits = undefined, half: nil)
     if ::Integer === self
       if `ndigits == null`
         return self
@@ -696,18 +786,9 @@ class ::Number < ::Numeric
         return self
       end
 
-      ndigits = `-ndigits`
+      mode = __round_mode__(half)
 
-      %x{
-        if (0.415241 * ndigits - 0.125 > #{size}) {
-          return 0;
-        }
-
-        var f = Math.pow(10, ndigits),
-            x = Math.floor((Math.abs(self) + f / 2) / f) * f;
-
-        return self < 0 ? -x : x;
-      }
+      `round_decimal(self, ndigits, mode)`
     else
       if nan? && `ndigits == null`
         ::Kernel.raise ::FloatDomainError, 'NaN'
@@ -721,24 +802,25 @@ class ::Number < ::Numeric
         elsif infinite?
           ::Kernel.raise ::FloatDomainError, 'Infinity'
         end
-      elsif ndigits == 0
-        return `Math.round(self)`
       elsif nan? || infinite?
         return self
       end
 
-      _, exp = ::Math.frexp(self)
+      mode = __round_mode__(half)
 
-      if ndigits >= (::Float::DIG + 2) - (exp > 0 ? exp / 4 : exp / 3 - 1)
-        return self
-      end
-
-      if ndigits < 0 - (exp > 0 ? exp / 3 + 1 : exp / 4)
-        return 0
-      end
-
-      `Math.round(self * Math.pow(10, ndigits)) / Math.pow(10, ndigits)`
+      `round_decimal(self, ndigits, mode)`
     end
+  end
+
+  # The half: mode, as the numeric code round_decimal reads. CRuby 4 knows
+  # only :up (the default), :down and :even - the 3.x :half_* spellings are
+  # gone. An Integer that needs no rounding never reaches this, matching
+  # CRuby answering 25.round(half: :nonsense) == 25.
+  def __round_mode__(half)
+    return 0 if half.nil? || half == 'up'
+    return 1 if half == 'down'
+    return 2 if half == 'even'
+    ::Kernel.raise ::ArgumentError, "invalid rounding mode: #{half}"
   end
 
   def times(&block)
@@ -796,8 +878,14 @@ class ::Number < ::Numeric
         return f;
       }
 
-      var factor = Math.pow(10, ndigits),
-          result = parseInt(f * factor, 10) / factor;
+      var result;
+      if (ndigits >= 0) {
+        var factor = Math.pow(10, ndigits);
+        result = parseInt(f * factor, 10) / factor;
+      } else {
+        var scale = Math.pow(10, -ndigits);
+        result = parseInt(f / scale, 10) * scale;
+      }
 
       if (f % 1 === 0) {
         result = Math.round(result);
