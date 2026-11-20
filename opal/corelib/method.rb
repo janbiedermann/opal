@@ -68,7 +68,10 @@ class ::Method
   end
 
   def parameters
-    `#{@method}.$$parameters`
+    # the $$parameters metadata only lives under -A (def.mjs gates it); an
+    # exe/stdlib consumer compiled without -A gets CRuby's empty-list shape
+    # rather than a dying undefined (stdlib/fileutils' OPT_TABLE walk)
+    `#{@method}.$$parameters || []`
   end
 
   def source_location
@@ -200,7 +203,7 @@ class ::UnboundMethod
   end
 
   def parameters
-    `#{@method}.$$parameters`
+    `#{@method}.$$parameters || []`
   end
 
   def source_location

@@ -14,8 +14,6 @@ opal_filter "Encoding" do
   fails "Encoding.compatible? Symbol, Symbol returns the first's Encoding if it is not ASCII only" # Expected #<Encoding:ASCII-8BIT> to be computed by Encoding.compatible? from "ÿ", "abc" (computed nil instead)
   fails "Encoding.find raises a TypeError if passed a Symbol" # Expected TypeError but no exception was raised (#<Encoding:UTF-8> was returned)
   fails "Encoding.list includes CESU-8 encoding" # NameError: uninitialized constant Encoding::CESU_8
-  fails "Encoding.locale_charmap returns a String" # Expected nil (NilClass) to be an instance of String
-  fails "Encoding.locale_charmap returns a value based on the LC_ALL environment variable" # NotImplementedError: NotImplementedError
   fails "Hash literal does not change encoding of literal string keys during creation" # Expected #<Encoding:UTF-8> == #<Encoding:ASCII-8BIT> to be truthy but was false
   fails "Integer#to_s bignum returns a String in US-ASCII encoding when Encoding.default_internal is nil" # NoMethodError: undefined method `default_internal' for Encoding
   fails "Integer#to_s bignum returns a String in US-ASCII encoding when Encoding.default_internal is not nil" # NoMethodError: undefined method `default_internal' for Encoding

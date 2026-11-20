@@ -139,6 +139,13 @@ class ::Encoding
     def find(name)
       return name if name.is_a?(::Encoding)
       name = `$coerce_to_or_raise(name, Opal.String, "to_str")`
+      # A name spelled in an ASCII-incompatible encoding (UTF-16, for one)
+      # can never name an encoding: CRuby refuses it before the lookup.
+      # $encoding(), not the .encoding property: find runs during core boot.
+      enc = `name.$encoding()`
+      if `enc != null && enc !== nil` && !enc.ascii_compatible?
+        raise ::ArgumentError, 'invalid encoding name (non ASCII)'
+      end
       return default_external if %w[external filesystem locale].include?(name)
       return default_internal if name == 'internal'
       `Opal.find_encoding(name)`
@@ -161,7 +168,34 @@ class ::Encoding
     end
 
     def locale_charmap
-      nil
+      # CRuby answers nl_langinfo(CODESET) for the locale captured when the
+      # process booted: later assignments to ENV['LC_ALL'] do not move it,
+      # so the value is read once. The codeset spelled in the
+      # LC_ALL/LC_CTYPE/LANG chain, "ANSI_X3.4-1968" for C/POSIX (glibc's
+      # spelling), and C's charmap when no locale env names one at all.
+      %x{
+        if (Opal.locale_charmap !== undefined) return Opal.locale_charmap;
+        var env = (typeof process !== 'undefined' && process.env) || {};
+        var loc = env['LC_ALL'] || env['LC_CTYPE'] || env['LANG'];
+        var charmap;
+        if (loc === undefined || loc === '' || loc === 'C' || loc === 'POSIX') {
+          charmap = 'ANSI_X3.4-1968';
+        } else {
+          var dot = loc.indexOf('.');
+          if (dot >= 0) {
+            var codeset = loc.slice(dot + 1);
+            var at = codeset.indexOf('@');
+            if (at >= 0) codeset = codeset.slice(0, at);
+            // glibc's nl_langinfo normalizes the spelling (C.utf8 -> UTF-8)
+            if (/^utf-?8$/i.test(codeset)) codeset = 'UTF-8';
+            charmap = codeset;
+          } else {
+            charmap = 'ANSI_X3.4-1968';
+          }
+        }
+        Opal.locale_charmap = charmap;
+        return charmap;
+      }
     end
 
     def name_list
@@ -191,6 +225,8 @@ class ::Encoding
   alias to_s name
 
   def inspect
+    # CRuby 3.4+ prints the legacy alias first for the binary encoding.
+    return '#<Encoding:BINARY (ASCII-8BIT)>' if @name == 'ASCII-8BIT' && !@dummy
     "#<Encoding:#{@name}#{' (dummy)' if @dummy}>"
   end
 

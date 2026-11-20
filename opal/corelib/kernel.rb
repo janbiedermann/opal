@@ -1395,6 +1395,11 @@ module ::Kernel
         else if (!body.$$stub) return true;
       }
 
+      if (typeof(self['$respond_to_missing?']) !== 'function' ||
+          self['$respond_to_missing?'].$$stub) {
+        // The hook itself is undefined: CRuby answers false without sending.
+        return false;
+      }
       if (self['$respond_to_missing?'].$$pristine === true) {
         return false;
       } else {

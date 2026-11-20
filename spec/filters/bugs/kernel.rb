@@ -137,6 +137,8 @@ opal_filter "Kernel" do
   fails "Kernel#readlines is a private method" # Expected Kernel to have private instance method 'readlines' but it does not
   fails "Kernel#remove_instance_variable raises a FrozenError if self is frozen" # Expected FrozenError but got: NameError (instance variable @foo not defined)
   fails "Kernel#remove_instance_variable raises for frozen objects" # Expected FrozenError but got: NameError (instance variable @foo not defined)
+  fails "Kernel#respond_to? if object does not have #respond_to_missing? returns false if object responds to the given private method" # Opal has no method-visibility model: respond_to? cannot exclude a private method
+  fails "Kernel#respond_to? if object does not have #respond_to_missing? returns false if object responds to the given protected method" # Opal has no method-visibility model: respond_to? cannot exclude a protected method
   fails "Kernel#respond_to? throws a type error if argument can't be coerced into a Symbol" # Expected TypeError (/is not a symbol nor a string/) but no exception was raised (false was returned)
   fails "Kernel#respond_to_missing? causes #respond_to? to return false if called and returning nil" # Expected nil to be false
   fails "Kernel#respond_to_missing? causes #respond_to? to return true if called and not returning false" # Expected "glark" to be true

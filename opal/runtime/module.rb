@@ -50,11 +50,24 @@ module ::Opal
 
       if (body != null) {
         var ret;
-        if (body.length == 1) {
-          ret = body(module);
+        // body-scope visibility state, as in class bodies (klass_def)
+        var vis_p = module.$$private_toggle, vis_r = module.$$protected_toggle,
+            vis_m = module.$$module_function;
+        module.$$private_toggle = false;
+        module.$$protected_toggle = false;
+        module.$$module_function = false;
+        try {
+          if (body.length == 1) {
+            ret = body(module);
+          }
+          else {
+            ret = body(module, [module, ...parent_nesting]);
+          }
         }
-        else {
-          ret = body(module, [module, ...parent_nesting]);
+        finally {
+          module.$$private_toggle = vis_p;
+          module.$$protected_toggle = vis_r;
+          module.$$module_function = vis_m;
         }
 
         if (Opal.trace_end) {

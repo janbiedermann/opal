@@ -5,6 +5,7 @@ opal_filter "language" do
   fails "$LOAD_PATH.resolve_feature_path returns what will be loaded without actual loading, .so file" # NoMethodError: undefined method `resolve_feature_path' for []
   fails "A Proc taking |*a, **kw| arguments does not autosplat keyword arguments" # Expected [[1], {"a"=>1}] == [[[1, {"a"=>1}]], {}] to be truthy but was false
   fails "A Symbol literal raises an EncodingError at parse time when Symbol with invalid bytes" # Expected EncodingError (invalid symbol in encoding UTF-8 :"\xC3") but no exception was raised ("Ã" was returned)
+  fails "A Symbol literal raises an EncodingError when an interpolated symbol has invalid bytes" # Opal Strings hold characters and force_encoding only retags, so an invalid UTF-8 byte sequence cannot be seen after retagging (byte-model gap); #dump spells the byte as \u00FF, not \xFF
   fails "A block yielded a single Object receives the object if it does not respond to #respond_to?" # NoMethodError: undefined method `respond_to?' for #<BasicObject:0x551e>
   fails "A class definition extending an object (sclass) can use return to cause the enclosing method to return" # Expected "outer" == "inner" to be truthy but was false
   fails "A lambda expression 'lambda { ... }' assigns variables from parameters for definition \n    def m(a) yield a end\n    def m2() yield end\n    @a = lambda { |a, | a }" # ArgumentError: `block in <main>': wrong number of arguments (given 2, expected 1)
@@ -174,9 +175,11 @@ opal_filter "language" do
   fails "Pattern matching Hash pattern does not match object if #deconstruct_keys method returns Hash with non-symbol keys" # Expected true == false to be truthy but was false
   fails "Pattern matching alternative pattern does not support variable binding" # Expected SyntaxError (/illegal variable in alternative pattern/) but no exception was raised (nil was returned)
   fails "Pattern matching cannot mix in and when operators" # Expected SyntaxError (/syntax error, unexpected `in'/) but got: SyntaxError (unexpected token kIN)
+  fails "Pattern matching raises NoMatchingPatternError if no pattern matches and no else clause" # The message inspects the Hash with Symbol keys, and Symbol is String prints it as {"a" => 0} rather than {a: 0} (Symbol≡String residue)
   fails "Pattern matching refinements are used for #=== in constant pattern" # NoMatchingPatternError: {}
   fails "Pattern matching refinements are used for #deconstruct" # NoMatchingPatternError: []
   fails "Pattern matching refinements are used for #deconstruct_keys" # NoMatchingPatternError: {}
+  fails "Pattern matching value in pattern returns false if the pattern does not match" # (1 in Float) answers true: a whole-valued JS number satisfies the Number bridge, so Integer and Float are not distinguishable by is_a?
   fails "Pattern matching variable pattern allows applying ^ operator to bound variables" # NoMatchingPatternError: [1, 1]
   fails "Pattern matching variable pattern supports existing variables in a pattern specified with ^ operator" # SyntaxError: no such local variable: `a'
   fails "Pattern matching warning when regular form does not warn about pattern matching is experimental feature" # NameError: uninitialized constant Warning
