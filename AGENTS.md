@@ -2400,6 +2400,33 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (1.0 IS 1 as a JS number). BigMath.log rides the atanh series with
   square-root argument reduction under a raised DECIMAL_PLACES config
   (v2.1.4 has no ln; div honors it globally).
+- Module visibility reporting (the module_function family): `Opal.defn`
+  reads body-scope state on the defining module (`$$private_toggle`,
+  `$$protected_toggle`, `$$module_function`) and marks names into per-module
+  `$$private_names`/`$$protected_names` (own lists, `Object.hasOwn`);
+  `initialize` is implicitly private; an alias under the module_function
+  state gets the private instance copy but NO module copy. The state is
+  body-scope: `klass_def`/`module_def` (runtime class.rb/module.rb) and
+  corelib `module_eval`/`module_exec` save/reset/restore it around the body.
+  The trap that cost a cycle: a static `module_eval "def x"` never reaches
+  the corelib method at all — the compiler's `call_specials.mjs` inline
+  special form compiles `$compile` + JS eval — so the wrappers live THERE
+  too: eval saves/restores the toggles WITHOUT reset (CRuby's visibility is
+  per-frame: set-before reaches the eval'd def, set-inside never escapes),
+  module_eval/class_eval reset+restore. `Module#private/#public/#protected`
+  mark on the OWNING entry via `visibility_owner` — an ancestor walk that
+  must test own properties (`$$prototype[id]` reads through the iclass
+  chain and answers the includer, breaking "does not clone method from the
+  ancestor"). `private/protected_instance_methods` hide a name the receiver
+  undefined: Class and Refinement `undef_method` the include hooks
+  (append_features/...), and the stub entry stops `slot_reachable` before
+  Module's entry — same mask keeps `undef module_function` off Class's
+  lists. The ~50 Kernel "is a private method" names stay filtered:
+  respond_to?/dispatch never consult the lists (no enforcement model).
+  Related: `Method/UnboundMethod#parameters` must answer `$$parameters ||
+  []` — the metadata only exists under `-A`, and stdlib/fileutils'
+  OPT_TABLE walk (`instance_method(name).parameters.map!`) crashed every
+  exe bundle boot without the fallback.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
