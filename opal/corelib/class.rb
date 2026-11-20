@@ -126,4 +126,13 @@ class ::Class
   end
 
   alias inspect to_s
+
+  # CRuby removes the module_function entry point from classes entirely
+  # (the direct call answers NoMethodError; only a bind to the Module method
+  # reaches the "must be called for modules" guard). The include/extend/prepend
+  # hooks are undef_method'd the same way: the stub entries hide Module's in
+  # the lists AND answer the direct call as NoMethodError (the hook specs'
+  # "on Class is undefined" examples).
+  undef module_function
+  undef_method :append_features, :extend_object, :prepend_features
 end

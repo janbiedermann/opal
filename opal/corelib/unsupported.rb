@@ -21,16 +21,10 @@ class ::String
 end
 
 class ::Module
-  def public(*methods)
-    %x{
-      if (methods.length === 0) {
-        self.$$module_function = false;
-        return nil;
-      }
-      return (methods.length === 1) ? methods[0] : methods;
-    }
-  end
-
+  # Module#public/#private/#protected got real visibility-list implementations
+  # in corelib/module.rb; the old stubs (public and the private/protected
+  # aliases of it) loaded after and would clobber them. private_class_method
+  # has no enforcement to model, so it stays a name-answerer.
   def private_class_method(*methods)
     `return (methods.length === 1) ? methods[0] : methods`
   end
@@ -42,9 +36,6 @@ class ::Module
     self
   end
 
-  alias nesting public
-  alias private public
-  alias protected public
   alias public_class_method private_class_method
   alias public_instance_method instance_method
   alias public_instance_methods instance_methods
