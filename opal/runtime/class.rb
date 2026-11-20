@@ -244,11 +244,26 @@ module ::Opal
 
       if (body != null) {
         var ret;
-        if (body.length == 1) {
-          ret = body(klass);
+        // CRuby starts every class body with public visibility and leaves the
+        // previous definition's visibility untouched when the body ends - the
+        // visibility toggles are body-scope state, not permanent marks.
+        var vis_p = klass.$$private_toggle, vis_r = klass.$$protected_toggle,
+            vis_m = klass.$$module_function;
+        klass.$$private_toggle = false;
+        klass.$$protected_toggle = false;
+        klass.$$module_function = false;
+        try {
+          if (body.length == 1) {
+            ret = body(klass);
+          }
+          else {
+            ret = body(klass, [klass, ...parent_nesting]);
+          }
         }
-        else {
-          ret = body(klass, [klass, ...parent_nesting]);
+        finally {
+          klass.$$private_toggle = vis_p;
+          klass.$$protected_toggle = vis_r;
+          klass.$$module_function = vis_m;
         }
 
         if (Opal.trace_end) {
