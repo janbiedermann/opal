@@ -32,10 +32,6 @@ class ::Module
   def private_constant(*)
   end
 
-  def deprecate_constant(*)
-    self
-  end
-
   alias public_class_method private_class_method
   alias public_instance_method instance_method
   # public_instance_methods lives in corelib/module.rb: CRuby's answer

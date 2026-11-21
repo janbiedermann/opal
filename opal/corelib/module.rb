@@ -180,6 +180,26 @@ class ::Module
 
     newname = `$coerce_to(newname, #{::String}, 'to_str')`
     oldname = `$coerce_to(oldname, #{::String}, 'to_str')`
+
+    # CRuby's redefinition warning (verbose level): the alias discards an
+    # own method whose ORIGINAL definition name differs from the aliased
+    # method's. The spec pins: `alias_method :bar, :foo` twice over an
+    # alias-of-foo target is silent, and so is repeating it after `foo`
+    # was redefined in place — the original-name identity survives both.
+    # (CRuby compares definition bodies deeper — the prepend case with
+    # two same-named definitions warns there and answers silent here.)
+    if $VERBOSE == true
+      %x{
+        var tid = '$' + newname.valueOf(), sid = '$' + oldname.valueOf();
+        var old_body = Object.hasOwn(self.$$prototype, tid) ? self.$$prototype[tid] : undefined;
+        if (old_body && !old_body.$$stub) {
+          var src_body = self.$$prototype[sid];
+          if ((old_body.$$original_name || newname) !== (src_body && src_body.$$original_name || oldname))
+            #{::Kernel.warn("method redefined; discarding old #{newname}")}
+        }
+      }
+    end
+
     `Opal.alias(self, newname, oldname)`
 
     self
@@ -490,6 +510,31 @@ class ::Module
   end
 
   def public_constant(const_name)
+  end
+
+  def deprecate_constant(*names)
+    `$deny_frozen_access(self)`
+
+    names.each do |name|
+      name = Opal.const_name!(name)
+      if `Opal.CONST_NAME_REGEXP`
+        ::Kernel.raise ::NameError.new("wrong constant name #{name}", name) unless name =~ ::Opal::CONST_NAME_REGEXP
+      end
+
+      # CRuby checks ruby_const_defined: the name must exist (a real
+      # constant or a registered autoload) without running const_missing
+      # or firing the autoload itself
+      unless `Opal.const_defined_no_miss(self, name)`
+        ::Kernel.raise ::NameError.new("undefined constant #{name} for #{self}", name)
+      end
+
+      %x{
+        if (!self.$$deprecated_constants) self.$$deprecated_constants = Object.create(null);
+        self.$$deprecated_constants[name] = true;
+      }
+    end
+
+    self
   end
 
   def define_method(name, method = undefined, &block)
