@@ -51,19 +51,37 @@ class ::Module
       return null;
     }
 
-    function visibility_owner(mod, name) {
-      // CRuby changes visibility on the OWNING entry (no clone into the
-      // child); find that module/class through Ruby's ancestor order. The
-      // own-property test matters: $$prototype[id] would read through the
-      // iclass chain and answer the includer for an inherited method.
-      var id = $jsid(name);
-      var mods = mod.$ancestors();
-      if (mod === Opal.Kernel) mods = mods.concat([Opal.Object]);
-      for (var i = 0; i < mods.length; i++) {
-        var proto = mods[i].$$prototype;
-        if (Object.hasOwn(proto, id) && !proto[id].$$stub) return mods[i];
+    function set_visibility(mod, name, target) {
+      // CRuby's named visibility forms find the name through the lookup
+      // chain, then change it in the nearest table: a name at the table's
+      // OWN definition flips in place; an inherited one is COPIED into the
+      // receiver ("clone") only when the visibility actually changes -
+      // the "does not clone method from the ancestor" pins set the SAME
+      // visibility in a child (a no-op), and the Method fixtures'
+      // `public :abort, :exit` clone onto the fixture class, leaving
+      // Kernel's own lists intact and covering only that class' subtree.
+      var id = $jsid(name), rv = Opal.resolve_visibility(mod, id);
+      if (rv === null) {
+        // Object-side names answer Kernel's entry points too (Object
+        // contains Kernel); CRuby accepts the call but the change is not
+        // observable (probed 4.0.9: Kernel.public of an Object-defined
+        // name changes nothing) - skip instead of raising
+        if (find_own_or_inherited_slot(mod, name) !== null) return;
+        Opal.$raise(Opal.NameError, "undefined method '" + name + "' for " + visibility_name(mod));
       }
-      return null;
+      if (rv[0] !== mod && rv[1] === target) return; // same visibility: no clone
+      if (target === 'private')
+        Opal.mark_private(mod, id);
+      else if (target === 'protected')
+        Opal.mark_protected(mod, id);
+      else if (rv[0] === mod) {
+        // own definition (or own clone): public is the absence of a mark
+        Opal.unmark_private(mod, id);
+        Opal.unmark_protected(mod, id);
+        Opal.unmark_public(mod, id);
+      }
+      else
+        Opal.mark_public(mod, id);
     }
 
     function visibility_names(methods) {
@@ -73,19 +91,6 @@ class ::Module
       return methods;
     }
 
-    function slot_reachable(mod, id) {
-      // the lookup entry a visibility list reports: walk from the receiver's
-      // own prototype and stop at the FIRST own entry - a stub there is an
-      // undef entry that hides the ancestor's method (Class undefs
-      // module_function/append_features/... and they vanish from its lists,
-      // as do the hooks on Refinement)
-      var o = mod.$$prototype;
-      while (o && o !== Object.prototype) {
-        if (Object.hasOwn(o, id)) return !o[id].$$stub;
-        o = Object.getPrototypeOf(o);
-      }
-      return false;
-    }
   }
 
   def self.allocate
@@ -796,7 +801,24 @@ class ::Module
     }
   end
 
-  alias public_method_defined? method_defined?
+  def public_method_defined?(method, inherit = undefined)
+    %x{
+      var name = ensure_symbol_or_string(method);
+      if (name === '')
+        #{::Kernel.raise ::NameError, 'no method name given'};
+      var id = $jsid(name);
+      if ($truthy(inherit === undefined || inherit === nil || inherit)) {
+        var rv = Opal.resolve_visibility(self, id);
+        return rv !== null && rv[1] === 'public';
+      }
+      if (Object.hasOwn(self, '$$public_names') && self.$$public_names.indexOf(id) !== -1)
+        return true;
+      if (Object.hasOwn(self, '$$private_names') && self.$$private_names.indexOf(id) !== -1)
+        return false;
+      return Object.hasOwn(self.$$protected_names || [], id) === false &&
+        Object.hasOwn(self.$$prototype, id) && !self.$$prototype[id].$$stub;
+    }
+  end
   # private/protected now answer their own lists (the toggle/def tracking in
   # Opal.defn and the named forms below); the lookup side stays permissive
   # (no dispatch-visibility model, the filtered family).
@@ -806,13 +828,11 @@ class ::Module
       if (name === '')
         #{::Kernel.raise ::NameError, 'no method name given'};
       var id = $jsid(name);
-      var mods = ($truthy(inherit === undefined || inherit === nil || inherit)) ? self.$ancestors() : [self];
-      for (var i = 0; i < mods.length; i++) {
-        var mod = mods[i];
-        if (Object.hasOwn(mod, '$$private_names') && mod.$$private_names.indexOf(id) !== -1)
-          return true;
+      if ($truthy(inherit === undefined || inherit === nil || inherit)) {
+        var rv = Opal.resolve_visibility(self, id);
+        return rv !== null && rv[1] === 'private';
       }
-      return false;
+      return Object.hasOwn(self, '$$private_names') && self.$$private_names.indexOf(id) !== -1;
     }
   end
 
@@ -822,13 +842,11 @@ class ::Module
       if (name === '')
         #{::Kernel.raise ::NameError, 'no method name given'};
       var id = $jsid(name);
-      var mods = ($truthy(inherit === undefined || inherit === nil || inherit)) ? self.$ancestors() : [self];
-      for (var i = 0; i < mods.length; i++) {
-        var mod = mods[i];
-        if (Object.hasOwn(mod, '$$protected_names') && mod.$$protected_names.indexOf(id) !== -1)
-          return true;
+      if ($truthy(inherit === undefined || inherit === nil || inherit)) {
+        var rv = Opal.resolve_visibility(self, id);
+        return rv !== null && rv[1] === 'protected';
       }
-      return false;
+      return Object.hasOwn(self, '$$protected_names') && self.$$protected_names.indexOf(id) !== -1;
     }
   end
 
@@ -849,16 +867,7 @@ class ::Module
       }
 
       for (var i = 0, names = visibility_names(methods), length = names.length; i < length; i++) {
-        var name = ensure_symbol_or_string(names[i]),
-            id = $jsid(name),
-            owner = visibility_owner(self, name);
-        if (owner === null) {
-          Opal.$raise(Opal.NameError, "undefined method '" + name + "' for " + visibility_name(self));
-        }
-        // CRuby changes the visibility of the OWNING entry, no clone into
-        // the receiver ("does not clone method from the ancestor" pins)
-        Opal.unmark_protected(owner, id);
-        Opal.mark_private(owner, id);
+        set_visibility(self, ensure_symbol_or_string(names[i]), 'private');
       }
       return methods.length === 1 ? methods[0] : methods;
     }
@@ -876,14 +885,7 @@ class ::Module
       }
 
       for (var i = 0, names = visibility_names(methods), length = names.length; i < length; i++) {
-        var name = ensure_symbol_or_string(names[i]),
-            id = $jsid(name),
-            owner = visibility_owner(self, name);
-        if (owner === null) {
-          Opal.$raise(Opal.NameError, "undefined method '" + name + "' for " + visibility_name(self));
-        }
-        Opal.unmark_private(owner, id);
-        Opal.unmark_protected(owner, id);
+        set_visibility(self, ensure_symbol_or_string(names[i]), 'public');
       }
       return methods.length === 1 ? methods[0] : methods;
     }
@@ -901,14 +903,7 @@ class ::Module
       }
 
       for (var i = 0, names = visibility_names(methods), length = names.length; i < length; i++) {
-        var name = ensure_symbol_or_string(names[i]),
-            id = $jsid(name),
-            owner = visibility_owner(self, name);
-        if (owner === null) {
-          Opal.$raise(Opal.NameError, "undefined method '" + name + "' for " + visibility_name(self));
-        }
-        Opal.unmark_private(owner, id);
-        Opal.mark_protected(owner, id);
+        set_visibility(self, ensure_symbol_or_string(names[i]), 'protected');
       }
       return methods.length === 1 ? methods[0] : methods;
     }
@@ -916,19 +911,31 @@ class ::Module
 
   def private_instance_methods(all = true)
     %x{
-      var names = [], seen = {},
-          mods = $truthy(#{all}) ? self.$ancestors() : [self];
-      for (var i = 0; i < mods.length; i++) {
-        var mod = mods[i];
-        if (!Object.hasOwn(mod, '$$private_names')) continue;
-        for (var j = 0; j < mod.$$private_names.length; j++) {
-          var id = mod.$$private_names[j], n = id.substr(1);
-          if (Object.hasOwn(seen, n)) continue;
-          // CRuby's lists drop a name the receiver undefined (Class undefs
-          // module_function/append_features/..., Refinement the include
-          // hooks; the undef entry hides the ancestor's method).
-          if (!slot_reachable(self, id)) continue;
-          seen[n] = true; names.push(n);
+      var names = [], seen = {}, m;
+      if ($truthy(#{all})) {
+        var mods = self.$ancestors();
+        for (m = 0; m < mods.length; m++) {
+          var mod = mods[m];
+          if (!Object.hasOwn(mod, '$$private_names')) continue;
+          for (var j = 0; j < mod.$$private_names.length; j++) {
+            var id = mod.$$private_names[j], n = id.substr(1);
+            if (Object.hasOwn(seen, n)) continue;
+            seen[n] = true;
+            // CRuby reports the name when the RECEIVER resolves it private:
+            // a stub entry (an undef nearer in the chain) or a nearer
+            // public/protected mark - the clone from `public :x` - drops it
+            var rv = Opal.resolve_visibility(self, id);
+            if (rv !== null && rv[1] === 'private') names.push(n);
+          }
+        }
+      }
+      else if (Object.hasOwn(self, '$$private_names')) {
+        var list = self.$$private_names;
+        for (m = 0; m < list.length; m++) {
+          var id2 = list[m], n2 = id2.substr(1);
+          // an own undef hides the name: CRuby's own table lists live entries
+          if (Object.hasOwn(self.$$prototype, id2) && self.$$prototype[id2].$$stub) continue;
+          names.push(n2);
         }
       }
       return names;
@@ -937,20 +944,37 @@ class ::Module
 
   def protected_instance_methods(all = true)
     %x{
-      var names = [], seen = {},
-          mods = $truthy(#{all}) ? self.$ancestors() : [self];
-      for (var i = 0; i < mods.length; i++) {
-        var mod = mods[i];
-        if (!Object.hasOwn(mod, '$$protected_names')) continue;
-        for (var j = 0; j < mod.$$protected_names.length; j++) {
-          var id = mod.$$protected_names[j], n = id.substr(1);
-          if (Object.hasOwn(seen, n)) continue;
-          if (!slot_reachable(self, id)) continue;
-          seen[n] = true; names.push(n);
+      var names = [], seen = {}, m;
+      if ($truthy(#{all})) {
+        var mods = self.$ancestors();
+        for (m = 0; m < mods.length; m++) {
+          var mod = mods[m];
+          if (!Object.hasOwn(mod, '$$protected_names')) continue;
+          for (var j = 0; j < mod.$$protected_names.length; j++) {
+            var id = mod.$$protected_names[j], n = id.substr(1);
+            if (Object.hasOwn(seen, n)) continue;
+            seen[n] = true;
+            var rv = Opal.resolve_visibility(self, id);
+            if (rv !== null && rv[1] === 'protected') names.push(n);
+          }
+        }
+      }
+      else if (Object.hasOwn(self, '$$protected_names')) {
+        var list = self.$$protected_names;
+        for (m = 0; m < list.length; m++) {
+          var id2 = list[m], n2 = id2.substr(1);
+          if (Object.hasOwn(self.$$prototype, id2) && self.$$prototype[id2].$$stub) continue;
+          names.push(n2);
         }
       }
       return names;
     }
+  end
+
+  # CRuby's public list excludes private AND protected names; the old alias
+  # in unsupported.rb answered instance_methods (public+protected).
+  def public_instance_methods(all = true)
+    instance_methods(all) - protected_instance_methods(all)
   end
 
   # Marks methods as passing keywords on through a final *args hash (Ruby

@@ -38,7 +38,8 @@ class ::Module
 
   alias public_class_method private_class_method
   alias public_instance_method instance_method
-  alias public_instance_methods instance_methods
+  # public_instance_methods lives in corelib/module.rb: CRuby's answer
+  # excludes protected names too, which the plain alias does not
 end
 
 module ::Kernel
@@ -56,6 +57,8 @@ module ::Kernel
     ::Kernel.raise ::NotImplementedError, "To use Kernel#eval, you must first require 'opal-parser'. "\
                                           "See https://github.com/opal/opal/blob/#{RUBY_ENGINE_VERSION}/docs/opal_parser.md for details."
   end
+
+  %x{ Opal.kernel_function('eval') }
 end
 
 def self.public(*methods)

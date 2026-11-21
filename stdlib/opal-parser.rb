@@ -231,6 +231,10 @@ module Kernel
   end
 end
 
+# The Kernel#eval stub copied its singleton at corelib/unsupported time;
+# refresh the Kernel singleton onto this real body.
+%x{ Opal.kernel_function('eval') }
+
 %x{
   Opal.compile = function(str, options) {
     try {

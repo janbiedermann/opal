@@ -3,6 +3,59 @@
 # backtick_javascript: true
 
 module ::Kernel
+  %x{
+    // CRuby's Kernel functions are private instance methods AND public
+    // singletons on the Kernel module (the Kernel.sleep / Kernel.raise form).
+    // This helper does both; the mark applies even when Opal lacks the method
+    // (CRuby's lists name it anyway), the singleton only when the slot
+    // exists. Files that define or replace one later (corelib/binding.rb,
+    // corelib/file_test.rb, corelib/unsupported.rb, stdlib/pathname.rb,
+    // stdlib/pp.rb, stdlib/opal-parser.rb) call it at their end so the
+    // pin and mark stay in step. The singleton FORWARDS to the instance
+    // slot at call time: stdlib/await.rb replaces Kernel#exit with its
+    // async version long after this file boots, and a snapshotted body
+    // would hand the CLI's trailing ::Kernel.exit (cli/program.mjs's
+    // buildStr("::Kernel.exit", "(exit)")) the old sync walk - which
+    // block.call-s without joining and $platform.exit(1)s mid-run.
+    Opal.kernel_function = function (name, vis) {
+      var id = '$' + name;
+      // the pin survives later corelib re-definitions (Opal.defn re-applies
+      // it after its reset; corelib/complex/base.rb and corelib/rational/
+      // base.rb re-open Kernel AFTER this file's list runs, for instance)
+      if (!Object.hasOwn(Opal.Kernel, '$$pin_names')) Opal.Kernel.$$pin_names = {};
+      Opal.Kernel.$$pin_names[id] = vis || 'private';
+      Opal.mark_private(Opal.Kernel, id);
+      var body = Object.hasOwn(Opal.Kernel.$$prototype, id) ? Opal.Kernel.$$prototype[id] : undefined;
+      if (body !== undefined && !body.$$stub) {
+        var fwd = function () {
+          var fn = Opal.Kernel.$$prototype[id];
+          // Opal hands blocks to a &block def through the slot's $$p
+          // property, so a forwarder must carry it over to the body.
+          if (fwd.$$p !== undefined) { fn.$$p = fwd.$$p; fwd.$$p = undefined; }
+          return fn.apply(this, arguments);
+        };
+        if (body.$$parameters) fwd.$$parameters = body.$$parameters;
+        if (body.$$arity != null) fwd.$$arity = body.$$arity;
+        if (body.$$original_name !== undefined) fwd.$$original_name = body.$$original_name;
+        if (body.$$source_name !== undefined) fwd.$$source_name = body.$$source_name;
+        Opal.defs(Opal.Kernel, id, fwd);
+        if (body.$$alias_of) {
+          // mirror the instance alias chain on the singletons, so
+          // resolve_method_body unwraps both to one object (the alias
+          // specs compare Kernel.method(:fail) with Kernel.method(:raise)).
+          var proto = Opal.Kernel.$$prototype, target = body.$$alias_of, oldid = null;
+          var pnames = Object.getOwnPropertyNames(proto);
+          for (var k = 0; k < pnames.length; k++) if (proto[pnames[k]] === target) { oldid = pnames[k]; break; }
+          if (oldid) Object.defineProperty(fwd, '$$alias_of', {
+            configurable: true,
+            get: function () { return Opal.Kernel[oldid]; }
+          });
+        }
+      }
+      return Opal.nil;
+    };
+  }
+
   # Opal specific convenience method to be aliased to, to save some code, e.g:
   #   alias fancy_method __not_implemented__
   def __not_implemented__(*args)
@@ -1539,6 +1592,33 @@ module ::Kernel
   def to_proc
     self
   end
+
+  %x{
+    // CRuby 4's Kernel function protocol (ruby-4.0.9 probes): each name is a
+    // private instance method of Kernel, and all but the initialize_* hooks,
+    // pp, respond_to_missing? and instance_variables_to_inspect also have a
+    // public singleton on the Kernel module. Names Opal never defines still
+    // carry the private mark where the method exists at all (the list walk
+    // drops unreachable entries); files that define or replace one later
+    // (corelib/binding.rb, corelib/unsupported.rb, stdlib/pathname.rb,
+    // stdlib/opal-parser.rb) call the helper at their end so the singleton
+    // stays in step with the instance body.
+    var kernel_fun = ['Array', 'Complex', 'Float', 'Hash', 'Integer', 'Pathname',
+      'Rational', 'String', '__callee__', '__dir__', '__method__', '`', 'abort',
+      'at_exit', 'autoload', 'autoload?', 'binding', 'block_given?', 'caller',
+      'caller_locations', 'catch', 'eval', 'exec', 'exit', 'exit!', 'fail',
+      'fork', 'format', 'gets', 'global_variables', 'iterator?', 'lambda',
+      'load', 'local_variables', 'loop', 'open', 'p', 'print', 'printf',
+      'proc', 'putc', 'puts', 'raise', 'rand', 'readline', 'readlines',
+      'require', 'require_relative', 'select', 'set_trace_func', 'sleep',
+      'spawn', 'sprintf', 'srand', 'syscall', 'system', 'test', 'throw',
+      'trace_var', 'trap', 'untrace_var', 'warn'];
+    for (var i = 0; i < kernel_fun.length; i++)
+      Opal.kernel_function(kernel_fun[i]);
+    for (var extra of ['initialize_clone', 'initialize_copy', 'initialize_dup',
+      'instance_variables_to_inspect', 'pp', 'respond_to_missing?'])
+      Opal.mark_private(Opal.Kernel, '$' + extra);
+  }
 end
 
 class ::Object
