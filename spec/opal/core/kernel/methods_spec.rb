@@ -10,7 +10,9 @@ end
 
 describe "Kernel#methods" do
   it "lists methods available on an object" do
-    Object.new.methods.include?("puts").should == true
+    Object.new.methods.include?("to_s").should == true
+    # CRuby: the Kernel functions are private, so they stay out of #methods
+    Object.new.methods.include?("puts").should == false
   end
 
   it "lists only singleton methods if false is passed" do
