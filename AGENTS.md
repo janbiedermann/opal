@@ -2421,12 +2421,51 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   undefined: Class and Refinement `undef_method` the include hooks
   (append_features/...), and the stub entry stops `slot_reachable` before
   Module's entry — same mask keeps `undef module_function` off Class's
-  lists. The ~50 Kernel "is a private method" names stay filtered:
-  respond_to?/dispatch never consult the lists (no enforcement model).
+  lists. respond_to?/dispatch still never consult the lists (no
+  enforcement model).
   Related: `Method/UnboundMethod#parameters` must answer `$$parameters ||
   []` — the metadata only exists under `-A`, and stdlib/fileutils'
   OPT_TABLE walk (`instance_method(name).parameters.map!`) crashed every
   exe bundle boot without the fallback.
+- Kernel visibility reporting (the ~50 "Kernel#x is a private method" /
+  "Kernel.x is a public method" family, closed full116/117): CRuby's named
+  `public/private/protected :name` on R resolves the method CRuby-style
+  (`Opal.resolve_visibility` walks `ancestors()`: the first table with a
+  mark list wins, otherwise the first own non-stub proto entry; a stub
+  entry answers null and stops the walk; dummy protos redirect to
+  `$$define_methods_on`), flips the mark in place at R's own table, and
+  clones the method into R's table ONLY when the visibility actually
+  changes; public clones ride in `$$public_names` so
+  `public_methods(false)` lists them. `Opal.defn` un-marks the
+  priv/prot/pub tables of the defining module on redefinition (a stale
+  private mark otherwise survives a later public redefinition) and
+  re-applies `Opal.Kernel.$$pin_names[jsid]` (recorded by
+  `Opal.kernel_function`), else corelib's re-openers silently make
+  Kernel function methods public. Singleton-class bodies now
+  save/reset/restore the three toggles (SingletonClassNode in
+  nodes/module.mjs) — `class << self; private def x` used to leak the
+  toggle into the enclosing body.
+  `instance_methods`/`own_instance_methods` exclude private-resolving
+  names, and `public_instance_methods` became a real method (the
+  unsupported.rb alias had to go — that file loads last).
+- `Opal.kernel_function`'s `Kernel.<name>` singleton must be a CALL-TIME
+  FORWARDER, not a snapshot copy: lib/opal/compiler/cli/program.mjs boots
+  a trailing `::Kernel.exit` (compiled file `(exit)`) and stdlib/await.rb
+  replaces `Kernel#exit` with its async version AFTER corelib boot — a
+  snapshot copies the pre-await method and hijacks the shutdown chain,
+  and the minitest legs then die SILENTLY (exit 1, no report; bisect with
+  a HEAD worktree + a `KF_ONLY` name filter inside kernel_function, not
+  exception tracing). The forwarder resolves `Opal.Kernel.$$prototype[id]`
+  per call, transfers `$$p` (Opal's block-pass-by-slot property) to the
+  body before apply, mirrors `$$parameters`/`$$arity`/`$$original_name`/
+  `$$source_name` from the instance slot (the arity pins
+  `Kernel.method(:warn).arity < 0` need the copied `$$arity` — compiled
+  defs carry it only under `-A`), and when the instance slot is an alias
+  installs a `$$alias_of` getter (`Object.defineProperty`, found through
+  an `Object.getOwnPropertyNames(proto)` identity search — `for-in` misses
+  accessor slots) returning `Opal.Kernel[oldid]`, so `resolve_method_body`
+  unwraps both singleton Methods to one body and
+  `Kernel.method(:fail) == Kernel.method(:raise)` holds.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
