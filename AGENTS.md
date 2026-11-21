@@ -2466,6 +2466,27 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   accessor slots) returning `Opal.Kernel[oldid]`, so `resolve_method_body`
   unwraps both singleton Methods to one body and
   `Kernel.method(:fail) == Kernel.method(:raise)` holds.
+- The warnings cluster (full118-120): a flip-flop literal side is CRuby's
+  no-argument form — Prism keeps the IntegerNode in the FlipFlopNode and the
+  semantics are `$gvars["."] == lit` on both sides (the plain-truthiness
+  miscompile kept the flip-flop permanently on). Verbose-level parse warnings
+  forward through the `verbose_warnings` compiler option behind a TYPE
+  whitelist (`duplicated_when_clause`): Prism's verbose set is wider than
+  CRuby's -w set and forwarding everything made the -W2-only
+  `unused_local_variable` warning regress the shadowing spec.
+  `Module#alias_method`'s "discarding old NAME" warning fires iff the
+  discarded own method's `$$original_name` differs from the aliased
+  method's. deprecate_constant warns through all three lookup paths in
+  runtime/const.rb plus `const_remove` (bug #20900). The `:strict_unused_block`
+  gate per CRuby 4.0.9 probes is "verbose OR category true": the READOUT
+  answers false even under $VERBOSE=true and `= false` disables nothing —
+  the "can be disabled" spec passes on the per-(call-site, definition) dedup
+  table. Its -A-gated stamps: def `$$ub=[name,file,line]` (scan skips nested
+  defs, exempts initialize, and bare `super` is a ForwardingSuperNode in this
+  Prism), block-opts `$$cl=[file,line]`, check in Opal.send NOT send2, label
+  bare for object singletons / K#m / K.m. Note mspec's spec files execute
+  from the build-required Opal.modules (Kernel.load reuses them), so the
+  leg's -A flag reaches every spec def.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
