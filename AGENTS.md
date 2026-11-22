@@ -848,6 +848,16 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
 - mspec PATTERN legs print long backtraces; piping to `tail` truncates the
   `Finished N examples` line mid-stack - redirect the leg to a file and
   grep it, don't judge a "crashed" leg from a truncated pipe.
+- stdlib/socket.rb is a minimal unix-socket layer, not the library/socket
+  port: BasicSocket + Socket constants + UNIXServer, whose bind is really
+  synchronous (uv_pipe_bind runs inside `net.Server.listen`; the socket
+  file is stat-able the moment listen returns), while bind *failures*
+  (EADDRINUSE) arrive async on an 'error' event the sync model cannot
+  join - the handler rethrows rather than answer a half-made server.
+  connect/accept are async on node and deliberately absent. Its x-string
+  needs `# helpers: raise` (the file writes no unqualified Ruby `raise`).
+  Re-run the baked-index update as the LAST edit before the matrix: an
+  `# helpers` touch after the bake fails the lsp staleness gate.
 - `Method`/`UnboundMethod#super_method` walks the receiver's (or @source's)
   ancestors starting strictly *after* the position of the definition, and
   for an alias entry that position is the aliased body's home under the
