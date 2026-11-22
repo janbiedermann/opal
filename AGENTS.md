@@ -2358,6 +2358,30 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    arity-with-kwargs encoding, not a bug). spec/opal/core/block_kwargs_spec.rb
    pins the semantics; "empty kwargs treated as if not passed" stays
    filtered (the kwsplat-empty-tail gap).
+ - The ruby2_keywords family (closed full121): `$$is_kwargs` doubles as the
+   "keywords Hash" marker - `Hash.ruby2_keywords_hash?` answers it, every
+   kwargs call site flags its (copied) trailing Hash, and every *splat CALL
+   site copies-and-unflags a flagged tail: the SplatNode handler in
+   call.mjs emits `Opal.to_a_r2k`. There is no marked-body prologue and no
+   Opal.send hook - CRuby's pins (`single(marked)` passes the flagged Hash
+   through, `mark(**last)` copies it) fail any model that copies at the
+   receiver or at definition-binding time instead. `yield *args` compiles
+   through `OpalYieldSplat` (plain `$to_a`): a block's kwargs binding reads
+   the flag that survived the yield, and stripping it there made
+   `m1(str: "bar", &blk)` answer the default in test/opal/test_keyword.rb's
+   TestKeywordArguments#test_block. Opal's `$$parameters` spells post-required
+   params `req`/`opt` after the `rest` (no `post` type) - the
+   ruby2_keywords shape guard (Opal.ruby2_keywords_shape) checks for any
+   binding after the splat. A Proc/lambda literal's `$$p` is Opal.nil
+   (JS-TRUTHY) - body selection must test `$$p == null || $$p === nil`.
+   `Kernel#private_methods`/`#protected_methods` were unsupported.rb stubs
+   answering []: the real walk (Opal.receiver_visibility_methods) reads the
+   per-module mark tables along the receiver's singleton chain through
+   resolve_visibility, and the CRuby all=false shape scans only the
+   singleton's own + the class' own tables (included/prepended marks stay
+   out). The main singletons' `public`/`private` were no-op stubs too: they
+   must redirect to ::Object, else `eval "public :x", TOPLEVEL_BINDING`
+   silently changes nothing.
  - The class-definition TypeError family (closed full101, 5 names): the
    compiler stamps every class/module/constant write with a file-level temp
    `$lf$` (base.mjs `fileLocVar`, one string literal per file — per-site
