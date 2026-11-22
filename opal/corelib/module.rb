@@ -1022,13 +1022,28 @@ class ::Module
     instance_methods(all) - protected_instance_methods(all)
   end
 
-  # Marks methods as passing keywords on through a final *args hash (Ruby
-  # 2.7 compatibility). Opal passes keyword arguments as a final hash
-  # anyway, so only the names are checked.
+  # Opal has no method-visibility model, so marking a method as a keyword
+  # forwarder only records the flag (CRuby skips it, warning, for methods
+  # that take keywords, post arguments, or no splat - Opal reads the same
+  # shape from the -A $$parameters metadata when it exists). The runtime
+  # keyword-flag semantics live in the call sites: $mark_kwargs flags the
+  # **kwsplat copy and $to_a_r2k copies-and-unflags a flagged tail crossing
+  # a *splat, independent of this marker.
   def ruby2_keywords(*names)
     names.each do |name|
       ::Kernel.raise ::TypeError, "#{name.inspect} is not a symbol nor a string" unless ::String === name
-      ::Kernel.raise ::NameError.new("undefined method `#{name}' for class `#{inspect}'", name) unless method_defined?(name)
+      body = `self.$$prototype[$jsid(name)]`
+      unless body && `!body.$$stub`
+        ::Kernel.raise ::NameError.new("undefined method `#{name}' for class `#{inspect}'", name)
+      end
+      # an alias slot forwards to the definition it wraps
+      body = `body.$$alias_of || body`
+      params = `body.$$parameters`
+      if `params != undefined && !Opal.ruby2_keywords_shape(params)`
+        ::Kernel.warn "Skipping set of ruby2_keywords flag for #{name} (method accepts keywords or post arguments or method does not accept argument splat)"
+        next
+      end
+      `body.$$is_ruby2_keywords = true`
     end
     nil
   end

@@ -126,8 +126,19 @@ class ::Proc < `Function`
   end
 
   # Marks the proc as passing keywords on through a final *args hash (see
-  # Module#ruby2_keywords); returns the proc.
+  # Module#ruby2_keywords): the flag lives on the underlying body, shared
+  # through dup, and the shape check mirrors CRuby's warning for procs that
+  # take keywords, post arguments, or no splat. Opal's runtime keyword-flag
+  # semantics (the **kwsplat flag copy and the *splat copy-and-unflag) live
+  # in the call sites, independent of this marker.
   def ruby2_keywords
+    body = `self.$$p == null || self.$$p === nil ? self : self.$$p`
+    params = `body.$$parameters`
+    if `params != undefined && !Opal.ruby2_keywords_shape(params)`
+      ::Kernel.warn "Skipping set of ruby2_keywords flag for proc (proc accepts keywords or post arguments or proc does not accept argument splat)"
+      return self
+    end
+    `body.$$is_ruby2_keywords = true`
     self
   end
 
