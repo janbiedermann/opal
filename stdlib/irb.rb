@@ -240,15 +240,6 @@ module IRB
             end
           rescue SystemExit, SignalException
             raise
-          rescue UncaughtThrowError
-            # Opal port: Opal models throw/catch on exceptions, so this
-            # generic rescue would otherwise swallow the `throw :IRB_EXIT`
-            # of `exit`/`irb_exit`/`force_exit` (and the debugger's) that
-            # CRuby lets unwind through every rescue to the enclosing
-            # catch(:IRB_EXIT) in Irb#run. Re-raise every uncaught throw:
-            # an outer catch takes it, and a truly uncaught one still
-            # reaches the top level as an UncaughtThrowError like CRuby's.
-            raise
           rescue Interrupt, Exception => exc
             handle_exception(exc)
             @context.workspace.local_variable_set(:_, exc)
