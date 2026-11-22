@@ -813,6 +813,41 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   branch on `typeof(self) === "function"` too, and `Opal.freeze` must
   pre-declare the `$$p` slot before `Object.seal` - Proc#call writes it, and
   the strict-mode assignment on a sealed function is a TypeError.
+- Module ancestor-chain propagation (the include/prepend family): a module's
+  embedded iclass copies live in `$$iclasses` (only modules get copies);
+  append_features/prepend_features snapshot them and call
+  `Opal.propagate_included`/`Opal.propagate_prepended` after the splice -
+  include rebuilds the segment below each copy of the includer, prepend
+  inserts the prepended module's chain above each copy of the prepended-to
+  module; `$$chain_parent` back-pointers must be kept in sync at EVERY
+  `$set_proto` site, and replaced orphans get `$$dead` (propagation skips
+  them). CRuby's re-include of a module already in the ancestors is a full
+  NO-OP (the old segment-rebuild branch is gone); Opal's "Prepending a
+  module multiple times" RuntimeError is gone too - direct re-prepend is
+  silent, a mod reaching the chain only via an embedded module prepends
+  again at the front (`[m, c, m, ...]`). `Opal.ancestors` is a hybrid walk:
+  class entries from `$$super`, iclass segments from the prototype chain
+  below each entry - never read `$$class` off a chain prototype
+  (TrueClass/FalseClass share `Boolean.prototype`, whose `$$class` getter
+  answers FalseClass when read on the prototype itself: `this == false`
+  stringifies Boolean.prototype to "false" and JS says true - that poison
+  made `TrueClass === false` true and only mspec_opal's boolean_spec saw
+  it). A `$$dummy` head contributes nothing; its iclass copy in the segment
+  carries the entry (that is how a parent's prepend shows in a SUBclass
+  chain).
+- Bridged numerics + operator fast paths: Integer/Float share the native
+  `Number.prototype` table, so prepend_features redirects prep_proto there
+  (flush_methods_in_proto + create_dummy_iclass's from_proto arg) and
+  `Opal.effective_proto` gives find_super the same redirect (super from a
+  prepended numeric module). The `rb_plus`/`rb_lt` family fast path must
+  gate on the found function being the boot one (`num_fast` records the
+  pristine `$+`/`$<`... on the first both-numbers call and calls the chain
+  method after any override) - CRuby invalidates numeric inline caches on
+  redefinition, and the ungated fast path kept `1 + 2` JS-adding after
+  `Integer.prepend(M)`.
+- mspec PATTERN legs print long backtraces; piping to `tail` truncates the
+  `Finished N examples` line mid-stack - redirect the leg to a file and
+  grep it, don't judge a "crashed" leg from a truncated pipe.
 - `Method`/`UnboundMethod#super_method` walks the receiver's (or @source's)
   ancestors starting strictly *after* the position of the definition, and
   for an alias entry that position is the aliased body's home under the
