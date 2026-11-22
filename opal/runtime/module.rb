@@ -218,84 +218,41 @@ module ::Opal
         $raise(Opal.ArgumentError, 'cyclic include detected');
       }
 
+      // CRuby: including a module already present in the receiver's
+      // ancestor chain changes nothing. (New modules an already-included
+      // module gains later reach every chain that embedded it through
+      // propagate_included at the time that include happens, not by
+      // re-including.)
+      if ($ancestors(includer).indexOf(mod) !== -1) {
+        return null;
+      }
+
+      // copies of the includer already embedded in other chains, updated
+      // below once this include lands (classes have none: no $$iclasses)
+      var embedded = includer.$$iclasses ? includer.$$iclasses.slice(0) : [];
+
       for (var i = 0, length = module_ancestors.length; i < length; i++) {
         var ancestor = module_ancestors[i], iclass = Opal.create_iclass(ancestor);
         $prop(iclass, '$$included', true);
         iclasses.push(iclass);
       }
-      var includer_ancestors = $ancestors(includer),
-          chain = Opal.chain_iclasses(iclasses),
+      var chain = Opal.chain_iclasses(iclasses),
           start_chain_after,
           end_chain_on;
 
-      if (includer_ancestors.indexOf(mod) === -1) {
-        // first time include
-
-        // includer -> chain.first -> ...chain... -> chain.last -> includer.parent
-        start_chain_after = includer.$$prototype;
-        if ($has_own(start_chain_after, '$$dummy')) {
-          start_chain_after = start_chain_after.$$define_methods_on;
-        }
-        end_chain_on = Object.getPrototypeOf(start_chain_after);
-      } else {
-        // The module has been already included,
-        // we don't need to put it into the ancestors chain again,
-        // but this module may have new included modules.
-        // If it's true we need to copy them.
-        //
-        // The simplest way is to replace ancestors chain from
-        //          parent
-        //            |
-        //   `module` iclass (has a $$root flag)
-        //            |
-        //   ...previos chain of module.included_modules ...
-        //            |
-        //  "next ancestor" (has a $$root flag or is a real class)
-        //
-        // to
-        //          parent
-        //            |
-        //    `module` iclass (has a $$root flag)
-        //            |
-        //   ...regenerated chain of module.included_modules
-        //            |
-        //   "next ancestor" (has a $$root flag or is a real class)
-        //
-        // because there are no intermediate classes between `parent` and `next ancestor`.
-        // It doesn't break any prototypes of other objects as we don't change class references.
-
-        var parent = includer.$$prototype, module_iclass = Object.getPrototypeOf(parent);
-
-        while (module_iclass != null) {
-          if (module_iclass.$$module === mod && Opal.is_root(module_iclass)) {
-            break;
-          }
-
-          parent = module_iclass;
-          module_iclass = Object.getPrototypeOf(module_iclass);
-        }
-
-        if (module_iclass) {
-          // module has been directly included
-          var next_ancestor = Object.getPrototypeOf(module_iclass);
-
-          // skip non-root iclasses (that were recursively included)
-          while (next_ancestor.hasOwnProperty('$$iclass') && !Opal.is_root(next_ancestor)) {
-            next_ancestor = Object.getPrototypeOf(next_ancestor);
-          }
-
-          start_chain_after = parent;
-          end_chain_on = next_ancestor;
-        } else {
-          // module has not been directly included but was in ancestor chain because it was included by another module
-          // include it directly
-          start_chain_after = includer.$$prototype;
-          end_chain_on = Object.getPrototypeOf(includer.$$prototype);
-        }
+      // includer -> chain.first -> ...chain... -> chain.last -> includer.parent
+      start_chain_after = includer.$$prototype;
+      if ($has_own(start_chain_after, '$$dummy')) {
+        start_chain_after = start_chain_after.$$define_methods_on;
       }
+      end_chain_on = Object.getPrototypeOf(start_chain_after);
 
       $set_proto(start_chain_after, chain.first);
+      $prop(chain.first, '$$chain_parent', start_chain_after);
       $set_proto(chain.last, end_chain_on);
+      if (end_chain_on != null && end_chain_on.hasOwnProperty('$$iclass')) {
+        $prop(end_chain_on, '$$chain_parent', chain.last);
+      }
 
       // A module object's singleton class inherits from the module object
       // in CRuby, so an include into the module shows in its singleton's
@@ -317,14 +274,19 @@ module ::Opal
       includer.$$own_included_modules = Opal.own_included_modules(includer);
 
       Opal.const_cache_version++;
+
+      // CRuby's model keeps a module's own includes visible everywhere it
+      // was embedded: b.include(a); a.include(x) shows x in b's ancestors
+      // and dispatch. Rebuild the segment below each embedded copy of the
+      // includer with the includer's (now grown) chain.
+      Opal.propagate_included(includer, embedded);
     }
   end
 
   def self.prepend_features(mod, prepender)
     %x{
-      function flush_methods_in(mod) {
-        var proto = mod.$$prototype,
-            props = Object.getOwnPropertyNames(proto);
+      function flush_methods_in_proto(proto) {
+        var props = Object.getOwnPropertyNames(proto);
 
         for (var i = 0; i < props.length; i++) {
           var prop = props[i];
@@ -356,14 +318,33 @@ module ::Opal
         $raise(Opal.ArgumentError, 'cyclic prepend detected');
       }
 
+      // CRuby ignores prepending the same module to the same class again;
+      // a module that only reaches the chain through an embedded module
+      // (b.include(a); a.prepend(m)) is a real prepend for b, though.
+      if (prepender.$$own_prepended_modules.indexOf(mod) !== -1) {
+        return null;
+      }
+
+      var embedded = prepender.$$iclasses ? prepender.$$iclasses.slice(0) : [];
+
       for (var i = 0, length = module_ancestors.length; i < length; i++) {
         var ancestor = module_ancestors[i], iclass = Opal.create_iclass(ancestor);
         $prop(iclass, '$$prepended', true);
         iclasses.push(iclass);
       }
 
+      // Bridged numeric subclasses (Integer/Float) share the native
+      // Number.prototype table: primitive property lookups walk that table,
+      // not the empty Ruby prototype shell, so the prepend chain must be
+      // inserted there (the shared table is the same model approximation
+      // the shared operator method table already makes).
+      var prep_proto = prepender.$$prototype;
+      if (prepender.$$is_number_class && !$has_own(prep_proto, '$$is_number')) {
+        prep_proto = #{::Number}.$$prototype;
+      }
+
       var chain = Opal.chain_iclasses(iclasses),
-          dummy_prepender = prepender.$$prototype,
+          dummy_prepender = prep_proto,
           previous_parent = Object.getPrototypeOf(dummy_prepender),
           prepender_iclass,
           start_chain_after,
@@ -375,8 +356,8 @@ module ::Opal
         prepender_iclass = dummy_prepender.$$define_methods_on;
       } else {
         // Making the module "dummy"
-        prepender_iclass = Opal.create_dummy_iclass(prepender);
-        flush_methods_in(prepender);
+        prepender_iclass = Opal.create_dummy_iclass(prepender, prep_proto);
+        flush_methods_in_proto(prep_proto);
         $prop(dummy_prepender, '$$dummy', true);
         $prop(dummy_prepender, '$$define_methods_on', prepender_iclass);
 
@@ -385,40 +366,48 @@ module ::Opal
         // to
         //   dummy(prepender) -> iclass(prepender) -> previous_parent
         $set_proto(dummy_prepender, prepender_iclass);
+        $prop(prepender_iclass, '$$chain_parent', dummy_prepender);
         $set_proto(prepender_iclass, previous_parent);
+        if (previous_parent != null && previous_parent.hasOwnProperty('$$iclass')) {
+          $prop(previous_parent, '$$chain_parent', prepender_iclass);
+        }
       }
 
-      var prepender_ancestors = $ancestors(prepender);
+      // First prepend for this receiver: the module may already sit in the
+      // chain because it was prepended to an embedded module or included
+      // directly - CRuby inserts it at the front again regardless.
+      start_chain_after = dummy_prepender;
 
-      if (prepender_ancestors.indexOf(mod) === -1) {
-        // first time prepend
-
-        start_chain_after = dummy_prepender;
-
-        // next $$root or prepender_iclass or non-$$iclass
-        end_chain_on = Object.getPrototypeOf(dummy_prepender);
-        while (end_chain_on != null) {
-          if (
-            end_chain_on.hasOwnProperty('$$root') ||
-            end_chain_on === prepender_iclass ||
-            !end_chain_on.hasOwnProperty('$$iclass')
-          ) {
-            break;
-          }
-
-          end_chain_on = Object.getPrototypeOf(end_chain_on);
+      // next $$root or prepender_iclass or non-$$iclass
+      end_chain_on = Object.getPrototypeOf(dummy_prepender);
+      while (end_chain_on != null) {
+        if (
+          end_chain_on.hasOwnProperty('$$root') ||
+          end_chain_on === prepender_iclass ||
+          !end_chain_on.hasOwnProperty('$$iclass')
+        ) {
+          break;
         }
-      } else {
-        $raise(Opal.RuntimeError, "Prepending a module multiple times is not supported");
+
+        end_chain_on = Object.getPrototypeOf(end_chain_on);
       }
 
       $set_proto(start_chain_after, chain.first);
+      $prop(chain.first, '$$chain_parent', start_chain_after);
       $set_proto(chain.last, end_chain_on);
+      if (end_chain_on != null && end_chain_on.hasOwnProperty('$$iclass')) {
+        $prop(end_chain_on, '$$chain_parent', chain.last);
+      }
 
       // recalculate own_prepended_modules cache
       prepender.$$own_prepended_modules = Opal.own_prepended_modules(prepender);
 
       Opal.const_cache_version++;
+
+      // CRuby updates every copy of the prepended-to module that other
+      // chains already embedded: a.prepend(m) must show up in b when b
+      // included a before the prepend (b.ancestors == [b, m, a, ...]).
+      Opal.propagate_prepended(mod, prepender, embedded);
     }
   end
 
@@ -438,10 +427,12 @@ module ::Opal
   end
 
   # Dummy iclass doesn't receive updates when the module gets a new method.
-  def self.create_dummy_iclass(mod)
+  # from_proto overrides where the method copy comes from (the bridged
+  # numeric classes keep their table on the native prototype).
+  def self.create_dummy_iclass(mod, from_proto = undefined)
     %x{
       var iclass = {},
-          proto = mod.$$prototype;
+          proto = from_proto === undefined ? mod.$$prototype : from_proto;
 
       if (proto.hasOwnProperty('$$dummy')) {
         proto = proto.$$define_methods_on;
@@ -477,10 +468,104 @@ module ::Opal
       for (var i = 1; i < length; i++) {
         var current = iclasses[i];
         $set_proto(previous, current);
+        $prop(current, '$$chain_parent', previous);
         previous = current;
       }
 
       return { first: iclasses[0], last: iclasses[length - 1] };
+    }
+  end
+
+  # A module that grows its own chain must update the copies of it that
+  # other chains embedded earlier (CRuby's subclass-copy model): rebuild
+  # the segment below each embedded copy with a fresh copy of the module's
+  # (now longer) ancestor chain.
+  def self.propagate_included(mod, embedded)
+    %x{
+      if (embedded.length === 0) { return; }
+
+      // the segment of mod's own chain that hangs below its methods entry:
+      // exactly what must hang below each copy of mod in other chains
+      var proto = mod.$$prototype;
+      if (proto.hasOwnProperty('$$dummy')) {
+        proto = proto.$$define_methods_on;
+      }
+      var mods = [], p = Object.getPrototypeOf(proto);
+      while (p != null && p.hasOwnProperty('$$iclass')) {
+        if (p.$$module) { mods.push(p.$$module); }
+        p = Object.getPrototypeOf(p);
+      }
+      if (mods.length === 0) { return; }
+
+      for (var i = 0, ic, fresh, f, tail, orphan; i < embedded.length; i++) {
+        ic = embedded[i];
+        if (ic.$$dead) { continue; }
+
+        // the old segment below the copy runs to the next root or class
+        tail = Object.getPrototypeOf(ic);
+        while (tail != null && tail.hasOwnProperty('$$iclass') && !Opal.is_root(tail)) {
+          tail = Object.getPrototypeOf(tail);
+        }
+        for (orphan = Object.getPrototypeOf(ic); orphan != null && orphan !== tail;) {
+          if (orphan.hasOwnProperty('$$iclass')) { $prop(orphan, '$$dead', true); }
+          orphan = Object.getPrototypeOf(orphan);
+        }
+
+        // NOT $$root: these copies continue the embedded segment, they do
+        // not start a sibling one, so the next propagation can replace them
+        fresh = [];
+        for (f = 0; f < mods.length; f++) {
+          var icl = Opal.create_iclass(mods[f]);
+          $prop(icl, '$$included', true);
+          fresh.push(icl);
+        }
+        for (f = 1; f < fresh.length; f++) {
+          $set_proto(fresh[f - 1], fresh[f]);
+          $prop(fresh[f], '$$chain_parent', fresh[f - 1]);
+        }
+
+        $set_proto(ic, fresh[0]);
+        $prop(fresh[0], '$$chain_parent', ic);
+        $set_proto(fresh[fresh.length - 1], tail);
+        if (tail != null && tail.hasOwnProperty('$$iclass')) {
+          $prop(tail, '$$chain_parent', fresh[fresh.length - 1]);
+        }
+      }
+    }
+  end
+
+  # The same for a module that gets prepended to: every chain embedding a
+  # copy of the prepended-to module gets the prepended module's chain put
+  # in front of that copy (b.include(a); a.prepend(m) => b sees [b, m, a]).
+  def self.propagate_prepended(mod, prepender, embedded)
+    %x{
+      if (embedded.length === 0) { return; }
+
+      var ancestors = $ancestors(mod);
+
+      for (var i = 0, ic, parent, fresh, f; i < embedded.length; i++) {
+        ic = embedded[i];
+        if (ic.$$dead) { continue; }
+
+        parent = ic.$$chain_parent;
+        if (parent == null) { continue; }
+
+        fresh = [];
+        for (f = 0; f < ancestors.length; f++) {
+          var icl = Opal.create_iclass(ancestors[f]);
+          $prop(icl, '$$prepended', true);
+          fresh.push(icl);
+        }
+        for (f = 1; f < fresh.length; f++) {
+          $set_proto(fresh[f - 1], fresh[f]);
+          $prop(fresh[f], '$$chain_parent', fresh[f - 1]);
+        }
+
+        $set_proto(parent, fresh[0]);
+        $prop(fresh[0], '$$chain_parent', parent);
+        $set_proto(fresh[fresh.length - 1], ic);
+        $prop(ic, '$$chain_parent', fresh[fresh.length - 1]);
+      }
     }
   end
 

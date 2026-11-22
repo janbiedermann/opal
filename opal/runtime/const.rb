@@ -314,16 +314,31 @@ module ::Opal
         return mod.$$ancestors;
       }
 
-      var result = [], i, mods, length;
+      // Class entries come from the $$super chain (a bridged class like
+      // Boolean shares its JS prototype with its subclasses, where a
+      // $$class read off the chain would answer the wrong class). The
+      // include/prepend segments come from the JS prototype chain below
+      // each entry: walking THAT is what keeps a module's later
+      // include/prepend visible in every class that embedded it
+      // (propagate_included/propagate_prepended rebuild those chain
+      // segments in place). A dummied (prepended) head contributes
+      // nothing itself: its iclass copy in the segment carries the entry.
+      var result = [], cur = mod;
 
-      for (i = 0, mods = Opal.own_ancestors(mod), length = mods.length; i < length; i++) {
-        result.push(mods[i]);
-      }
+      while (cur != null) {
+        var proto = cur.$$prototype;
 
-      if (mod.$$super) {
-        for (i = 0, mods = $ancestors(mod.$$super), length = mods.length; i < length; i++) {
-          result.push(mods[i]);
+        if (!$has_own(proto, '$$dummy')) {
+          result.push(cur);
         }
+
+        for (proto = Object.getPrototypeOf(proto);
+             proto != null && proto.hasOwnProperty('$$iclass');
+             proto = Object.getPrototypeOf(proto)) {
+          result.push(proto.$$module);
+        }
+
+        cur = cur.$$is_class ? cur.$$super : null;
       }
 
       mod.$$ancestors_cache_version = Opal.const_cache_version;
