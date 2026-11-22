@@ -1418,6 +1418,19 @@ module ::Kernel
     }
   end
 
+  # CRuby's receiver-side private list: the per-module mark tables along the
+  # singleton chain (all=true) or just the singleton and the receiver's own
+  # class (all=false - included and prepended module marks stay out). A name
+  # only reports when the RECEIVER resolves it private, the same rule
+  # Module#private_instance_methods applies.
+  def private_methods(all = true)
+    `Opal.receiver_visibility_methods(self, 'private', all)`
+  end
+
+  def protected_methods(all = true)
+    `Opal.receiver_visibility_methods(self, 'protected', all)`
+  end
+
   alias public_send __send__ # Invokes the method identified by symbol, passing it any arguments specified.
 
   def remove_instance_variable(name)

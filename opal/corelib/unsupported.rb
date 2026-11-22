@@ -39,16 +39,9 @@ class ::Module
 end
 
 module ::Kernel
-  def private_methods(*methods)
-    []
-  end
-
-  alias protected_methods private_methods
-  alias private_instance_methods private_methods
-  alias protected_instance_methods private_methods
-end
-
-module ::Kernel
+  # Kernel#private_methods/#protected_methods are real in corelib/kernel.rb
+  # (the mark-table walk); Kernel#private_instance_methods and friends stay
+  # Module-only, as in CRuby.
   def eval(*)
     ::Kernel.raise ::NotImplementedError, "To use Kernel#eval, you must first require 'opal-parser'. "\
                                           "See https://github.com/opal/opal/blob/#{RUBY_ENGINE_VERSION}/docs/opal_parser.md for details."
@@ -57,10 +50,13 @@ module ::Kernel
   %x{ Opal.kernel_function('eval') }
 end
 
+# CRuby's top-level visibility commands act on the toplevel definee (Object);
+# the main singletons mirror Module's entry points and redirect, so `public
+# :x` at toplevel (and in eval with the toplevel binding) flips Object's mark.
 def self.public(*methods)
-  `return (methods.length === 1) ? methods[0] : methods`
+  ::Object.public(*methods)
 end
 
 def self.private(*methods)
-  `return (methods.length === 1) ? methods[0] : methods`
+  ::Object.private(*methods)
 end

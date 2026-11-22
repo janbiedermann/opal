@@ -12,6 +12,7 @@ class << self
   def ruby2_keywords(*names)
     ::Object.ruby2_keywords(*names)
   end
+  private :ruby2_keywords
 
   def autoload(*args)
     `Opal.Object.$autoload.apply(Opal.Object, args)`

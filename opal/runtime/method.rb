@@ -599,6 +599,39 @@ module ::Opal
     }
   end
 
+  # Kernel#private_methods / #protected_methods: the visibility mark lists
+  # along the receiver's singleton chain (all), or the singleton's own plus
+  # the receiver class' own (the CRuby all=false shape: an included or
+  # prepended module's marks stay out). Every candidate is reported only if
+  # the receiver RESOLVES it with that visibility (a nearer public clone or
+  # an undef/stub nearer in the chain drops the name).
+  def self.receiver_visibility_methods(obj, kind, all)
+    %x{
+      var names = [], seen = #{{}};
+      var list = kind === 'private' ? '$$private_names' : '$$protected_names';
+      var collect = function (mod) {
+        if (!Object.hasOwn(mod, list)) return;
+        var marks = mod[list];
+        for (var j = 0; j < marks.length; j++) {
+          var id = marks[j], n = id.substr(1);
+          if (Object.hasOwn(seen, n)) continue;
+          seen[n] = true;
+          var rv = Opal.resolve_visibility(singleton, id);
+          if (rv !== null && rv[1] === kind) names.push(n);
+        }
+      };
+      var singleton = obj.$$meta || Opal.get_singleton_class(obj);
+      if (Opal.truthy(#{all})) {
+        var mods = singleton.$ancestors();
+        for (var m = 0; m < mods.length; m++) collect(mods[m]);
+      } else {
+        collect(singleton);
+        collect(obj.$$class);
+      }
+      return names;
+    }
+  end
+
   # Super call
   # ----------
 
