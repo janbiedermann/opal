@@ -497,11 +497,31 @@ module ::Kernel
     # If throw(tag2, val) is called, Ruby searches up its stack for a catch block
     # whose tag has the same object_id as tag2. When found, the block stops
     # executing and returns val (or nil if no second argument was given to throw).
+    #
+    # CRuby's throw is a control-flow jump rather than an exception: no rescue
+    # clause sees it (see Kernel#throw and Opal.rescue) and a *raised*
+    # UncaughtThrowError is never taken by catch, so this handler cannot be a
+    # Ruby-level rescue clause - it is a raw JS catch that takes only the
+    # flagged jump for its own tag. The tag stack is what Kernel#throw reads
+    # to know whether a matching catch is active; every frame pops its own tag
+    # in the finally, so an unwinding jump leaves the stack right behind it.
     tag ||= ::Object.new
-    yield(tag)
-  rescue ::UncaughtThrowError => e
-    return e.value if e.tag == tag
-    ::Kernel.raise
+    %x{
+      var tags = Opal.catch_tags || (Opal.catch_tags = []);
+      var catch_tag = #{tag};
+      tags.push(catch_tag);
+      try {
+        return #{yield(tag)};
+      } catch (e) {
+        if (e != null && e.$$throw_flow && (catch_tag === e.tag || catch_tag['$=='](e.tag))) {
+          $pop_exception(e);
+          return e.$value();
+        }
+        throw e;
+      } finally {
+        tags.pop();
+      }
+    }
   end
 
   # chomp - not supported
@@ -1087,7 +1107,25 @@ module ::Kernel
 
   def throw(tag, obj = nil)
     # Transfers control to the end of the active catch block waiting for tag.
-    ::Kernel.raise ::UncaughtThrowError.new(tag, obj)
+    error = ::UncaughtThrowError.new(tag, obj)
+    # While a catch with a matching tag is on the stack this is a jump, not an
+    # exception: Opal.rescue refuses every candidate match for the flagged
+    # object, so no rescue clause - not even `rescue Exception` - can swallow
+    # it, and only the catch handler takes it. With no matching catch active
+    # the object stays the ordinary UncaughtThrowError CRuby answers for an
+    # uncaught throw, rescuable like any other StandardError.
+    %x{
+      var tags = Opal.catch_tags;
+      if (tags) {
+        for (var i = 0; i < tags.length; i++) {
+          if (tags[i] === #{tag} || tags[i]['$=='](#{tag})) {
+            error.$$throw_flow = true;
+            break;
+          }
+        }
+      }
+    }
+    raise error
   end
 
   # trace_var - not supported
