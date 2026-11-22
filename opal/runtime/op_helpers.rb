@@ -10,27 +10,53 @@ module ::Opal
   # ----------------
 
   %x{
-    function are_both_numbers(l,r) {
-      return typeof(l) === 'number' && typeof(r) === 'number'
+    // CRuby invalidates its numeric inline caches when an operator method
+    // is overridden (Integer.prepend(M), a Numeric#+ redefinition, ...).
+    // The JS fast path stays allowed only while the method the prototype
+    // chain answers is still the boot one; any override changes the
+    // function the lookup finds, and the call falls through to it. The
+    // pristine function is recorded on the first numeric call - boot runs
+    // numeric operators before any user code can override them.
+    var $pristine_ops = {};
+    function num_fast(l, r, jsid, op) {
+      if (typeof l === 'number' && typeof r === 'number') {
+        var fn = l[jsid];
+        if (fn !== $pristine_ops[jsid] &&
+            !($pristine_ops[jsid] === undefined && typeof fn === 'function' &&
+              ($pristine_ops[jsid] = fn))) {
+          return fn === undefined ? l[jsid](r) : fn.call(l, r);
+        }
+        switch (op) {
+          case 0: return l + r;
+          case 1: return l - r;
+          case 2: return l * r;
+          case 3: return l / r;
+          case 4: return l < r;
+          case 5: return l > r;
+          case 6: return l <= r;
+          default: return l >= r;
+        }
+      }
+      return l[jsid](r);
     }
   }
 
   def self.rb_plus(l, r) =
-    `are_both_numbers(l,r) ? l + r : l['$+'](r)`
+    `num_fast(l, r, '$+', 0)`
   def self.rb_minus(l, r) =
-    `are_both_numbers(l,r) ? l - r : l['$-'](r)`
+    `num_fast(l, r, '$-', 1)`
   def self.rb_times(l, r) =
-    `are_both_numbers(l,r) ? l * r : l['$*'](r)`
+    `num_fast(l, r, '$*', 2)`
   def self.rb_divide(l, r) =
-    `are_both_numbers(l,r) ? l / r : l['$/'](r)`
+    `num_fast(l, r, '$/', 3)`
   def self.rb_lt(l, r) =
-    `are_both_numbers(l,r) ? l < r : l['$<'](r)`
+    `num_fast(l, r, '$<', 4)`
   def self.rb_gt(l, r) =
-    `are_both_numbers(l,r) ? l > r : l['$>'](r)`
+    `num_fast(l, r, '$>', 5)`
   def self.rb_le(l, r) =
-    `are_both_numbers(l,r) ? l <= r : l['$<='](r)`
+    `num_fast(l, r, '$<=', 6)`
   def self.rb_ge(l, r) =
-    `are_both_numbers(l,r) ? l >= r : l['$>='](r)`
+    `num_fast(l, r, '$>=', 7)`
 
   # Optimized helpers for calls like $truthy((a)['$==='](b)) -> $eqeqeq(a, b)
   %x{

@@ -635,6 +635,23 @@ module ::Opal
   # Super call
   # ----------
 
+  # The prototype that actually holds a class's methods: for bridged
+  # numeric subclasses (Integer/Float/Numeric share the native Number
+  # table) that is the native table, redirected through the prepend dummy
+  # when one has been made.
+  def self.effective_proto(mod)
+    %x{
+      var proto = mod.$$prototype;
+      if (mod.$$is_number_class && !$has_own(proto, '$$is_number')) {
+        proto = #{::Number}.$$prototype;
+      }
+      if (proto.hasOwnProperty('$$dummy')) {
+        proto = proto.$$define_methods_on;
+      }
+      return proto;
+    }
+  end
+
   # Super dispatcher
   def self.find_super(obj, mid, current_func, defcheck, allow_stubs)
     %x{
@@ -653,11 +670,7 @@ module ::Opal
 
       for (i = current_index + 1; i < ancestors.length; i++) {
         ancestor = ancestors[i];
-        var proto = ancestor.$$prototype;
-
-        if (proto.hasOwnProperty('$$dummy')) {
-          proto = proto.$$define_methods_on;
-        }
+        var proto = Opal.effective_proto(ancestor);
 
         if (proto.hasOwnProperty(jsid)) {
           super_method = proto[jsid];
