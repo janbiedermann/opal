@@ -98,17 +98,18 @@ class ::Hash < `Map`
       if (!hash.$$is_hash) {
         #{::Kernel.raise ::TypeError, "wrong argument type #{hash.nil? ? 'nil' : hash.class} (expected Hash)"}
       }
-      return false;
+      return !!hash.$$is_kwargs;
     }
   end
 
-  # A copy of the hash (as a hash flagged as keywords).
+  # A copy of the hash (as a hash flagged as keywords); CRuby's copy keeps
+  # the class, the ivars, the default value/proc and the identity flag.
   def self.ruby2_keywords_hash(hash)
     %x{
       if (!hash.$$is_hash) {
         #{::Kernel.raise ::TypeError, "wrong argument type #{hash.nil? ? 'nil' : hash.class} (expected Hash)"}
       }
-      return hash['$dup']();
+      return Opal.ruby2_keywords_copy(hash);
     }
   end
 

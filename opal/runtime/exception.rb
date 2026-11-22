@@ -86,6 +86,11 @@ module ::Opal
   # be a value, or an array of values.  Returns null if not found.
   def self.rescue(exception, candidates)
     %x{
+      // A live throw jump (Kernel#throw with a matching catch on the stack)
+      // is control flow, not an exception: CRuby lets it unwind through every
+      // rescue clause, at any class, and only the enclosing catch takes it.
+      if (exception != null && exception.$$throw_flow) return null;
+
       for (var candidate, i = 0; i < candidates.length; i++) {
         candidate = candidates[i];
 

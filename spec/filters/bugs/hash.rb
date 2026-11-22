@@ -27,9 +27,5 @@ opal_filter "Hash" do
   fails "Hash#to_s does not call #to_str on the object returned from #to_s when it is not a String" # Exception: Cannot convert object to primitive value
   fails "Hash.[] raises for elements that are not arrays" # Symbol is String in Opal: CRuby's "wrong element type Symbol at N" cannot be named from a String key
   fails "Hash.new raises an error if unknown keyword arguments are passed" # Opal hands trailing kwargs and a positional Hash literal to initialize the same way, so Hash.new(unknown: true) cannot raise while Hash.new({unknown: true}) stays legal
-  fails "Hash.ruby2_keywords_hash copies instance variables" # Expected nil == 42 to be truthy but was false
-  fails "Hash.ruby2_keywords_hash returns a copy of a Hash and marks the copy as a keywords Hash" # Expected false == true to be truthy but was false
-  fails "Hash.ruby2_keywords_hash returns an instance of the subclass if called on an instance of a subclass of Hash" # Expected false == true to be truthy but was false
-  fails "Hash.ruby2_keywords_hash? returns true if the Hash is a keywords Hash marked by Module#ruby2_keywords" # Expected false == true to be truthy but was false  
   fails "Hash.try_convert sends #to_hash to the argument and raises TypeError if it's not a kind of Hash" # Expected TypeError (can't convert MockObject to Hash (MockObject#to_hash gives Object)) but got: TypeError (can't convert MockObject into Hash (MockObject#to_hash gives Object))
 end

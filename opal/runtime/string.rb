@@ -99,6 +99,18 @@ module ::Opal
         }
         return stringified;
       }
+      else if (Opal.send != null && obj.$method_missing != null) {
+        // No to_s slot at all (a BasicObject descendant). CRuby's
+        // rb_obj_as_string *sends* to_s, so the receiver's method_missing
+        // answers: BasicObject#method_missing raises the NoMethodError the
+        // specs pin, and one that answers a non-String (Symbol) falls to the
+        // internal representation, as in CRuby.
+        stringified = Opal.send(obj, 'to_s', [], nil, nil);
+        if (typeof stringified !== 'string' && !(stringified != null && stringified.$$is_string)) {
+          stringified = Opal.fallback_to_s(obj);
+        }
+        return stringified;
+      }
       else {
         return obj.toString();
       }

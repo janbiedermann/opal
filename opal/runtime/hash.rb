@@ -59,15 +59,12 @@ module ::Opal
   end
 
   # The **hash (kwsplat) call site: mark the callee's kwargs. to_hash answers
-  # the user's own Hash, so the flag goes on a copy.
+  # the user's own Hash, so the flag goes on a copy - and an already flagged
+  # Hash is copied again (CRuby never hands one flagged Hash to two calls).
   def self.mark_kwargs(hash)
     %x{
-      if (hash != null && hash.$$is_hash && !hash.$$is_kwargs) {
-        var h = new Map();
-        h.$$is_kwargs = true;
-        Opal.hash_clone(hash, h);
-        return h;
-      }
+      if (hash != null && hash.$$is_hash)
+        return Opal.ruby2_keywords_copy(hash);
       return hash;
     }
   end
@@ -79,6 +76,73 @@ module ::Opal
     %x{
       if (value == null || value === Opal.nil) return new Map();
       return Opal.to_hash(value);
+    }
+  end
+
+  # Copy a flag-marked Hash: the flag never rewrites the caller's own
+  # Hash - boundaries (the **kwsplat mark, a marked body's splat,
+  # Hash.ruby2_keywords_hash) pass a copy. The copy keeps the class, the
+  # instance variables, the default value/proc and the identity flag.
+  def self.ruby2_keywords_copy(hash)
+    %x{
+      var h = hash.$dup();
+      h['$copy_instance_variables'](hash);
+      h.$$is_kwargs = true;
+      return h;
+    }
+  end
+
+  # Whether a Method/Proc#parameters list is a keyword forwarder: an
+  # argument splat, no post-required parameters after it (Opal spells them
+  # req too) and no keyword parameters. The -A metadata answers undefined
+  # when absent, and then the shape goes unchecked.
+  def self.ruby2_keywords_shape(params)
+    %x{
+      if (params == null) return true;
+      var seenRest = false;
+      for (var i = 0; i < params.length; i++) {
+        var t = params[i][0];
+        if (t === 'rest') {
+          if (i > 0 && params[i - 1][0] === 'req') return false;
+          seenRest = true;
+        } else if (t === 'req' || t === 'opt' || t === 'key' || t === 'keyreq' || t === 'keyrest') {
+          if (t === 'req' || t === 'opt') {
+            // required/optional parameters bound after the splat are the
+            // post arguments CRuby refuses the flag for
+            if (seenRest) return false;
+          } else {
+            return false;
+          }
+        }
+      }
+      return seenRest;
+    }
+  end
+
+  # A *splat call argument list (the compiler emits this for SplatNode):
+  # CRuby copies a flagged trailing Hash as it leaves one call through the
+  # splat and UNFLAGS the copy: the flag marks "came from a kwargs call
+  # site", and it does not survive a delegation through an unmarked *args.
+  # The caller's own flagged Hash is never rewritten.
+  def self.to_a_r2k(value)
+    %x{
+      var arr = Opal.to_a(value);
+      if (arr != null) {
+        var last = arr[arr.length - 1];
+        if (last != null && last.$$is_hash && last.$$is_kwargs)
+          arr[arr.length - 1] = Opal.hash2_copy_unflagged(last);
+      }
+      return arr;
+    }
+  end
+
+  # The plain (unflagged) Hash copy the splat crossing hands out: the
+  # caller's flagged Hash is never rewritten.
+  def self.hash2_copy_unflagged(hash)
+    %x{
+      var h = hash.$dup();
+      h['$copy_instance_variables'](hash);
+      return h;
     }
   end
 
