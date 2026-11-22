@@ -78,6 +78,12 @@ module ::Opal
       }
       $prop(proto, jsid, body);
 
+      // CRuby resets a redefined method's visibility: drop any earlier mark
+      // on this table (the toggles and the initialize rule below re-mark)
+      Opal.unmark_private(mod, jsid);
+      Opal.unmark_protected(mod, jsid);
+      Opal.unmark_public(mod, jsid);
+
       if (mod.$$is_module) {
         if (mod.$$module_function && !no_module_function) {
           // the toggle form makes both: the module copy AND the private
@@ -111,9 +117,21 @@ module ::Opal
       }
 
       // initialize is private wherever a def defines it (CRuby's rule, and
-      // it holds for modules too)
-      if (jsid === '$initialize') {
+      // it holds for modules too) - but NOT on singleton classes, where an
+      // initialize (the module_function copy of one, `def o.initialize`) is
+      // an ordinary public singleton method
+      if (jsid === '$initialize' && !mod.$$singleton_of) {
         Opal.mark_private(mod, jsid);
+      }
+
+      // pinned visibility (the Kernel-function protocol): a name whose
+      // visibility the runtime pins - CRuby keeps Kernel functions private
+      // although corelib re-opens the Kernel module repeatedly, and each
+      // re-definition would otherwise reset the mark to public
+      if (Object.hasOwn(mod, '$$pin_names')) {
+        var pv = mod.$$pin_names[jsid];
+        if (pv === 'private') Opal.mark_private(mod, jsid);
+        else if (pv === 'protected') Opal.mark_protected(mod, jsid);
       }
 
       const name = jsid.substr(1), singleton_of = mod.$$singleton_of;
@@ -141,6 +159,10 @@ module ::Opal
         var p = mod.$$protected_names.indexOf(jsid);
         if (p !== -1) mod.$$protected_names.splice(p, 1);
       }
+      if (Object.hasOwn(mod, '$$public_names')) {
+        var q = mod.$$public_names.indexOf(jsid);
+        if (q !== -1) mod.$$public_names.splice(q, 1);
+      }
       return null;
     }
   end
@@ -161,6 +183,67 @@ module ::Opal
       if (Object.hasOwn(mod, '$$private_names')) {
         var p = mod.$$private_names.indexOf(jsid);
         if (p !== -1) mod.$$private_names.splice(p, 1);
+      }
+      if (Object.hasOwn(mod, '$$public_names')) {
+        var q = mod.$$public_names.indexOf(jsid);
+        if (q !== -1) mod.$$public_names.splice(q, 1);
+      }
+      return null;
+    }
+  end
+
+  # A public CLONE mark (CRuby's entry copy): a visibility change of an
+  # inherited method records the new visibility on the RECEIVER's table, so
+  # the change shadows the ancestor's mark along the receiver's subtree
+  # only. Public is the absence of a mark in the defining table, so a
+  # publicized inherited name needs an explicit $$public_names entry.
+  def self.mark_public(mod, jsid)
+    %x{
+      if (!Object.hasOwn(mod, '$$public_names')) mod.$$public_names = [];
+      if (mod.$$public_names.indexOf(jsid) === -1) mod.$$public_names.push(jsid);
+      if (Object.hasOwn(mod, '$$private_names')) {
+        var p = mod.$$private_names.indexOf(jsid);
+        if (p !== -1) mod.$$private_names.splice(p, 1);
+      }
+      if (Object.hasOwn(mod, '$$protected_names')) {
+        var q = mod.$$protected_names.indexOf(jsid);
+        if (q !== -1) mod.$$protected_names.splice(q, 1);
+      }
+      return null;
+    }
+  end
+
+  def self.unmark_public(mod, jsid)
+    %x{
+      if (!Object.hasOwn(mod, '$$public_names')) return null;
+      var i = mod.$$public_names.indexOf(jsid);
+      if (i !== -1) mod.$$public_names.splice(i, 1);
+      return null;
+    }
+  end
+
+  # CRuby's effective visibility of a name at a class/module: walk the
+  # Ruby ancestor order; the nearest table that either MARKS the name (a
+  # def-site or clone mark) or owns its definition answers - a definition
+  # in a nearer table resets visibility to public, a stub entry hides the
+  # name (undefined). Answers [table, 'private'|'protected'|'public'] or
+  # null when no lookup entry is reachable.
+  def self.resolve_visibility(mod, jsid)
+    %x{
+      var mods = Opal.ancestors(mod);
+      for (var i = 0; i < mods.length; i++) {
+        var cmod = mods[i], proto = cmod.$$prototype;
+        if (Object.hasOwn(proto, '$$dummy')) proto = proto.$$define_methods_on;
+        if (Object.hasOwn(cmod, '$$private_names') && cmod.$$private_names.indexOf(jsid) !== -1)
+          return [cmod, 'private'];
+        if (Object.hasOwn(cmod, '$$protected_names') && cmod.$$protected_names.indexOf(jsid) !== -1)
+          return [cmod, 'protected'];
+        if (Object.hasOwn(cmod, '$$public_names') && cmod.$$public_names.indexOf(jsid) !== -1)
+          return [cmod, 'public'];
+        if (Object.hasOwn(proto, jsid)) {
+          if (proto[jsid] && proto[jsid].$$stub) return null;
+          return [cmod, 'public'];
+        }
       }
       return null;
     }
@@ -439,6 +522,14 @@ module ::Opal
             var method = proto[prop];
 
             if (!method.$$stub) {
+              // Module#instance_methods answers public and protected names
+              // only; resolve each through the receiver's chain, so a private
+              // mark - at the definition or as a clone override - drops it
+              var rv = Opal.resolve_visibility(mod, prop);
+              if (rv === null || rv[1] === 'private') {
+                processed[prop] = true;
+                continue;
+              }
               var method_name = prop.slice(1);
               results.push(method_name);
             }
@@ -468,10 +559,22 @@ module ::Opal
         if (Opal.is_method(prop)) {
           var method = proto[prop];
 
-          if (!method.$$stub) {
+          if (!method.$$stub && !(Object.hasOwn(mod, '$$private_names') && mod.$$private_names.indexOf(prop) !== -1)) {
             var method_name = prop.slice(1);
             results.push(method_name);
           }
+        }
+      }
+
+      // a publicized inherited name (CRuby's clone entry) IS an entry of
+      // this table: it belongs to the own public list too
+      if (Object.hasOwn(mod, '$$public_names')) {
+        for (var k = 0; k < mod.$$public_names.length; k++) {
+          var pid = mod.$$public_names[k];
+          if (!Opal.is_method(pid)) continue;
+          if (Object.hasOwn(proto, pid) && proto[pid].$$stub) continue; // own undef hides it
+          var pname = pid.slice(1);
+          if (results.indexOf(pname) === -1) results.push(pname);
         }
       }
 

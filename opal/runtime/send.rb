@@ -42,8 +42,31 @@ module ::Opal
         $raise(Opal.NameError, "Passed method should be a string or a function");
       }
 
+      if (block != null && body != null && body.$$ub)
+        Opal.unused_block_warning(body, blockopts);
+
       return Opal.send2(recv, body, method, args, block, blockopts);
     }
+  end
+
+  # CRuby's :strict_unused_block warning: a call that passes a block to a
+  # definition that cannot use it. The marker (body.$$ub = [name, def file,
+  # def line]) and the call-site stamp (blockopts.$$cl = [file, line]) only
+  # exist in -A-compiled code; the gate is the category tri-state through
+  # Opal.unused_block_warn_p, and only the first call to one definition
+  # body warns. Singleton methods of objects are named bare, class-level
+  # entries get the owner prefix (K#m instance / K.m singleton-of-class).
+  # Returns the message when the warning fires, nil otherwise.
+  def self.unused_block_warning(body, blockopts)
+    return nil unless `Opal.unused_block_warn_p && Opal.unused_block_warn_p()`
+
+    # Single-line expression x-string (runtime-mode files have no $dstr and
+    # a multiline %x{} cannot be an assignment RHS).
+    msg = `(() => { if (body.$$ub_warned) return null; var ub_cl = (blockopts != null && typeof blockopts === "object") ? blockopts.$$cl : undefined; if (ub_cl === undefined) return null; body.$$ub_warned = true; var ub_name = body.$$ub[0], ub_file = body.$$ub[1], ub_line = body.$$ub[2]; var owner = body.$$owner, label; if (owner != null && owner.$$is_singleton) { var att = owner.$$attached; label = (att != null && (att.$$is_class || att.$$is_module)) ? att.$name() + "." + ub_name : ub_name; } else if (owner != null && (owner.$$is_class || owner.$$is_module)) { label = owner.$name() + "#" + ub_name; } else label = ub_name; return ub_cl[0] + ":" + ub_cl[1] + ": warning: the block passed to '" + label + "' defined at " + ub_file + ":" + ub_line + " may be ignored"; })()`
+    return nil if `msg === null`
+
+    ::Kernel.warn msg
+    msg
   end
 
   def self.send2(recv, body, method, args, block, blockopts)

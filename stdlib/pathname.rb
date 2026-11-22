@@ -805,4 +805,9 @@ module Kernel
     return path if Pathname === path
     Pathname.new(path)
   end
+
+  # CRuby lists Pathname among Kernel's private instance functions with a
+  # public singleton on the module (corelib/kernel.rb's kernel_fun names it,
+  # the singleton copy waits for this definition).
+  %x{ Opal.kernel_function('Pathname') }
 end

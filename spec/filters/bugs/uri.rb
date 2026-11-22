@@ -12,5 +12,5 @@ opal_filter "URI" do
   fails "URI::Parser#parse populates the components of a parsed URI::MailTo object" # the mailto scheme is not ported
   fails "URI::Parser#parse returns a URI::LDAP object when parsing an LDAP URI" # the ldap scheme is not ported
   fails "URI::Parser#parse returns a URI::MailTo object when passed a mailto URI" # the mailto scheme is not ported
-  fails "the URI method does not add a URI method to Object instances" # Opal's module_function leaves the instance copy public
+  fails "the URI method does not add a URI method to Object instances" # the module_function instance copy is now marked private, but respond_to? never consults the visibility lists (no enforcement model)
 end

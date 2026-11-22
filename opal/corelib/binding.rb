@@ -218,3 +218,17 @@ TOPLEVEL_BINDING = ::Binding.new(
   [], self, ['<main>', 0],
   irb_vars: true
 )
+
+# CRuby's Kernel#local_variables answers the current binding's visible
+# local-variable table (the hidden implicit params stay out, as in CRuby).
+module ::Kernel
+  def local_variables
+    binding.local_variables
+  end
+end
+
+# CRuby's Kernel#binding/#local_variables have public singletons on the
+# Kernel module; corelib/kernel.rb's kernel_fun names them but this file
+# loads after it, so the copies land here.
+%x{ Opal.kernel_function('binding') }
+%x{ Opal.kernel_function('local_variables') }

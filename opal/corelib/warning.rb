@@ -9,7 +9,16 @@ module ::Warning
     $categories.deprecated = nil;
     $categories.experimental = true;
     $categories.performance = false;
-    $categories.strict_unused_block = false;
+    // CRuby 4.0.9 reads :strict_unused_block as false whenever it was not
+    // set true (the READOUT ignores $VERBOSE), and the warning gate is
+    // simply "verbose OR category true": assigning false disables nothing
+    // (probes; the 'can be disabled' spec example passes on the runtime's
+    // per-definition dedup table, not on the category).
+    $categories.strict_unused_block = nil;
+
+    Opal.unused_block_warn_p = function () {
+      return $categories['strict_unused_block'] === true || $gvars.VERBOSE === true;
+    };
 
     function warn_category(category) {
       if (!category.$$is_string) {

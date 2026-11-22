@@ -22,3 +22,53 @@ class << self
     ::Kernel.raise 'main.using is permitted only at toplevel'
   end
 end
+
+# CRuby's Kernel#autoload/#autoload? are private Kernel instance functions
+# that work on the toplevel constant table (Object); corelib/kernel.rb's
+# kernel_fun names mark them private and pin that visibility through the
+# redefinitions below. The Kernel module's singleton pair redirects to
+# Object as the instance forms do (Module's inherited entry would run
+# against Kernel's own constant table).
+module ::Kernel
+  def autoload(const, path)
+    ::Object.instance_method(:autoload).bind_call(::Object, const, path)
+  end
+
+  def autoload?(const)
+    ::Object.instance_method(:autoload?).bind_call(::Object, const)
+  end
+
+  def self.autoload(const, path)
+    ::Object.autoload(const, path)
+  end
+
+  def self.autoload?(const)
+    ::Object.autoload?(const)
+  end
+end
+
+# CRuby's Kernel#autoload/#autoload? are private Kernel instance functions
+# that work on the toplevel constant table (Object); the Kernel module's own
+# singleton answer comes through Module. These bodies serve instance-form
+# calls, and corelib/kernel.rb's kernel_fun marks them private; the slot is
+# found at the Object entry the same way CRuby's containment reaches it.
+module ::Kernel
+  def autoload(const, path)
+    ::Object.instance_method(:autoload).bind_call(::Object, const, path)
+  end
+
+  def autoload?(const)
+    ::Object.instance_method(:autoload?).bind_call(::Object, const)
+  end
+
+  # CRuby's Kernel.singleton_methods(false) names autoload/autoload? in the
+  # module's own singleton table; Module's inherited entry would run against
+  # Kernel's own table, so these redirect to Object as the instance forms do.
+  def self.autoload(const, path)
+    ::Object.autoload(const, path)
+  end
+
+  def self.autoload?(const)
+    ::Object.autoload?(const)
+  end
+end

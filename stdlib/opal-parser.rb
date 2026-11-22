@@ -51,6 +51,11 @@ module Opal
       js_compiler, js_options = `#{JS}.Compiler`, Compiler.js_options(options)
       # compile-time warnings go to Kernel#warn, as with the Ruby compiler
       `js_options.warning = function(text) { #{::Kernel.warn(`text`)} }`
+      # verbose-level parse warnings (duplicated when clauses) follow the
+      # live $VERBOSE, exactly as CRuby's parser gates them
+      if $VERBOSE == true
+        `js_options.verbose_warnings = true`
+      end
       @js = `new js_compiler(source, js_options)`
     end
 
@@ -230,6 +235,10 @@ module Kernel
     eval `r.responseText`
   end
 end
+
+# The Kernel#eval stub copied its singleton at corelib/unsupported time;
+# refresh the Kernel singleton onto this real body.
+%x{ Opal.kernel_function('eval') }
 
 %x{
   Opal.compile = function(str, options) {
