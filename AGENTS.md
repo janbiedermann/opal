@@ -858,6 +858,31 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   needs `# helpers: raise` (the file writes no unqualified Ruby `raise`).
   Re-run the baked-index update as the LAST edit before the matrix: an
   `# helpers` touch after the bake fails the lsp staleness gate.
+- throw/catch is control flow, not an exception (the ensure/throw family):
+  `Kernel#throw` builds an `UncaughtThrowError` and marks it `$$throw_flow`
+  ONLY while `Opal.catch_tags` (pushed per `Kernel#catch` frame, popped in a
+  `finally` so an unwinding jump leaves the stack right) holds a matching tag;
+  `Opal.rescue` (opal/runtime/exception.rb) answers no match for a flagged
+  object, which is what makes every compiled `rescue` - at any class - and
+  `defined?`'s receiver try/catch transparent to the jump. CRuby probes that
+  pinned the model: with no matching catch the throw IS an ordinary
+  UncaughtThrowError ("uncaught throw :a", rescuable), `catch(:a) { raise
+  UncaughtThrowError.new(:a, 1) }` escapes the catch (so catch's handler
+  cannot be a Ruby `rescue` clause - it is a raw JS catch taking only the
+  flagged error for its own tag, and it must `$pop_exception(e)` to pair the
+  raise's push), and ensure blocks still run on the jump. Related compiler
+  trap: `defined?(recv.call.other)` must evaluate the receiver as an
+  ORDINARY call (real arguments, side effects - the ScratchPad pins), not as
+  a nested defined?-existence test; the old shape called it with NO arguments
+  and read the resulting ArgumentError as "not defined".
+- String interpolation (`$dstr` -> `Opal.to_s`, opal/runtime/string.rb)
+  coerces by *sending* `to_s` like CRuby's rb_obj_as_string: no live slot
+  (a BasicObject descendant) goes through `Opal.send` and answers
+  method_missing's NoMethodError, and a non-String answer falls to
+  `Opal.fallback_to_s` - the old `obj.toString()` branch interpolated
+  "[object Object]" instead. A method_missing that answers a Symbol cannot
+  be told from one answering a String (Symbol is String), so CRuby's
+  "#<Foo:0x...>" for that shape stays out of reach.
 - `Method`/`UnboundMethod#super_method` walks the receiver's (or @source's)
   ancestors starting strictly *after* the position of the definition, and
   for an alias entry that position is the aliased body's home under the
@@ -1681,9 +1706,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `raise LoadError unless defined?(X)` guards where upstream wrote
   `begin require 'x'; rescue LoadError` - the builder resolves literal
   requires at build time and a dynamic require that misses at run time is
-  silently skipped; Opal models `throw` as an Exception, so a generic
-  `rescue Exception` catches the `throw :IRB_EXIT` of `exit` before the outer
-  `catch(:IRB_EXIT)` can (eval_input re-raises UncaughtThrowError instead);
+  silently skipped; Opal implements `throw`/`catch` as a flagged exception
+  that `Opal.rescue` refuses while a matching `catch` tag is on
+  `Opal.catch_tags`, so `throw :IRB_EXIT` unwinds through eval_input's
+  `rescue Interrupt, Exception` to the outer `catch(:IRB_EXIT)` as CRuby's
+  does (no port workaround needed there any more);
   `Proc#parameters` answers `[]` for blocks; and Prism `alias` + `super`
   demands the Visitor's base methods be eager under the *defining* name.
   For the raw reader: node's stdin fd is **non-blocking**, so
