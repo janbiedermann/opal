@@ -33,11 +33,12 @@ test("an accessor target caches a complex receiver once", () => {
 test("a splatted argument is expanded into the cached array once", () => {
   const js = compile("h = {}; h[*k()] ||= v");
 
-  // to_a on the splatted object runs at the single build of the arg array;
-  // the two call sites only re-splat the cached array
-  assert.equal(count(js, "$to_a(self.$k())"), 1, "the splat conversion runs once");
-  assert.match(js, /\$logical_op_recvr_tmp_\d+ = \[\]\.concat\(\$to_a\(self\.\$k\(\)\)\)/);
-  assert.equal(count(js, "$to_a($logical_op_recvr_tmp_"), 2, "both call sites re-splat the temp");
+  // to_a (the ruby2_keywords-aware splat conversion, Opal.to_a_r2k) on the
+  // splatted object runs at the single build of the arg array; the two call
+  // sites only re-splat the cached array
+  assert.equal(count(js, "$to_a_r2k(self.$k())"), 1, "the splat conversion runs once");
+  assert.match(js, /\$logical_op_recvr_tmp_\d+ = \[\]\.concat\(\$to_a_r2k\(self\.\$k\(\)\)\)/);
+  assert.equal(count(js, "$to_a_r2k($logical_op_recvr_tmp_"), 2, "both call sites re-splat the temp");
 });
 
 test("binary operator assignment caches the same way", () => {
