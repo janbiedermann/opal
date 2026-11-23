@@ -230,6 +230,16 @@
   }
   Opal.const_loc_key = $const_loc_key;
 
+  // Opal's own corelib sources: the analogue of CRuby's C-defined core.
+  // Module#const_source_location answers the empty location ([]) for the
+  // constants they define, and never a corelib file/line stamp. (Not the
+  // opal/ entry points: they only require, and the prefix would also
+  // swallow spec/opal files, which load as "opal/core/...".)
+  function $opal_core_file(file) {
+    return file.startsWith("corelib/");
+  }
+  Opal.opal_core_file = $opal_core_file;
+
   // Register the constant on a cref and opportunistically set the name of
   // unnamed classes/modules. `file` and `line` are the definition stamp the
   // class/module keyword nodes and constant assignments pass (a per-file
@@ -247,10 +257,25 @@
 
     // Remember where a class, module or constant was defined (CRuby's
     // "previous definition of X was here" line); a definition with no
-    // stamp passed (the runtime paths) keeps the previous entry.
-    if (file != null) {
+    // stamp passed (the runtime paths) keeps the previous entry. The
+    // per-module map answers Module#const_source_location, which CRuby
+    // also gives an anonymous module (no qualified key exists there),
+    // and keeps no entry for a definition CRuby cannot locate (the boot
+    // classes: const_source_location answers [] for them, as for the C
+    // core).
+    if (typeof file === "string") {
       var loc_key = $const_loc_key(cref, name);
       if (loc_key != null) Opal.const_locations[loc_key] = [file, line];
+      // The per-module map answers Module#const_source_location, which
+      // CRuby also gives an anonymous module (no qualified key exists
+      // there). Opal's own core (corelib/, opal/) is its C-core analogue:
+      // those definitions get no entry, and const_source_location answers
+      // [] for them, as CRuby does for the C-defined constants.
+      if (!$opal_core_file(file)) {
+        if (!Object.hasOwn(cref, "$$const_locs") && Object.isExtensible(cref))
+          cref.$$const_locs = Object.create(null);
+        if (cref.$$const_locs) cref.$$const_locs[name] = [file, line];
+      }
     }
 
     if (value.$$is_a_module) {

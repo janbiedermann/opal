@@ -301,7 +301,7 @@ class ::Module
     `defined_names`
   end
 
-  def autoload(const, path)
+  def autoload(const, path, file = nil, line = nil)
     %x{
       // Kernel.autoload names the toplevel constant table (CRuby's Kernel
       // autoload runs against the cref, Object at the top level), not
@@ -323,7 +323,11 @@ class ::Module
           self.$$autoload = {};
         }
         Opal.const_cache_version++;
-        self.$$autoload[#{const}] = { path: #{path}, loaded: false, required: false, success: false, exception: false };
+        // the compiler stamps the call site (the trailing optional args)
+        // so const_source_location can answer the autoload location while
+        // the entry is unresolved
+        self.$$autoload[#{const}] = { path: #{path}, loaded: false, required: false, success: false, exception: false,
+          loc: typeof file === 'string' && !Opal.opal_core_file(file) ? [file, line] : null };
 
         if (self.$const_added && !self.$const_added.$$pristine) {
           self.$const_added(#{const});
@@ -495,7 +499,7 @@ class ::Module
     ::Kernel.raise ::NameError.new("uninitialized constant #{full_const_name}", name)
   end
 
-  def const_set(name, value)
+  def const_set(name, value, file = nil, line = nil)
     `$deny_frozen_access(self)`
 
     name = ::Opal.const_name!(name)
@@ -504,9 +508,46 @@ class ::Module
       ::Kernel.raise ::NameError.new("wrong constant name #{name}", name)
     end
 
-    `$const_set(self, name, value)`
+    # the compiler stamps the call site (the trailing optional args) so
+    # const_source_location answers where const_set assigned the constant
+    `$const_set(self, name, value, file, line)`
 
     value
+  end
+
+  def const_source_location(name, inherit = true)
+    name = Opal.const_name!(name)
+
+    # the same name-form split as const_get: a String may name a path, and
+    # the leading '::' searches the toplevel table (a Symbol carrying '::'
+    # is CRuby's NameError - unreachable here, Symbol is String). The
+    # whole string is what the NameError names.
+    full = name
+    ::Kernel.raise ::NameError.new("wrong constant name #{full}", full) if name == '::'
+    base = self
+    if name.start_with?('::')
+      base = ::Object
+      name = name[2..-1]
+    end
+
+    if name['::']
+      parts = name.split('::')
+      name = parts.pop
+      parts.each do |segment|
+        unless segment =~ ::Opal::CONST_NAME_REGEXP
+          ::Kernel.raise ::NameError.new("wrong constant name #{full}", full)
+        end
+        base = base.const_get(segment)
+      end
+      return base.const_source_location(name, inherit)
+    end
+
+    unless name =~ ::Opal::CONST_NAME_REGEXP
+      ::Kernel.raise ::NameError.new("wrong constant name #{full}", full)
+    end
+
+    loc = ::Opal.const_source_location(base, name, inherit)
+    loc
   end
 
   def public_constant(const_name)

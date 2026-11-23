@@ -61,6 +61,43 @@ module ::Opal
     }
   end
 
+  # The Module#const_source_location search: walks the same chain as the
+  # lookups (own entry first, then the ancestors, then Object's chain for
+  # a Module receiver; inherit false restricts to the receiver itself) and
+  # answers the entry's definition stamp [file, line], [] for an entry with
+  # no stamp (CRuby's answer for the C-defined core), or nil when nothing
+  # is found. An unresolved autoload is read, never fired.
+  def self.const_source_location(cref, name, inherit)
+    %x{
+      var i, ii, mods, mod, loc;
+
+      if (cref == null || cref === '::') cref = $Object;
+
+      if (!cref.$$is_module && !cref.$$is_class) {
+        $raise(Opal.TypeError, cref.toString() + " is not a class/module");
+      }
+
+      if (inherit === false || inherit === nil) mods = [cref];
+      else if (cref.$$is_module) mods = $ancestors(cref).concat($ancestors($Object));
+      else mods = $ancestors(cref);
+
+      for (i = 0, ii = mods.length; i < ii; i++) {
+        mod = mods[i];
+
+        if (mod.$$const && $has_own(mod.$$const, name)) {
+          loc = mod.$$const_locs && mod.$$const_locs[name];
+          return loc == null ? [] : loc;
+        }
+        if (mod.$$autoload && mod.$$autoload[name]) {
+          loc = mod.$$autoload[name].loc;
+          return loc == null ? [] : loc;
+        }
+      }
+
+      return nil;
+    }
+  end
+
   # The deprecate_constant warning: category :deprecated, CRuby's
   # "constant <owner>::NAME is deprecated" shape. The message is built in
   # JS: a runtime-mode file has no $dstr helper for Ruby interpolation.

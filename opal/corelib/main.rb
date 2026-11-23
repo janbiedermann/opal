@@ -31,16 +31,16 @@ end
 # Object as the instance forms do (Module's inherited entry would run
 # against Kernel's own constant table).
 module ::Kernel
-  def autoload(const, path)
-    ::Object.instance_method(:autoload).bind_call(::Object, const, path)
+  def autoload(const, path, file = nil, line = nil)
+    ::Object.instance_method(:autoload).bind_call(::Object, const, path, file, line)
   end
 
   def autoload?(const)
     ::Object.instance_method(:autoload?).bind_call(::Object, const)
   end
 
-  def self.autoload(const, path)
-    ::Object.autoload(const, path)
+  def self.autoload(const, path, file = nil, line = nil)
+    ::Object.autoload(const, path, file, line)
   end
 
   def self.autoload?(const)
@@ -54,8 +54,8 @@ end
 # calls, and corelib/kernel.rb's kernel_fun marks them private; the slot is
 # found at the Object entry the same way CRuby's containment reaches it.
 module ::Kernel
-  def autoload(const, path)
-    ::Object.instance_method(:autoload).bind_call(::Object, const, path)
+  def autoload(const, path, file = nil, line = nil)
+    ::Object.instance_method(:autoload).bind_call(::Object, const, path, file, line)
   end
 
   def autoload?(const)
@@ -65,8 +65,8 @@ module ::Kernel
   # CRuby's Kernel.singleton_methods(false) names autoload/autoload? in the
   # module's own singleton table; Module's inherited entry would run against
   # Kernel's own table, so these redirect to Object as the instance forms do.
-  def self.autoload(const, path)
-    ::Object.autoload(const, path)
+  def self.autoload(const, path, file = nil, line = nil)
+    ::Object.autoload(const, path, file, line)
   end
 
   def self.autoload?(const)
