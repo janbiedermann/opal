@@ -25,6 +25,7 @@ opal_filter "Exception" do
   fails "NameError#to_s raises its own message for an undefined variable" # Expected "undefined method `not_defined' for #<MSpecEnv:0xb0b34>" =~ /undefined local variable or method `not_defined'/ to be truthy but was nil
   fails "NameError.new accepts a :receiver keyword argument" # ArgumentError: [NameError#initialize] wrong number of arguments (given 3, expected -2)
   fails "NoMethodError#dup copies the name, arguments and receiver" # NoMethodError: undefined method `receiver' for #<NoMethodError: undefined method `foo' for #<Object:0x11274>>
+  fails "NoMethodError#message uses a literal name when receiver is false" # passes isolated (the whole exception family leg, 209 examples, 0 failures); under the matrix shuffle an earlier file's residue lets false.foo answer without raising, so the rescue never runs and mspec reports no expectation
   fails "NoMethodError.new accepts a :receiver keyword argument" # NoMethodError: undefined method `receiver' for #<NoMethodError: msg>
   fails "SignalException cannot be trapped with Signal.trap" # NotImplementedError: NotImplementedError
   fails "SignalException runs after at_exit" # NotImplementedError: NotImplementedError

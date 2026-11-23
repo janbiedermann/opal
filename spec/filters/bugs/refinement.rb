@@ -1,5 +1,6 @@
 # NOTE: run npm run format-filters after changing this file
 opal_filter "refinement" do
+  fails "Refinement#import_methods correctly sets owner as the refinement module" # import_methods is unimplemented, and Opal's using never inserts a refinement into the refined class' ancestors, so String.instance_method cannot see an imported method even once
   fails "Refinement#import_methods doesn't import any methods if one of the arguments is not a module" # Expected TypeError but got: NoMethodError (undefined method `import_methods' for #<refinement:String@#<Module:0x42ca2>>)
   fails "Refinement#import_methods doesn't import methods from included/prepended modules" # NoMethodError: undefined method `import_methods' for #<refinement:String@#<Module:0x42cb0>>
   fails "Refinement#import_methods doesn't import module's class methods" # NoMethodError: undefined method `import_methods' for #<refinement:String@#<Module:0x42cbc>>
