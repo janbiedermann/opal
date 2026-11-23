@@ -43,6 +43,9 @@ opal_filter "language" do
   fails "Allowed characters allows not ASCII upcased characters at the beginning" # NameError: wrong constant name ἍBB
   fails "An Exception reaching the top level kills all threads and fibers, ensure clauses are only run for threads current fibers, not for suspended fibers with ensure on non-root fiber" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x29a62>
   fails "An Exception reaching the top level kills all threads and fibers, ensure clauses are only run for threads current fibers, not for suspended fibers with ensure on the root fiber" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x29a62>
+  fails "An endless method definition with a setter name is reported as a parse error by Ripper" # NameError: uninitialized constant Ripper (the ripper library is not ported)
+  fails "An endless method definition with an operator name ending in `=` is not reported as a parse error by Ripper" # NameError: uninitialized constant Ripper (the ripper library is not ported)
+  fails "An ensure block inside 'do end' block does not introduce extra backtrace entries" # compiled-function naming gap: the ensure return-thrower IIFE adds a frame and the block frames render as undefined/yield1 instead of CRuby's in 'block'; the def frame also maps to the begin line, not the raise line
   fails "An instance method definition with a splat requires the presence of any arguments that precede the *" # Expected ArgumentError (wrong number of arguments (given 1, expected 2+)) but got: ArgumentError ([MSpecEnv#foo] wrong number of arguments (given 1, expected -3))
   fails "An instance method raises FrozenError with the correct class name" # Expected "can't modify frozen Module: #<Module:0x103d8>".start_with? "can't modify frozen module" to be truthy but was false
   fails "An instance method raises an error with too few arguments" # Expected ArgumentError (wrong number of arguments (given 1, expected 2)) but got: ArgumentError ([MSpecEnv#foo] wrong number of arguments (given 1, expected 2))
@@ -248,6 +251,7 @@ opal_filter "language" do
   fails "The if expression with a boolean range ('flip-flop' operator) evaluates the first conditions lazily with inclusive-end range" # NoMethodError: undefined method `collector' for #<MSpecEnv:0x7bd18>
   fails "The redo statement triggers ensure block when re-executing a block" # TypeError: NilClass can't be coerced into Numeric
   fails "The rescue keyword allows rescue in 'do end' block" # NoMethodError: undefined method `call' for nil
+  fails "The rescue keyword does not introduce extra backtrace entries" # same compiled-function naming gap: the calling example block reaches the frame as yield1/instance_exec, never CRuby's in 'block'
   fails "The rescue keyword inline form can be inlined" # Expected Infinity == 1 to be truthy but was false
   fails "The rescue keyword only accepts Module or Class in rescue clauses" # Expected TypeError but got: RuntimeError (error)
   fails "The rescue keyword only accepts Module or Class in splatted rescue clauses" # Expected TypeError but got: RuntimeError (error)
