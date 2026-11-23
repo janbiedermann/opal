@@ -883,6 +883,28 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   "[object Object]" instead. A method_missing that answers a Symbol cannot
   be told from one answering a String (Symbol is String), so CRuby's
   "#<Foo:0x...>" for that shape stays out of reach.
+- Module#const_source_location (family closed full126): the definition
+  stamps ride a per-module `$$const_locs` map written by `$const_set`
+  (the qualified-name `Opal.const_locations` registry has no key for an
+  anonymous module); Opal's corelib is CRuby's C-core analogue, so a
+  `corelib/`-prefixed file stamps nothing and those constants answer `[]`
+  - do NOT also skip the `opal/` prefix: spec/opal files load as
+  `opal/core/...` and would lose their stamps. The compiler appends the
+  call site as trailing optional args to plain 2-positional `const_set`/
+  `autoload` calls (the corelib defs widened to take them; Kernel's
+  delegators must widen too or -A dies with "given 4, expected 2"). The
+  SPECIALS trap: earlier registrations run outermost-first, so an
+  `autoload` stamp special in call.mjs ran before call_specials'
+  dependency tracker, its `args.length === 2` guard failed, and
+  trackRequire dropped the autoload target - boot then dies as "file
+  'corelib/error/errno' cannot be loaded, please require 'opal-parser'
+  first"; register stamp specials inside call_specials.mjs after the
+  tracker. `Opal.opal_core_file` gates both the const stamps and
+  Module#autoload's entry `loc`. Stay filtered as model gaps: fixture
+  constants keep the requirable-name file vs the spec's File.expand_path
+  realpath, a normalize-dropped leading "/" on absolute autoload paths,
+  the Symbol-'::' NameError forms (Symbol==String), and Opal's silence
+  on constant re-assignment.
 - `Method`/`UnboundMethod#super_method` walks the receiver's (or @source's)
   ancestors starting strictly *after* the position of the definition, and
   for an alias entry that position is the aliased body's home under the
