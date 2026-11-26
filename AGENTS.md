@@ -161,6 +161,43 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   x-string tail skips the `returns` wrap in returnedChildren (a prepended
   `return` over a splice is a syntax error); before the coverage work that
   shape was a latent miscompile.
+- A **one-content-line** `%x{}` (the cosmetic newlines get stripped, so
+  `isSingleLine` answers true) in a **tail** position takes the `return `
+  prepend even when its body opens a JavaScript statement: a method, block
+  or file ending in `%x{\n  throw "x"\n}` compiled to `return throw "x";`
+  and the program died as a JS SyntaxError at *load* time (`if (c) return 1`
+  the same way - the `hasEmbeddedReturn` test is `/^return\b/m`, so a return
+  deeper in the body does not count). x_string.mjs now skips the prepend for
+  a body matching `JS_STATEMENT_HEAD` (throw/if/for/while/do/switch/try/
+  var/let/const/function/class/break/continue): the body splices as a
+  statement and its value is dropped, as a multiline body's always was.
+- Exception is bridged to JS Error (`class ::Exception < \`Error\``,
+  corelib/error.rb), so `$$is_exception` lives on `Error.prototype` and
+  `$$class` reads through a bridged getter: **every** raw JS Error already
+  answers `$$is_exception` truthy (`rescue Exception` catches it and its
+  `.stack` serves as the backtrace), so an uncaught-handler guard keyed on
+  `!error.$$is_exception` only ever sees *non-Error* throws - a string, a
+  plain object - which must become a RuntimeError before
+  `run_end_procs_and_exit` sends `.nil?` to them (that crash read
+  "Cannot create property '$$at_exit_reported' on string"). A load failure
+  in the node seam raises `Opal.LoadError` (the class CRuby uses), never a
+  bare `new Error`.
+- The Range family close (`spec/ruby/core/range`, its filters reduced to the
+  integral-valued-Float model gaps): `Range#initialize` follows `range_init`
+  (FrozenError on a frozen self, `<=>` skipped for Integer/nil pairs, the
+  freeze only when the exact class is Range) and the compiler's literal fast
+  path `Opal.range` (opal/runtime/misc.rb, emitted as `$range(...)`) must
+  stamp `$$frozen` itself - a literal never runs initialize. `#bsearch`
+  dispatches on *Ruby* Float-ness that JS cannot see, so the endless/beginless
+  exponential probe must hand over to the double-as-int64 grid once the
+  doubling leaves the safe-integer horizon, or `(-0.0..).bsearch { nil }`
+  spins forever. `String#next`/`#upto` follow `str_succ`: walk codepoint
+  **numbers** (`Array.from(self)`'s strings poison `String.fromCodePoint`
+  with "Invalid code point NaN"), U+00FF is the stand-in for CRuby's raw
+  0xFF byte (the `"\xFF"` literals the specs pin decode to it), a next code
+  point in the surrogate gap lands on U+E000, and the `\p{L}`/`\p{Nd}` ctype
+  tests must not use the sticky `y` flag (a `lastIndex` leak showed up 2458
+  vs 2459 characters into the Bengali succ run).
 - `library/coverage` (P2): `stdlib/coverage.rb` fronts the `opal/runtime/coverage.js`
   registry; its session semantics (a `session_id` bumped by `Opal.coverage_start`)
   give a file re-executing in a new session fresh counters, so
