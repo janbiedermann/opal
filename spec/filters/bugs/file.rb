@@ -10,10 +10,8 @@ opal_filter "File" do
   fails "File#printf integer formats d works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
   fails "File#printf integer formats i works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
   fails "File#printf integer formats u works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
-  fails "File#printf other formats c raises TypeError if converting to Integer with to_int returns non-Integer" # Expected TypeError (can't convert BasicObject to Integer) but got: TypeError (can't convert BasicObject into Integer (BasicObject#to_int gives String))
   fails "File#printf other formats c raises TypeError if converting to String with to_str returns non-String" # Expected TypeError (can't convert BasicObject to String) but no exception was raised ("f" was returned)
   fails "File#to_path returns a different String on every call" # Expected "C:/Users/Administrator/workspace/opal/tmp/rubyspec_temp/file_to_path".equal? "C:/Users/Administrator/workspace/opal/tmp/rubyspec_temp/file_to_path" to be falsy but was true
-  fails "File#to_path returns a mutable String" # NotImplementedError: String#<< not supported. Mutable String methods are currently not supported in Opal.
   fails "File.absolute_path accepts a second argument of a directory from which to resolve the path" # Expected "C:/Users/Administrator/workspace/opal/spec/ruby/core/file/ruby/core/file/absolute_path_spec.rb" == "C:/Users/Administrator/workspace/opal/spec/ruby/core/file/absolute_path_spec.rb" to be truthy but was false
   fails "File.basename returns a new unfrozen String" # Expected "foo.rb" not to be identical to "foo.rb"
   fails "File.empty? returns true for NUL" # Expected false == true to be truthy but was false
