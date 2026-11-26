@@ -1420,7 +1420,11 @@ if (Opal.platform.name == "node") {
     // stdlib/nodejs/require did. It could or should however respect LOAD_PATH, but thats for the future.
     platform.load_file = function (normalized_path) {
       if (!Opal.Opal.Compiler) {
-        throw new Error("file '" + normalized_path + "' cannot be loaded, please require 'opal-parser' first");
+        // A load failure is a LoadError in CRuby; a raw JS Error here would
+        // escape every Ruby rescue and reach the uncaught handler as an
+        // object with no .nil?, so raise the Ruby class (the missing-file
+        // branch below already does).
+        Opal.raise(Opal.LoadError, "file '" + normalized_path + "' cannot be loaded, please require 'opal-parser' first");
       }
       // Opal.normalize dropped the leading "/" of an absolute require path
       // (runtime_loader's search does the same dance): read the rooted file

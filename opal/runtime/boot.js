@@ -230,6 +230,16 @@
   }
   Opal.const_loc_key = $const_loc_key;
 
+  // Opal's own corelib sources: the analogue of CRuby's C-defined core.
+  // Module#const_source_location answers the empty location ([]) for the
+  // constants they define, and never a corelib file/line stamp. (Not the
+  // opal/ entry points: they only require, and the prefix would also
+  // swallow spec/opal files, which load as "opal/core/...".)
+  function $opal_core_file(file) {
+    return file.startsWith("corelib/");
+  }
+  Opal.opal_core_file = $opal_core_file;
+
   // Register the constant on a cref and opportunistically set the name of
   // unnamed classes/modules. `file` and `line` are the definition stamp the
   // class/module keyword nodes and constant assignments pass (a per-file
@@ -247,10 +257,25 @@
 
     // Remember where a class, module or constant was defined (CRuby's
     // "previous definition of X was here" line); a definition with no
-    // stamp passed (the runtime paths) keeps the previous entry.
-    if (file != null) {
+    // stamp passed (the runtime paths) keeps the previous entry. The
+    // per-module map answers Module#const_source_location, which CRuby
+    // also gives an anonymous module (no qualified key exists there),
+    // and keeps no entry for a definition CRuby cannot locate (the boot
+    // classes: const_source_location answers [] for them, as for the C
+    // core).
+    if (typeof file === "string") {
       var loc_key = $const_loc_key(cref, name);
       if (loc_key != null) Opal.const_locations[loc_key] = [file, line];
+      // The per-module map answers Module#const_source_location, which
+      // CRuby also gives an anonymous module (no qualified key exists
+      // there). Opal's own core (corelib/, opal/) is its C-core analogue:
+      // those definitions get no entry, and const_source_location answers
+      // [] for them, as CRuby does for the C-defined constants.
+      if (!$opal_core_file(file)) {
+        if (!Object.hasOwn(cref, "$$const_locs") && Object.isExtensible(cref))
+          cref.$$const_locs = Object.create(null);
+        if (cref.$$const_locs) cref.$$const_locs[name] = [file, line];
+      }
     }
 
     if (value.$$is_a_module) {
@@ -674,6 +699,30 @@
       // exit() raises SystemExit; run the at_exit blocks and exit with
       // its status (as the former Ruby CLI did).
       return Opal.run_end_procs_and_exit(error);
+    }
+    if (!(error && error.$$is_exception)) {
+      // A raw JS throw of a non-Error value (an x-string bridge or a JS
+      // library throwing a string or a plain object): the shutdown machinery
+      // sends .nil? to this argument and parks it in $!, so it must be
+      // Ruby-shaped - `uncaught.$nil? is not a function` died inside the
+      // error handler instead of reporting the program's death. Raw JS
+      // Errors need nothing here: Exception is bridged to Error, so
+      // Error.prototype already carries $$is_exception and #backtrace reads
+      // the JS .stack.
+      var message = error && error.message !== undefined && error.message !== null
+        ? String(error.message)
+        : String(error);
+      var klass = Opal.RuntimeError || Opal.Exception;
+      if (klass) {
+        error = klass.$new(message);
+      } else {
+        // Too early for corelib to have loaded: report the JS error (its own
+        // stack is the useful trace) and still end with status 1.
+        Opal.print_uncaught_exception(error);
+        Opal.promise_unhandled_exception = true;
+        Opal.recorded_exit_status = 1;
+        return;
+      }
     }
     if (Opal.uncaught_exception_listener) {
       return Opal.uncaught_exception_listener(error);

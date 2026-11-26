@@ -2,9 +2,7 @@
 opal_filter "Integer" do
   fails "Integer is the class of both small and large integers" # Expected Number to be identical to Integer
   fails "Integer#% fixnum returns the modulus obtained from dividing self by the given argument" # Expected -0.0 == -18446744073709552000 to be truthy but was false
-  fails "Integer#& bignum returns self bitwise AND other when both are negative and a multiple in bitsize of Fixnum::MIN" # Expected 0 == -9.903520314283042e+27
   fails "Integer#& fixnum raises a TypeError when passed a Float" # Expected TypeError but no exception was raised (3 was returned)
-  fails "Integer#& fixnum returns self bitwise AND other when one operand is negative" # Expected 0 == 8589934592
   fails "Integer#** bignum raises an ArgumentError when Bignum result exceeds the limit" # Expected ArgumentError but no exception was raised (Infinity was returned)
   fails "Integer#** bignum returns an Integer for large Bignum results exceeding the old limit" # Expected Infinity.is_a? Integer
   fails "Integer#** bignum switch to a Float when the values is too big" # Expected warning to match: /warning: in a\*\*b, b may be too big/ but got: ""
@@ -37,12 +35,9 @@ opal_filter "Integer" do
   fails "Integer#[] fixnum when range passed when passed (..i) raises ArgumentError if any of i bit equals 1" # Expected ArgumentError (/The beginless range for Integer#\[\] results in infinity/) but got: TypeError (no implicit conversion of Range into Integer)
   fails "Integer#[] fixnum when range passed when passed (..i) returns 0 if all i bits equal 0" # TypeError: no implicit conversion of Range into Integer
   fails "Integer#^ fixnum raises a TypeError when passed a Float" # Expected TypeError but no exception was raised (0 was returned)
-  fails "Integer#^ fixnum returns self bitwise EXCLUSIVE OR other" # Expected 5 == 18446744078004520000 to be truthy but was false
-  fails "Integer#^ fixnum returns self bitwise XOR other when one operand is negative" # Expected -3 == -8589934593 to be truthy but was false
   fails "Integer#allbits? handles negative values using two's complement notation" # (2**64) + n collapses onto one double: Opal's Integer cannot tell the operands apart
   fails "Integer#allbits? returns true if and only if all the bits of the argument are set in the receiver" # (2**64) + n collapses onto one double: Opal's Integer cannot tell the operands apart
   fails "Integer#anybits? returns true if and only if all the bits of the argument are set in the receiver" # (2**64) + n collapses onto one double: Opal's Integer cannot tell the operands apart
-  fails "Integer#ceil with precision precision is negative returns 10**precision.abs when precision.abs has more digits than self" # Expected 99999999999999980000 == 100000000000000000000
   fails "Integer#ceildiv returns a quotient of division which is rounded up to the nearest integer" # NoMethodError: undefined method `ceildiv' for 0
   fails "Integer#chr with an encoding argument raises RangeError if self is invalid as a codepoint in the specified encoding" # NotImplementedError: SHIFT_JIS 0x80 is not rejected by the WHATWG decoder
   fails "Integer#chr with an encoding argument raises a RangeError is self is less than 0" # NotImplementedError: String#<< not supported. Mutable String methods are currently not supported in Opal.
@@ -62,7 +57,6 @@ opal_filter "Integer" do
   fails "Integer#fdiv performs floating-point division between self bignum and a bignum" # Expected NaN == 500 to be truthy but was false
   fails "Integer#fdiv rounds to the correct float for bignum denominators" # Expected 0 == 1e-323 to be truthy but was false
   fails "Integer#fdiv rounds to the correct value for bignums" # Expected NaN == 11.11111111111111 to be truthy but was false
-  fails "Integer#floor with precision precision is negative returns -(10**precision.abs) when self is negative and precision.abs is larger than the number digits of self" # Expected -99999999999999980000 == -100000000000000000000
   fails "Integer#inspect is an alias of Integer#to_s" # Expected #<UnboundMethod: Integer#inspect (defined in Kernel in <internal:corelib/kernel.rb>:851)> == #<UnboundMethod: Integer#to_s (defined in Kernel in <internal:corelib/kernel.rb>:1077)>
   fails "Integer#next is an alias of Integer#succ" # NameError: undefined method `next' for class `Integer'
   fails "Integer#nobits? returns true if and only if all no bits of the argument are set in the receiver" # (2**64) + n collapses onto one double: Opal's Integer cannot tell the operands apart
@@ -80,7 +74,5 @@ opal_filter "Integer" do
   fails "Integer#size returns the number of bytes in the machine representation of self" # Expected 4 == 8
   fails "Integer#zero? Integer#zero? overrides Numeric#zero?" # Expected Number == Integer to be truthy but was false
   fails "Integer#| fixnum raises a TypeError when passed a Float" # Expected TypeError but no exception was raised (3 was returned)
-  fails "Integer#| fixnum returns self bitwise OR other when one operand is negative" # Expected -3 == -8589934593 to be truthy but was false
-  fails "Integer#| fixnum returns self bitwise OR other" # Expected 65535 == 18446744073709617000 to be truthy but was false
   fails "Integer.sqrt returns the integer square root of the argument" # TypeError: can't convert Number into Integer (Number#to_int gives Number)
 end

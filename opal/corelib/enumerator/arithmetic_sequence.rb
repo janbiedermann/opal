@@ -7,6 +7,45 @@ class ::Enumerator
 
     `var inf = Infinity`
 
+    %x{
+      // numeric.c ruby_float_step_size: the walk count with the epsilon slack
+      function $as_float_step_size(beg, fin, unit, excl) {
+        var eps = Number.EPSILON, n, err, d;
+
+        if (unit === 0) return Infinity;
+        if (!isFinite(unit)) return unit > 0 ? (beg <= fin ? 1 : 0) : (beg >= fin ? 1 : 0);
+
+        n = (fin - beg) / unit;
+        err = (Math.abs(beg) + Math.abs(fin) + Math.abs(fin - beg)) / Math.abs(unit) * eps;
+        if (err > 0.5) err = 0.5;
+
+        if (excl) {
+          if (n <= 0) return 0;
+          if (n < 1) n = 0;
+          else n = Math.floor(n - err);
+          d = (n + 1) * unit + beg;
+          if (beg < fin) {
+            if (d < fin) n++;
+          }
+          else if (beg > fin) {
+            if (d > fin) n++;
+          }
+        }
+        else {
+          if (n < 0) return 0;
+          n = Math.floor(n + err);
+          d = (n + 1) * unit + beg;
+          if (beg < fin) {
+            if (d <= fin) n++;
+          }
+          else if (beg > fin) {
+            if (d >= fin) n++;
+          }
+        }
+        return n + 1;
+      }
+    }
+
     # @private
     def initialize(range, step = undefined, creation_method = :step)
       @creation_method = creation_method
@@ -70,6 +109,11 @@ class ::Enumerator
     end
 
     def first(count = undefined)
+      # CRuby's AS arithmetic on a beginless sequence dies in nil coercion
+      if `self.$begin() === nil`
+        ::Kernel.raise ::TypeError, "nil can't be coerced into Integer"
+      end
+
       iter = self.begin || -`inf`
 
       return _lesser_than_end?(iter) ? iter : nil unless count
@@ -87,6 +131,15 @@ class ::Enumerator
 
     def each(&block)
       return self unless block_given?
+
+      # A Range#step-created sequence re-runs Range#step, exactly like
+      # CRuby's step enumerator: the same walk, the same values. A beginless
+      # one is the exception: Range#step refuses block iteration, but the
+      # sequence raises from the nil arithmetic instead
+      if `self.range.$$is_range && self.creation_method === 'step' && self.$begin() !== nil`
+        @range.step(step, &block)
+        return self
+      end
 
       case self.begin
       when nil
@@ -127,6 +180,12 @@ class ::Enumerator
     end
 
     def size
+      # CRuby's range_step_size over a beginless numeric range reaches
+      # nil + step and raises the coercion TypeError
+      if `self.$begin() === nil && self.$end() !== nil`
+        ::Kernel.raise ::TypeError, "nil can't be coerced into Integer"
+      end
+
       step_sign = step > 0 ? 1 : -1
 
       if !_lesser_than_end?(self.begin)
@@ -137,6 +196,23 @@ class ::Enumerator
             [`inf` * step_sign, nil].include?(self.end)
         `inf`
       else
+        %x{
+          // begin/end/exclude_end? are methods here - call them, the plain
+          // properties do not exist; step is the @step ivar
+          var b = self.$begin(), e = self.$end(), st = self.step;
+          if (b.$$is_number && e.$$is_number && st.$$is_number) {
+            if (Number.isSafeInteger(b) && Number.isSafeInteger(e) && Number.isSafeInteger(st)) {
+              // ruby_num_interval_step_size's FIXNUM branch
+              var diff = st, delta = e - b;
+              if (diff < 0) { diff = -diff; delta = -delta; }
+              if (self['$exclude_end?']()) delta -= 1;
+              if (delta < 0) return 0;
+              return Math.floor(delta / diff) + 1;
+            }
+            // its Float branch: ruby_float_step_size's epsilon slack decides
+            return $as_float_step_size(b, e, st, self['$exclude_end?']());
+          }
+        }
         iter = self.end - ((self.end - self.begin) % step)
         iter -= step unless _lesser_than_end?(iter)
         ((iter - self.begin) / step).abs.to_i + 1

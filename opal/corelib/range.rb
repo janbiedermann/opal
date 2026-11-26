@@ -1,4 +1,4 @@
-# helpers: truthy, eqeq, eqeqeq, rb_gt, rb_lt, is_a, thrower, find_super, send2, coerce_to_or_raise, respond_to, raise
+# helpers: truthy, eqeq, eqeqeq, rb_gt, rb_lt, is_a, thrower, find_super, send2, coerce_to_or_raise, respond_to, raise, yield1
 # backtick_javascript: true
 # use_strict: true
 
@@ -12,12 +12,26 @@ class ::Range
   attr_reader :begin, :end
 
   def initialize(first, last, exclude = false)
-    ::Kernel.raise ::NameError, "'initialize' called twice" if @begin
-    ::Kernel.raise ::ArgumentError, 'bad value for range' unless first <=> last || first.nil? || last.nil?
+    # CRuby range_initialize runs range_modify first: a frozen Range - and
+    # every Range becomes frozen at initialize unless the class is a subclass
+    # - refuses a second initialize with FrozenError
+    if `self.$$frozen`
+      ::Kernel.raise ::FrozenError, "can't modify frozen #{self.class}: #{self}"
+    end
+
+    # CRuby range_init: an incomparable pair raises, but a pair of Integers
+    # or a nil side never sends #<=> (a mock bound never sees a nil argument)
+    unless (`(first.$$is_number && last.$$is_number &&
+              Number.isSafeInteger(first) && Number.isSafeInteger(last))` ||
+            first.nil? || last.nil?)
+      ::Kernel.raise ::ArgumentError, 'bad value for range' unless first <=> last
+    end
 
     @begin = first
     @end   = last
     @excl  = exclude
+
+    freeze if `self.$$class === #{::Range}` # range_init's CLASS_OF(range) == rb_cRange
   end
 
   def ===(value)
@@ -30,6 +44,12 @@ class ::Range
           self.begin === -Infinity || self.end === Infinity ||
           self.begin === Infinity || self.end === -Infinity) return true;
       return false;
+    }
+
+    // CRuby's Numeric cover for the range.c range_max walk branch: Floats
+    // and Integers are the JS numbers, Rational/Complex are Numeric objects
+    function is_numeric_bound(v) {
+      return v.$$is_number || $is_a(v, #{::Numeric});
     }
 
     // a value's class name spelled like CRuby's error messages do
@@ -46,6 +66,56 @@ class ::Range
       let cmp = a['$<=>'](b);
       return cmp === nil ? 1 : cmp;
     }
+
+    // Range#first(n)/#last(n): CRuby's rb_check_arity over to_int, which
+    // also rejects a to_int that answers a non-Integer
+    function range_count_arg(n) {
+      var v = $coerce_to_or_raise(n, Opal.Integer, 'to_int');
+      if (!v.$$is_number) {
+        var name = $range_value_name(n);
+        $raise(Opal.TypeError, "can't convert " + name + ' to Integer (' +
+          name + '#to_int gives ' + $range_value_name(v) + ')');
+      }
+      return v;
+    }
+
+    // numeric.c ruby_float_step_size: the walk count, with the epsilon
+    // slack that folds fp-drifted last steps back into range
+    function float_step_size(beg, fin, unit, excl) {
+      var eps = Number.EPSILON, n, err, d;
+
+      if (unit === 0) return Infinity;
+      if (!isFinite(unit)) return unit > 0 ? (beg <= fin ? 1 : 0) : (beg >= fin ? 1 : 0);
+
+      n = (fin - beg) / unit;
+      err = (Math.abs(beg) + Math.abs(fin) + Math.abs(fin - beg)) / Math.abs(unit) * eps;
+      if (err > 0.5) err = 0.5;
+
+      if (excl) {
+        if (n <= 0) return 0;
+        if (n < 1) n = 0;
+        else n = Math.floor(n - err);
+        d = (n + 1) * unit + beg;
+        if (beg < fin) {
+          if (d < fin) n++;
+        }
+        else if (beg > fin) {
+          if (d > fin) n++;
+        }
+      }
+      else {
+        if (n < 0) return 0;
+        n = Math.floor(n + err);
+        d = (n + 1) * unit + beg;
+        if (beg < fin) {
+          if (d <= fin) n++;
+        }
+        else if (beg > fin) {
+          if (d >= fin) n++;
+        }
+      }
+      return n + 1;
+    }
   }
 
   def count(&block)
@@ -56,7 +126,10 @@ class ::Range
   end
 
   def to_a
-    ::Kernel.raise ::TypeError, 'cannot convert endless range to an array' if `is_infinite(self)`
+    # CRuby range_to_a raises RangeError for an endless range; a beginless
+    # one falls through to the walk's TypeError ("can't iterate from
+    # NilClass")
+    ::Kernel.raise ::RangeError, 'cannot convert endless range to an array' if @end.nil?
     super
   end
 
@@ -235,6 +308,8 @@ class ::Range
   def first(n = undefined)
     ::Kernel.raise ::RangeError, 'cannot get the minimum of beginless range' if @begin.nil?
     return @begin if `n == null`
+    n = `range_count_arg(n)`
+    ::Kernel.raise ::ArgumentError, 'negative array size (or size too big)' if n < 0
     super
   end
 
@@ -348,6 +423,8 @@ class ::Range
   def last(n = undefined)
     ::Kernel.raise ::RangeError, 'cannot get the maximum of endless range' if @end.nil?
     return @end if `n == null`
+    n = `range_count_arg(n)`
+    ::Kernel.raise ::ArgumentError, 'negative array size' if n < 0
     to_a.last(n)
   end
 
@@ -359,7 +436,7 @@ class ::Range
       ::Kernel.raise ::RangeError, 'cannot get the maximum of endless range' if @end.nil?
 
       if block
-        ::Kernel.raise ::RangeError, 'cannot get the maximum of beginless range' if @begin.nil?
+        ::Kernel.raise ::RangeError, 'cannot get the maximum of beginless range with custom comparison method' if @begin.nil?
         return super(n, &block)
       end
 
@@ -391,34 +468,30 @@ class ::Range
       ::Kernel.raise ::RangeError, 'cannot get the maximum of endless range'
     end
 
-    if block
-      ::Kernel.raise ::RangeError, 'cannot get the maximum of beginless range' if @begin.nil?
+    # CRuby walks the range (Enumerable#max over #each) whenever a block
+    # redefines the comparison, and when an exclusive range has no Numeric
+    # end to answer `end - 1` from (range.c range_max)
+    if block || (@excl && !`is_numeric_bound(self.end)`)
+      ::Kernel.raise ::RangeError, 'cannot get the maximum of beginless range with custom comparison method' if @begin.nil?
       return super(&block)
     end
 
     cmp = @begin.nil? ? -1 : @begin <=> @end
+    return nil if cmp && cmp > 0
 
     if @excl
-      # an empty exclusive range answers nil without iterating, for any
-      # element class (Ruby >= 4.0)
-      return nil if cmp && cmp >= 0
-      if `self.end.$$is_number && self.end % 1 === 0`
-        @end - 1
-      elsif `self.begin.$$is_string && self.end.$$is_string`
-        last = nil
-        @begin.upto(@end, true) { |str| last = str }
-        last
-      elsif `self.begin !== nil && $respond_to(self.begin, '$succ')`
-        # bounded iterable elements: the forward walk gives the last value
-        # (and raises the TypeError CRuby does for uniterable elements)
-        last = nil
-        each { |value| last = value }
-        last
-      else
+      # the end is Numeric here; only an Integer answers `end - 1`, and
+      # CRuby checks that before the c == 0 emptiness ((0.5...0.5).max
+      # answers the TypeError, not nil)
+      unless `self.end.$$is_number && self.end % 1 === 0`
         ::Kernel.raise ::TypeError, 'cannot exclude non Integer end value'
       end
+      return nil if cmp == 0
+      if `self.begin !== nil && !(self.begin.$$is_number && self.begin % 1 === 0)`
+        ::Kernel.raise ::TypeError, 'cannot exclude end value with non Integer begin value'
+      end
+      @end - 1
     else
-      return nil if cmp && cmp > 0
       @end
     end
   end
@@ -431,11 +504,11 @@ class ::Range
       ::Kernel.raise ::RangeError, 'cannot get the minimum of beginless range' if @begin.nil?
 
       if block
-        ::Kernel.raise ::RangeError, 'cannot get the minimum of endless range' if @end.nil?
+        ::Kernel.raise ::RangeError, 'cannot get the minimum of endless range with custom comparison method' if @end.nil?
         return super(n, &block)
       end
 
-      if `self.begin.$$is_number && self.begin % 1 === 0`
+      if `self.begin.$$is_number && self.begin % 1 === 0 && (self.end === nil || (self.end.$$is_number && self.end % 1 === 0))`
         bottom = @begin
         unless @end.nil?
           top = @excl ? @end - 1 : @end
@@ -474,7 +547,7 @@ class ::Range
     end
 
     if block
-      ::Kernel.raise ::RangeError, 'cannot get the minimum of endless range' if @end.nil?
+      ::Kernel.raise ::RangeError, 'cannot get the minimum of endless range with custom comparison method' if @end.nil?
       return super(&block)
     end
 
@@ -489,17 +562,12 @@ class ::Range
     end
   end
 
-  def minmax(n = undefined, &block)
-    if `n !== undefined`
-      [min(n), max(n)]
-    elsif block
-      if @begin.nil? || @end.nil?
-        ::Kernel.raise ::RangeError, 'cannot iterate an unbounded range with a block'
-      end
-      super(&block)
-    else
-      [min, max]
-    end
+  def minmax(&block)
+    # range.c range_minmax: no n argument, a block is a plain Enumerable
+    # walk, and without one it is min and max each answering their own
+    # beginless/endless TypeErrors and RangeErrors
+    return super(&block) if block
+    [min, max]
   end
 
   def size
@@ -547,7 +615,7 @@ class ::Range
   end
 
 
-  def step(n = undefined)
+  def step(n = undefined, &block)
     %x{
       function coerceStepSize() {
         if (n == null) {
@@ -599,21 +667,33 @@ class ::Range
         end
       else
         `coerceStepSize()`
-        # endless ranges (nil end) iterate until the block breaks; the values
-        # are computed independently (begin + i * n) like CRuby does
-        i = 0
-        loop do
-          current = @begin + i * n
-          unless @end.nil?
-            if n > 0
-              break if @excl ? current >= @end : current > @end
-            else
-              break if @excl ? current <= @end : current < @end
-            end
-          end
-          yield(current)
-          i += 1
-        end
+        %x{
+          // CRuby's ruby_float_step: the count comes from
+          // ruby_float_step_size (with its epsilon slack), and every value is
+          // the fresh product begin + i * step clamped at the end - never an
+          // accumulated sum
+          var b = self.begin,
+              u = n,
+              fin = self.end === nil ? (u < 0 ? -Infinity : Infinity) : self.end,
+              cnt, i, d;
+
+          if (u === 0) {
+            for (;;) $yield1(block, b);
+          }
+
+          cnt = float_step_size(b, fin, u, $truthy(self.excl));
+
+          if (!isFinite(u)) {
+            if (cnt) $yield1(block, b);
+          }
+          else {
+            for (i = 0; i < cnt; i++) {
+              d = i * u + b;
+              if (u >= 0 ? fin < d : d < fin) d = fin;
+              $yield1(block, d);
+            }
+          }
+        }
       end
     else
       if @begin.nil?
@@ -661,15 +741,19 @@ class ::Range
           value = value + n
         end
       else
+        if `n == null` && !@begin.is_a?(Numeric) && !@begin.is_a?(String)
+          ::Kernel.raise ::ArgumentError, 'step is required for non-numeric ranges'
+        end
         `if (n == null) n = 1`
         # a zero step on a non-numeric range simply does not iterate
         return self if n == 0
         %x{
-          // fractional steps raise like CRuby does; integral Float steps
-          // (2.0) are indistinguishable from Integer ones in JS numbers, so
-          // those specs are filtered
+          // fractional steps raise like CRuby does (the FIXNUM-only String
+          // walk rejects any Float); integral Float steps (2.0) are
+          // indistinguishable from Integer ones in JS numbers, so those
+          // specs are filtered
           if (#{@begin}.$$is_string && (#{@end}.$$is_string || #{@end} === nil) && n % 1 !== 0) {
-            #{::Kernel.raise ::TypeError, 'no implicit conversion to float from string'}
+            #{::Kernel.raise ::TypeError, 'no implicit conversion of Float into String'}
           }
         }
         each_with_index do |value, idx|
@@ -689,20 +773,166 @@ class ::Range
   end
 
   def bsearch(&block)
-    # a range whose bounds are neither Numeric nor nil raises even before
-    # handing back an Enumerator; nil bounds keep the Enumerator path
-    unless (`self.begin === nil || self.begin.$$is_number`) &&
-           (`self.end === nil || self.end.$$is_number`)
-      ::Kernel.raise ::TypeError, "can't do binary search for #{@begin.class}"
-    end
+    %x{
+      // CRuby range_bsearch dispatch: fixnum pairs walk an Integer grid, a
+      // Float on either side searches the double grid, #integer?-able pairs
+      // use the Ruby-operator walk, and a lone Integer side probes
+      // exponentially outward; anything else raises - even with no block
+      var beg = self.begin, end_ = self.end, excl = $truthy(self.excl),
+          satisfied = nil, smaller = false, hit;
 
-    return enum_for(:bsearch) unless block_given?
+      function is_safe_int(v) { return v.$$is_number && Number.isSafeInteger(v); }
+      function is_floaty(v) { return v.$$is_number && !(Number.isInteger(v) && Number.isFinite(v)); }
+      function is_int_p(v) {
+        if (v.$$is_number) return Number.isInteger(v) && Number.isFinite(v);
+        if ($respond_to(v, '$integer?')) return $truthy(v['$integer?']());
+        return false;
+      }
 
-    if `is_infinite(self) && (self.begin.$$is_number || self.end.$$is_number)`
-      ::Kernel.raise ::NotImplementedError, "Can't #bsearch an infinite range"
-    end
+      if (!((is_safe_int(beg) && is_safe_int(end_)) || is_floaty(beg) || is_floaty(end_) ||
+            (is_int_p(beg) && is_int_p(end_)) ||
+            (is_int_p(beg) && end_ === nil) || (beg === nil && is_int_p(end_)))) {
+        $raise(Opal.TypeError, "can't do binary search for " + $range_value_name(beg));
+      }
 
-    to_a.bsearch(&block)
+      if (block === nil) return self['$enum_for']('bsearch');
+
+      // BSEARCH_CHECK: 0 answers the probed value, true/false pick the half,
+      // and any other Numeric compares itself against zero
+      function bsearch_check(val) {
+        var v = block(val);
+        if (v.$$is_number) {
+          if (v === 0) return true;
+          smaller = v < 0;
+        }
+        else if (v === true) { satisfied = val; smaller = true; }
+        else if (v === nil || v === false) { smaller = false; }
+        else if ($is_a(v, Opal.Numeric)) {
+          var c = v['$<=>'](0);
+          if (c === nil) {
+            $raise(Opal.ArgumentError, 'comparison of ' + $range_value_name(v) + ' with 0 failed');
+          }
+          if (c === 0) return true;
+          smaller = c < 0;
+        }
+        else {
+          $raise(Opal.TypeError, 'wrong argument type ' + $range_value_name(v) +
+            ' (must be numeric, true, false or nil)');
+        }
+        return false;
+      }
+
+      // the BSEARCH macro over a BigInt grid: half-open (low, high] with the
+      // inclusive/exclusive end adjustment
+      function bsearch_grid(low, high, conv) {
+        var mid, probe;
+        if (!excl) high += 1n;
+        low -= 1n;
+        while (low + 1n < high) {
+          mid = ((high < 0n) === (low < 0n)) ? low + (high - low) / 2n : (low + high) / 2n;
+          probe = conv(mid);
+          if (bsearch_check(probe)) return probe;
+          if (smaller) high = mid; else low = mid;
+        }
+        return nil;
+      }
+
+      // bsearch_integer_range: the same search through Ruby operators,
+      // running while low < (low + high) / 2 with Integer#div's floor
+      function bsearch_integer_range(rb, re, excl2) {
+        var low = rb['$-'](1), high = excl2 ? re : re['$+'](1), mid, c;
+        while (true) {
+          mid = high['$+'](low)['$div'](2);
+          c = low['$<=>'](mid);
+          if (c === nil) {
+            $raise(Opal.ArgumentError, 'comparison of ' + $range_value_name(low) +
+              ' with ' + $range_value_name(mid) + ' failed');
+          }
+          if (!(c < 0)) break;
+          if (bsearch_check(mid)) return mid;
+          if (smaller) high = mid; else low = mid;
+        }
+        return satisfied;
+      }
+
+      // Floats are searched as their 64-bit patterns made sign-magnitude
+      // integers: the double grid, adjacent doubles as neighbours
+      var buf = new DataView(new ArrayBuffer(8));
+      function dbl_as_i64(d) {
+        buf.setFloat64(0, Math.abs(d));
+        var bits = buf.getBigInt64(0);
+        return d < 0 ? -bits : bits;
+      }
+      function i64_as_dbl(i) {
+        if (i < 0n) { buf.setBigInt64(0, -i); return -buf.getFloat64(0); }
+        buf.setBigInt64(0, i);
+        return buf.getFloat64(0);
+      }
+
+      if (is_safe_int(beg) && is_safe_int(end_)) {
+        hit = bsearch_grid(BigInt(beg), BigInt(end_), function (m) { return Number(m); });
+        return hit === nil ? satisfied : hit;
+      }
+
+      if (is_floaty(beg) || is_floaty(end_)) {
+        hit = bsearch_grid(
+          dbl_as_i64(beg === nil ? -Infinity : beg),
+          dbl_as_i64(end_ === nil ? Infinity : end_),
+          i64_as_dbl);
+        return hit === nil ? satisfied : hit;
+      }
+
+      if (is_int_p(beg) && is_int_p(end_)) {
+        return bsearch_integer_range(beg, end_, excl);
+      }
+
+      if (is_int_p(beg) && end_ === nil) {
+        // endless: probe beg + 1, beg + 2, beg + 4, ... until the block goes
+        // true, then search the found interval inclusively. Past the safe
+        // integer horizon the doubling hands over to the double grid (an
+        // integral-valued Float begin, like -0.0, is a CRuby Float and
+        // takes its grid branch; JS cannot tell the two apart)
+        var diff = 1, m, h;
+        for (;;) {
+          m = beg['$+'](diff);
+          if (bsearch_check(m)) return m;
+          if (smaller) {
+            if (is_safe_int(beg) && is_safe_int(m)) {
+              h = bsearch_grid(BigInt(beg), BigInt(m), function (x) { return Number(x); });
+              return h === nil ? satisfied : h;
+            }
+            return bsearch_integer_range(beg, m, false);
+          }
+          if (m.$$is_number && !Number.isSafeInteger(m)) break;
+          diff = diff * 2;
+          beg = m;
+        }
+        hit = bsearch_grid(dbl_as_i64(m), dbl_as_i64(Infinity), i64_as_dbl);
+        return hit === nil ? satisfied : hit;
+      }
+
+      if (beg === nil && is_int_p(end_)) {
+        diff = -1;
+        for (;;) {
+          m = end_['$+'](diff);
+          if (bsearch_check(m)) return m;
+          if (!smaller) {
+            if (is_safe_int(m) && is_safe_int(end_)) {
+              h = bsearch_grid(BigInt(m), BigInt(end_), function (x) { return Number(x); });
+              return h === nil ? satisfied : h;
+            }
+            return bsearch_integer_range(m, end_, false);
+          }
+          if (m.$$is_number && !Number.isSafeInteger(m)) break;
+          diff = diff * 2;
+          end_ = m;
+        }
+        hit = bsearch_grid(dbl_as_i64(-Infinity), dbl_as_i64(m), i64_as_dbl);
+        return hit === nil ? satisfied : hit;
+      }
+
+      $raise(Opal.TypeError, "can't do binary search for " + $range_value_name(beg));
+    }
   end
 
   def to_s
@@ -721,9 +951,13 @@ class ::Range
       let $begin = self.begin,
           $end = self.end;
 
-      return ($begin === nil ? '' : $begin['$inspect']()) +
+      // CRuby range_format: a nil bound prints nothing unless BOTH bounds
+      // are nil, in which case each NilClass name shows ("nil..nil")
+      var both_nil = $begin === nil && $end === nil;
+
+      return ($begin === nil && !both_nil ? '' : $begin['$inspect']()) +
         ($truthy(self.excl) ? '...' : '..') +
-        ($end === nil ? '' : $end['$inspect']());
+        ($end === nil && !both_nil ? '' : $end['$inspect']());
     }
   end
 

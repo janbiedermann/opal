@@ -12,7 +12,6 @@ opal_filter "StringIO" do
   fails "StringIO#getpass is defined by io/console" # Expected #<StringIO:0x20e0>.respond_to? "getpass" to be truthy but was false
   fails "StringIO#initialize when passed [Object, mode] raises a FrozenError when passed a frozen String in truncate mode as StringIO backend" # Expected FrozenError but no exception was raised ( " " was returned)
   fails "StringIO#initialize when passed [Object, mode] raises an Errno::EACCES error when passed a frozen string with a write-mode" # Expected Errno::EACCES but no exception was raised ( " " was returned)
-  fails "StringIO#initialize when passed no arguments is private" # Expected StringIO to have private instance method 'initialize' but it does not
   fails "StringIO#printf formatting integer formats d works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
   fails "StringIO#printf formatting integer formats i works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false
   fails "StringIO#printf formatting integer formats u works well with large numbers" # Expected "1234567890987654400" == "1234567890987654321" to be truthy but was false

@@ -1,7 +1,6 @@
 # NOTE: run npm run format-filters after changing this file
 opal_filter "Process" do
   fails "Process#last_status returns nil if no child process has been ever executed in the current thread" # NotImplementedError: Thread creation not available
-  fails "Process#last_status returns the status of the last executed child process in the current thread" # NotImplementedError: NotImplementedError
   fails "Process.argv0 is the path given as the main script and the same as __FILE__" # Expected  "/tmp/opal-system-runner20250702-4867-3jqae6 fixtures/argv0.rb " ==  "fixtures/argv0.rb fixtures/argv0.rb OK" to be truthy but was false
   fails "Process.clock_getres with :GETRUSAGE_BASED_CLOCK_PROCESS_CPUTIME_ID reports 1 microsecond" # NotImplementedError: NotImplementedError
   fails "Process.clock_getres with :GETTIMEOFDAY_BASED_CLOCK_REALTIME reports 1 microsecond" # NotImplementedError: NotImplementedError
@@ -49,10 +48,6 @@ opal_filter "Process" do
   fails "Process.getpgid coerces the argument to an Integer" # NoMethodError: undefined method `arguments' for #<MockIntObject:0xc9800 @value=87797 @calls=0>
   fails "Process.getpgid returns the process group ID for the calling process id when passed 0" # NotImplementedError: NotImplementedError
   fails "Process.getpgid returns the process group ID for the given process id" # NotImplementedError: NotImplementedError
-  fails "Process.getpriority coerces arguments to Integers" # NoMethodError: undefined method `arguments' for #<MockIntObject:0xc40ee @value=nil @calls=0>
-  fails "Process.getpriority gets the scheduling priority for a specified process group" # NotImplementedError: NotImplementedError
-  fails "Process.getpriority gets the scheduling priority for a specified process" # NotImplementedError: NotImplementedError
-  fails "Process.getpriority gets the scheduling priority for a specified user" # NotImplementedError: NotImplementedError
   fails "Process.getrlimit returns a two-element Array of Integers" # NotImplementedError: NotImplementedError
   fails "Process.getrlimit when passed a String coerces the short name into the full RLIMIT_ prefixed name" # NotImplementedError: NotImplementedError
   fails "Process.getrlimit when passed a String raises ArgumentError when passed an unknown resource" # Expected ArgumentError but got: NotImplementedError (NotImplementedError)
@@ -79,7 +74,6 @@ opal_filter "Process" do
   fails "Process.kill signals the process group if the signal number is negative" # NotImplementedError: Thread creation not available
   fails "Process.maxgroups returns the maximum number of gids allowed in the supplemental group access list" # NotImplementedError: NotImplementedError
   fails "Process.maxgroups sets the maximum number of gids allowed in the supplemental group access list" # NotImplementedError: NotImplementedError
-  fails "Process.ppid returns the process id of the parent of this process" # Expected  "4441 " ==  "4268 " to be truthy but was false
   fails "Process.setpriority sets the scheduling priority for a specified process" # Expected exit status is 0 but actual is 1 for command ruby_exe("bundle exec opal -Rnode ruby/core/process/fixtures/setpriority.rb process") Output:
   fails "Process.setrlimit when passed a String coerces 'AS' into RLIMIT_AS" # NotImplementedError: NotImplementedError
   fails "Process.setrlimit when passed a String coerces 'CORE' into RLIMIT_CORE" # NotImplementedError: NotImplementedError

@@ -342,6 +342,30 @@ describe("x-strings", () => {
     return compiled.warnings.length;
   };
 
+  test("does not prepend a return to a JavaScript statement body", () => {
+    // A one-content-line %x{} is single-line to the emitter, and the tail
+    // position asks it for a value: `return throw "x"` and
+    // `return if (c) return 1` are JavaScript syntax errors, so a body that
+    // opens a statement splices as a statement and drops its value, exactly
+    // as a multiline x-string body does.
+    const statementBodies = [
+      ['def foo\n  %x{\n    throw "x"\n  }\nend', '    throw "x";\n', /return\s+throw/],
+      ["def foo\n  %x{\n    if (c) return 1\n  }\nend", "    if (c) return 1;\n", /return\s+if/],
+      ["def foo\n  %x{\n    var t = 1; t\n  }\nend", "    var t = 1; t;\n", /return\s+var/],
+      ["def foo\n  %x{\n    for (i = 0; i < 2; i++) f(i)\n  }\nend", "    for (i = 0; i < 2; i++) f(i);\n", /return\s+for/],
+    ];
+    for (const [code, part, forbidden] of statementBodies) {
+      const out = compiled(code, js);
+      assert.ok(out.includes(part), `expected ${JSON.stringify(part)} in:\n${out}`);
+      assert.ok(!forbidden.test(out), `expected no ${forbidden} in:\n${out}`);
+      // The whole program must still be parseable JavaScript.
+      const Opal = { queue: (fn) => fn(Opal), add_stubs: () => {}, def: () => {}, send: () => {} };
+      new Function("Opal", out)(Opal);
+    }
+    // An expression body keeps the value the tail position asks for.
+    assert.match(compiled("def foo\n  %x{\n    bar(baz)\n  }\nend", js), /return\s+bar\(baz\);/);
+  });
+
   test("warns if a semicolon is used in a single line", () => {
     for (const code of ["a = `1;`", "a = `1;`; return", "a = ` 1; `", "a = %x{\n 1; \n}", "def foo; ` 1;  `; end"]) {
       assert.equal(warningsFor(code), 1, code);

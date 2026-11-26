@@ -13,6 +13,12 @@ module ::Opal
           range.end     = last;
           range.excl    = exc;
 
+      // CRuby 4 freezes literal Ranges at creation (range_init's
+      // CLASS_OF == rb_cRange branch); this fast path skips initialize, so
+      // stamp the flag here. The Ruby-level guards (Range#initialize,
+      // deny_frozen_access) all read $$frozen.
+      range.$$frozen = true;
+
       return range;
     }
   end

@@ -28,11 +28,11 @@ opal_filter "String" do
   fails "String#append_bytes doesn't allow to mutate frozen strings" # Expected FrozenError but no exception was raised ("helloâ\u0082" was returned)
   fails "String#append_bytes truncates integers to the least significant byte" # Expected [] == [49, 50, 51, 0, 1] to be truthy but was false
   fails "String#append_bytes wraps negative integers" # Expected [] == [255, 0, 255] to be truthy but was false
-  fails "String#byteindex raises on type errors raises a TypeError if passed a Symbol" # No behavior expectation was found in the example
+  fails "String#byteindex raises on type errors raises a TypeError if passed a Symbol" # Symbol is String, so a Symbol pattern cannot be refused with a TypeError
   fails "String#byteindex with Regexp supports \\G which matches at the given start offset" # Expected nil == 5 to be truthy but was false
   fails "String#byteindex with String raises an Encoding::CompatibilityError if the encodings are incompatible" # Expected CompatibilityError but no exception was raised (3 was returned)
   fails "String#byteindex with multibyte codepoints raises an Encoding::CompatibilityError if the encodings are incompatible" # Expected CompatibilityError("incompatible encoding regexp match (EUC-JP regexp with UTF-8 string)") but no exception was raised (3 was returned)
-  fails "String#byterindex with object raises on type errors raises a TypeError if passed a Symbol" # No behavior expectation was found in the example
+  fails "String#byterindex with object raises on type errors raises a TypeError if passed a Symbol" # Symbol is String, so a Symbol pattern cannot be refused with a TypeError
   fails "String#byterindex with object with multibyte codepoints raises an Encoding::CompatibilityError if the encodings are incompatible" # Expected CompatibilityError("incompatible encoding regexp match (EUC-JP regexp with UTF-8 string)") but no exception was raised (3 was returned)
   fails "String#byteslice on non ASCII strings returns byteslice of unicode strings" # Opal Strings hold characters, not UTF-8 bytes, so a byte-indexed slice cannot reach inside one character
   fails "String#bytesplice mutates self with substring and str index/length" # Expected "hexxlo".equal? "hello" to be truthy but was false

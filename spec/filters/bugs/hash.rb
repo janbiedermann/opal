@@ -2,9 +2,6 @@
 opal_filter "Hash" do
   fails "Hash#== compares keys with eql? semantics" # Expected true to be false
   fails "Hash#[] compares keys with eql? semantics" # Expected "x" == nil to be truthy but was false
-  fails "Hash#[] does not create copies of the immediate default value" # NotImplementedError: String#<< not supported. Mutable String methods are not supported in Opal.
-  fails "Hash#[] does not dispatch to hash for Boolean, Integer, Float, String, or Symbol" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x6576>
-  fails "Hash#[]= does not dispatch to hash for Boolean, Integer, Float, String, or Symbol" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x7e042 @method="[]=" @object=nil>
   fails "Hash#[]= keeps the existing String key in the hash if there is a matching one" # Expected "foo" not to be identical to "foo"
   fails "Hash#compare_by_identity gives different identity for string literals" # Expected [2] == [1, 2] to be truthy but was false
   fails "Hash#each always yields an Array of 2 elements, even when given a callable of arity 2" # Expected ArgumentError but no exception was raised ({"a"=>1} was returned)
@@ -27,5 +24,4 @@ opal_filter "Hash" do
   fails "Hash#to_s does not call #to_str on the object returned from #to_s when it is not a String" # Exception: Cannot convert object to primitive value
   fails "Hash.[] raises for elements that are not arrays" # Symbol is String in Opal: CRuby's "wrong element type Symbol at N" cannot be named from a String key
   fails "Hash.new raises an error if unknown keyword arguments are passed" # Opal hands trailing kwargs and a positional Hash literal to initialize the same way, so Hash.new(unknown: true) cannot raise while Hash.new({unknown: true}) stays legal
-  fails "Hash.try_convert sends #to_hash to the argument and raises TypeError if it's not a kind of Hash" # Expected TypeError (can't convert MockObject to Hash (MockObject#to_hash gives Object)) but got: TypeError (can't convert MockObject into Hash (MockObject#to_hash gives Object))
 end
