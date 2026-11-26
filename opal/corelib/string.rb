@@ -2658,73 +2658,166 @@ class ::String < `String`
     }
   end
 
+  %x{
+    // CRuby's str_succ family (string.c), ported over code points with the
+    // UTF-8 length classes standing in for the byte slots. Onigmo's ALPHA and
+    // DIGIT ctypes map to the Unicode L categories and Nd for the scripts the
+    // specs walk (U+09A9/U+09B1 and U+03A2 are unassigned in both engines).
+    var $SUCC_ALPHA_RE = /\p{L}/u,
+        $SUCC_DIGIT_RE = /\p{Nd}/u;
+
+    function succ_utf8len(c) {
+      return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    }
+
+    function succ_utf8_blen(s) {
+      var n = 0, i = 0;
+      for (; i < s.length; i++) {
+        var c = s.codePointAt(i);
+        n += succ_utf8len(c);
+        if (c > 0xFFFF) i++;
+      }
+      return n;
+    }
+
+    function succ_is_alpha(c) {
+      if (c < 0x80) return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+      return $SUCC_ALPHA_RE.test(String.fromCodePoint(c));
+    }
+
+    function succ_is_digit(c) {
+      if (c < 0x80) return c >= 48 && c <= 57;
+      return $SUCC_DIGIT_RE.test(String.fromCodePoint(c));
+    }
+
+    // the ASCII ISALPHA/ISDIGIT byte macros of str_succ's cross-kind break
+    function succ_ascii_alpha(c) { return c < 0x80 && ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)); }
+    function succ_ascii_digit(c) { return c < 0x80 && c >= 48 && c <= 57; }
+
+    // enc_succ_char: [status, code point], status 0 NOT_CHAR, 1 FOUND, 2 WRAPPED.
+    // A next code point in the surrogate gap lands on the next same-length
+    // valid one (U+E000): CRuby's byte counter passes through the invalid ED
+    // A0-BF sequences to EE 80 80.
+    function succ_cp(c) {
+      var n = c + 1;
+      if (n >= 0xD800 && n <= 0xDFFF) n = 0xE000;
+      if (n > 0x10FFFF) return [2, 0x10000];
+      if (succ_utf8len(n) !== succ_utf8len(c)) return [2, n];
+      return [1, n];
+    }
+
+    // enc_pred_char
+    function pred_cp(c) {
+      if (c === 0) return [0, c];
+      var n = c - 1;
+      if (n >= 0xD800 && n <= 0xDFFF) return [0, c];
+      if (succ_utf8len(n) !== succ_utf8len(c)) return [2, n];
+      return [1, n];
+    }
+
+    // enc_succ_alnum_char: [status, slot value, carry]; WRAPPED writes the run
+    // head into the slot and hands back the carry value ('0' + 1 for digits,
+    // the run head itself for letters); the two gap tries skip at most one
+    // unassigned code point (max_gaps = 1)
+    function succ_alnum_cp(c) {
+      // U+00FF is the model stand-in for CRuby's raw 0xFF byte (Opal decodes
+      // the "\xFF" literals the specs pin), which is no character at all in
+      // CRuby's string: it must fall to the byte-like walk, not the alpha run
+      if (c === 255) return [0, c];
+      var ctype = 0;
+      if (succ_is_digit(c)) ctype = 1;
+      else if (succ_is_alpha(c)) ctype = 2;
+      if (!ctype) return [0, c];
+
+      var in_type = ctype === 1 ? succ_is_digit : succ_is_alpha,
+          p = c, r;
+      for (var t = 0; t <= 1; t++) {
+        r = succ_cp(p);
+        p = r[1];
+        if (r[0] === 1 && in_type(p)) return [1, p];
+      }
+
+      p = c;
+      var range = 1;
+      while (true) {
+        r = pred_cp(p);
+        if (r[0] !== 1 || !in_type(r[1])) break;
+        p = r[1];
+        range++;
+      }
+      if (range === 1) return [0, c];
+      if (ctype === 1) return [2, p, p + 1];
+      return [2, p, p];
+    }
+  }
+
   def next
     %x{
-      let i = self.length;
-      if (i === 0) return '';
+      // CRuby returns a fresh String (a subclass receiver's succ answers a
+      // String instance, not the subclass)
+      if (self.length === 0) return $str('', self.encoding);
 
-      let result = self,
-          first_alphanum_char_index = self.search(/[a-zA-Z0-9]/),
-          carry = false,
-          code = null,
-          prior_code;
-      while (i--) {
-        code = self.codePointAt(i);
-        if (code >= 0xDC00 && code <= 0xDFFF) continue; // low surrogate, get the full code at next iteration
-        if ((code >= 48 && code <= 57) ||
-          (code >= 65 && code <= 90) ||
-          (code >= 97 && code <= 122)) {
-          switch (code) {
-          case 57:
-            carry = true;
-            code = 48;
-            break;
-          case 90:
-            carry = true;
-            code = 65;
-            break;
-          case 122:
-            carry = true;
-            code = 97;
-            break;
-          default:
-            carry = false;
-            code += 1;
-          }
-        } else {
-          if (first_alphanum_char_index === -1) {
-            if (code === 255 || code === 0x10FFFF) {
-              carry = true;
-              code = 0;
-            } else {
-              carry = false;
-              if (code === 0xD7FF) code = 0xE000;
-              else code += 1;
-            }
-          } else {
-            carry = true;
-          }
-        }
-        result = result.slice(0, i) + String.fromCodePoint(code) + result.slice(i + 1);
-        if (carry && (i === 0 || i === first_alphanum_char_index)) {
-          switch (code) {
-          case 65:
-            break;
-          case 97:
-            break;
-          default:
-            code += 1;
-          }
-          if (i === 0) {
-            result = String.fromCodePoint(code) + result;
-          } else {
-            result = result.slice(0, i) + String.fromCodePoint(code) + result.slice(i);
-          }
-          carry = false;
-        }
-        if (!carry) break;
+      // str_succ walks the string right to left: the first alphanumeric finds
+      // its successor, a wrapped run leaves its class start in the slot and
+      // carries, and the carry is finally INSERTED at the leftmost wrapped
+      // position
+      var cps = [], ci, cu;
+      for (ci = 0; ci < self.length; ci++) {
+        cu = self.charCodeAt(ci);
+        cps.push(self.codePointAt(ci));
+        if (cu >= 0xD800 && cu <= 0xDBFF) ci++; // surrogate pair: skip the low half
       }
-      return $str(result, self.encoding);
+      var carry = 1,
+          carry_pos = 0,
+          carry_len = 1,
+          found_alnum = false,
+          neighbor = 1,
+          last_alnum = null,
+          i, res;
+
+      for (i = cps.length - 1; i >= 0; i--) {
+        if (neighbor === 0 && last_alnum !== null) {
+          if ((succ_ascii_alpha(last_alnum) && succ_ascii_digit(cps[i])) ||
+              (succ_ascii_digit(last_alnum) && succ_ascii_alpha(cps[i]))) break;
+        }
+        res = succ_alnum_cp(cps[i]);
+        neighbor = res[0];
+        cps[i] = res[1];
+
+        if (neighbor === 0) continue;
+        if (neighbor === 1) {
+          return $str(String.fromCodePoint.apply(String, cps), self.encoding);
+        }
+
+        last_alnum = cps[i];
+        found_alnum = true;
+        carry = res[2];
+        carry_pos = i;
+      }
+
+      if (!found_alnum) {
+        // no alphanumeric anywhere: the rightmost incrementable character is
+        // succeeded on its own. U+00FF plays the role of byte 0xFF for
+        // CRuby's raw-byte strings (Opal decodes "\xFF" to U+00FF), so it
+        // wraps to NUL and carries like CRuby's enc_succ_char does.
+        for (i = cps.length - 1; i >= 0; i--) {
+          if (cps[i] === 255) {
+            cps[i] = 0;
+            carry_pos = i;
+            continue;
+          }
+          res = succ_cp(cps[i]);
+          if (res[0] === 1) {
+            cps[i] = res[1];
+            return $str(String.fromCodePoint.apply(String, cps), self.encoding);
+          }
+          if (res[0] === 2) cps[i] = res[1];
+          carry_pos = i;
+        }
+      }
+
+      cps.splice(carry_pos, 0, carry);
+      return $str(String.fromCodePoint.apply(String, cps), self.encoding);
     }
   end
 
@@ -3937,58 +4030,63 @@ class ::String < `String`
   def upto(stop, excl = false, &block)
     return enum_for :upto, stop, excl unless block_given?
     %x{
-      var a, b, s = self.valueOf();
+      // rb_str_upto_each: single ASCII character edges and all-digits edges
+      // have their own fast walks; the general one walks String#succ until it
+      // reaches end.succ, equals the (exclusive) end, or outgrows the end's
+      // byte length ('b' is emitted before 'aa' for 'a'..'aa')
+      var s = self.valueOf(),
+          stop_s = $coerce_to(stop, Opal.String, 'to_str'),
+          stop_sv = stop_s.valueOf(),
+          ascii = !/[^\x00-\x7f]/.test(s) && !/[^\x00-\x7f]/.test(stop_sv),
+          a, b;
 
-      stop = $coerce_to(stop, Opal.String, 'to_str').valueOf();
-
-      let str_l = self.$length(),
-          stop_l = stop.$length();
-
-      if (str_l === 1 && stop_l === 1) {
-
-        a = self.codePointAt(0);
-        b = stop.codePointAt(0);
-        if (b >= 0xD800 && b <= 0xDFFF) b = 0; // exclude surrogate range for b
-
-        while (a <= b) {
-          if (excl && a === b) break;
-
+      if (s.length === 1 && stop_sv.length === 1 && ascii) {
+        a = s.codePointAt(0);
+        b = stop_sv.codePointAt(0);
+        if (a > b || (excl && a === b)) return self;
+        for (;;) {
           block(String.fromCodePoint(a));
-
+          if (!excl && a === b) break;
           a += 1;
-          if (a >= 0xD800 && a <= 0xDFFF) a = 0xE000; // exclude surrogate range
-        }
-
-      } else if (parseInt(s, 10).toString() === s && parseInt(stop, 10).toString() === stop) {
-
-        a = parseInt(s, 10);
-        b = parseInt(stop, 10);
-
-        while (a <= b) {
           if (excl && a === b) break;
-
-          block(a.toString());
-
-          a += 1;
         }
-      } else {
-        let s_l;
-        // CRuby's str_upto: only a same-length lexicographic comparison can stop
-        // the walk; a shorter current string always continues ('b' is emitted
-        // before 'aa' for 'a'..'aa')
-        while (str_l <= stop_l) {
-          if (str_l === stop_l && s > stop) break;
-          if (excl && s == stop) break;
-
-          block(s);
-          if (s == stop) break;
-
-          s_l = s.length;
-          s = s.$next();
-          if (s.length !== s_l) str_l = s.$length();
-        }
-
+        return self;
       }
+
+      if (ascii && /^[0-9]+$/.test(s) && /^[0-9]+$/.test(stop_sv)) {
+        var width = s.length,
+            fmt = function (v) {
+              var t = String(v);
+              return t.length < width ? '0'.repeat(width - t.length) + t : t;
+            };
+        if (Number.isSafeInteger(+s) && Number.isSafeInteger(+stop_sv)) {
+          for (var bi = +s; bi <= +stop_sv; bi++) {
+            if (excl && bi === +stop_sv) break;
+            block(fmt(bi));
+          }
+        } else {
+          for (var bv = BigInt(s); excl ? bv < BigInt(stop_sv) : bv <= BigInt(stop_sv); bv += 1n) {
+            block(fmt(bv));
+          }
+        }
+        return self;
+      }
+
+      if (s > stop_sv || (excl && s === stop_sv)) return self;
+
+      var after_end = stop_s.$next().valueOf(),
+          current = s,
+          stop_len = succ_utf8_blen(stop_sv);
+
+      while (current !== after_end) {
+        var nxt = (excl || current !== stop_sv) ? current.$next().valueOf() : nil;
+        block(current);
+        if (nxt === nil) break;
+        current = nxt;
+        if (excl && current === stop_sv) break;
+        if (succ_utf8_blen(current) > stop_len || current.length === 0) break;
+      }
+
       return self;
     }
   end

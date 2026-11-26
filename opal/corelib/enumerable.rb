@@ -935,8 +935,18 @@ module ::Enumerable
             #{::Kernel.raise ::ArgumentError, 'comparison failed'};
           }
 
-          if (value > 0) {
+          // CRuby's sort_cmp_i: a numeric block answer is read directly,
+          // any other object is asked with #>(0) then #<(0)
+          if (value.$$is_number) {
+            if (value > 0) {
+              result = item;
+            }
+          }
+          else if ($truthy(value['$>'](0))) {
             result = item;
+          }
+          else {
+            $truthy(value['$<'](0));
           }
         }
 
@@ -1051,7 +1061,12 @@ module ::Enumerable
               #{::Kernel.raise ::ArgumentError, 'comparison failed'};
             }
 
-            if (value < 0) {
+            // CRuby's sort_cmp_i: a numeric block answer is read directly,
+            // any other object is asked with #>(0) then #<(0)
+            let is_num = value.$$is_number,
+                gt = is_num ? value > 0 : $truthy(value['$>'](0));
+
+            if (!gt && (is_num ? value < 0 : $truthy(value['$<'](0)))) {
               result = param;
             }
           };
