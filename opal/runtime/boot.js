@@ -700,6 +700,30 @@
       // its status (as the former Ruby CLI did).
       return Opal.run_end_procs_and_exit(error);
     }
+    if (!(error && error.$$is_exception)) {
+      // A raw JS throw of a non-Error value (an x-string bridge or a JS
+      // library throwing a string or a plain object): the shutdown machinery
+      // sends .nil? to this argument and parks it in $!, so it must be
+      // Ruby-shaped - `uncaught.$nil? is not a function` died inside the
+      // error handler instead of reporting the program's death. Raw JS
+      // Errors need nothing here: Exception is bridged to Error, so
+      // Error.prototype already carries $$is_exception and #backtrace reads
+      // the JS .stack.
+      var message = error && error.message !== undefined && error.message !== null
+        ? String(error.message)
+        : String(error);
+      var klass = Opal.RuntimeError || Opal.Exception;
+      if (klass) {
+        error = klass.$new(message);
+      } else {
+        // Too early for corelib to have loaded: report the JS error (its own
+        // stack is the useful trace) and still end with status 1.
+        Opal.print_uncaught_exception(error);
+        Opal.promise_unhandled_exception = true;
+        Opal.recorded_exit_status = 1;
+        return;
+      }
+    }
     if (Opal.uncaught_exception_listener) {
       return Opal.uncaught_exception_listener(error);
     }
