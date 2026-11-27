@@ -166,7 +166,15 @@ class ::Rational < ::Numeric
       ::Kernel.Rational(num, den)
 
     when ::Integer
-      ::Kernel.Rational(@num * other, @den)
+      # The multiply overflows the JS double once a factor passes
+      # 2**53 (a CRuby Bignum): fall back to the Float answer CRuby's
+      # rb_mul returns then, or the Infinity ratio would recurse through
+      # Kernel.Rational's reduction forever.
+      if `!isFinite(#{@num} * other)`
+        to_f * other
+      else
+        ::Kernel.Rational(@num * other, @den)
+      end
 
     when ::Float
       to_f * other
@@ -306,7 +314,11 @@ class ::Rational < ::Numeric
       while (true) {
         c = #{`a`.ceil};
 
-        if (#{`c` <= `b`}) {
+        /* CRuby nurat_rationalize_internal breaks on f_lt_p(c, b): when
+           ceil(a) == b the closed interval's integer endpoint is NOT the
+           answer it picks - the recursion continues and a simpler pair
+           falls out of the final c * p1 + p0. */
+        if (#{`c` < `b`}) {
           break;
         }
 

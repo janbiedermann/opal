@@ -134,7 +134,12 @@ class ::Number < ::Numeric
           #{::Kernel.raise ::ZeroDivisionError, 'divided by 0'};
         }
         else if (other < 0 || self < 0) {
-          return (self % other + other) % other;
+          // CRuby flodivmod: one fmod plus a single sign correction.
+          // Re-running % after the correction zeroes large operands
+          // (-1.0 % 1.8e19 answered 0 through the rounding loss).
+          var m = self % other;
+          if (m !== 0 && m * other < 0) m += other;
+          return m;
         }
         else {
           return self % other;
@@ -746,17 +751,69 @@ class ::Number < ::Numeric
     }
 
     if ::Integer === self
-      ::Rational.new(self, 1)
+      # -0.0 dispatches as an Integer here; CRuby's rationalize answers
+      # the Integer 0, so the sign bit never reaches the Rational.
+      ::Rational.new(`Object.is(self, -0) ? 0 : self`, 1)
     elsif infinite?
       ::Kernel.raise ::FloatDomainError, 'Infinity'
     elsif nan?
       ::Kernel.raise ::FloatDomainError, 'NaN'
     elsif `eps == null`
-      f, n  = ::Math.frexp self
-      f     = ::Math.ldexp(f, ::Float::MANT_DIG).to_i
-      n    -= ::Float::MANT_DIG
+      # CRuby rb_flt_rationalize / nurat_rationalize_internal: the
+      # simplest fraction inside the closed half-ulp window around
+      # self, by continued fraction. The window bounds are exact
+      # dyadic rationals, so the walk runs in BigInt (a 54-bit
+      # coefficient makes double endpoints collapse, a == b); the
+      # answers the specs reach always fit the 2**53 range.
+      %x{
+        var f = self < 0 ? -self : self,
+            /* JS Math has no frexp/ldexp - the bare Math in a compiled
+               module is the ::Math constant slot. Take them at Ruby
+               level (corelib/math.rb), reading the body-local f through
+               backticks. */
+            d = #{::Math.frexp(`f`)}, fr = d[0], n = d[1] - 53,
+            f53 = #{::Math.ldexp(`fr`, 53)};
 
-      ::Rational.new(2 * f, 1 << (1 - n)).rationalize(::Rational.new(1, 1 << (1 - n)))
+        if (f53 === 0) {
+          return #{::Kernel.Rational(0, 1)};
+        }
+        if (n >= 0) {
+          /* Integer-valued: CRuby answers the exact integer, and the
+             mantissa over 2**53 is the Bignum model gap - the exact
+             to_r stands in. */
+          return #{to_r};
+        }
+
+        var m = BigInt(f53),
+            an = 2n * m - 1n, ad = 1n << BigInt(1 - n),
+            bn = 2n * m + 1n, bd = ad,
+            p0 = 0n, p1 = 1n, q0 = 1n, q1 = 0n, c, k, p2, q2, a2, b2;
+
+        while (true) {
+          c = (an + ad - 1n) / ad; // ceil(a)
+          if (c * bd < bn) break;
+          k = c - 1n;
+          p2 = k * p1 + p0;
+          q2 = k * q1 + q0;
+          // a' = 1/(b-k), b' = 1/(a-k)
+          a2 = [bd, bn - k * bd];
+          b2 = [ad, an - k * ad];
+          an = a2[0]; ad = a2[1];
+          bn = b2[0]; bd = b2[1];
+          p0 = p1; q0 = q1;
+          p1 = p2; q1 = q2;
+        }
+
+        var num = c * p1 + p0, den = c * q1 + q0;
+        if (den > 9007199254740991n) {
+          /* a simplest fraction only reachable with Bignum parts -
+             the exact dyadic to_r stands in. */
+          return #{to_r};
+        }
+        num = Number(num);
+        if (self < 0) num = -num;
+        return #{::Kernel.Rational(`num`, `Number(den)`)};
+      }
     else
       to_r.rationalize(eps)
     end
@@ -840,6 +897,14 @@ class ::Number < ::Numeric
   end
 
   def to_i
+    %x{
+      if (self !== self) {
+        #{::Kernel.raise ::FloatDomainError, 'NaN'};
+      }
+      if (!isFinite(self)) {
+        #{::Kernel.raise ::FloatDomainError, 'Infinity'};
+      }
+    }
     `self < 0 ? Math.ceil(self) : Math.floor(self)`
   end
 
@@ -867,28 +932,89 @@ class ::Number < ::Numeric
       return '-0.0'
     end
 
+    # Non-whole primitives are Floats: CRuby renders them through
+    # numeric.c flo_to_s - ruby_dtoa's shortest digits (JS toString
+    # produces the same digit string) placed by the decimal point:
+    # fixed form when -4 < decpt < digs (or a whole mantissa with
+    # decpt <= DBL_DIG, impossible for a non-whole value here), e
+    # form otherwise with a ".0" mantissa tail and a signed, at
+    # least two digit exponent. Whole-valued primitives stay on the
+    # Integer rendering - Opal cannot tell 0.0 from 0.
+    if `base === 10 && self % 1 !== 0 && isFinite(self)`
+      %x{
+        var s = String(self < 0 ? -self : self);
+        var digits, decpt, eIdx = s.indexOf('e');
+        if (eIdx >= 0) {
+          digits = s.slice(0, eIdx).replace('.', '');
+          decpt = 1 + parseInt(s.slice(eIdx + 1), 10);
+        } else {
+          var dot = s.indexOf('.');
+          if (dot < 0) { digits = s; decpt = s.length; }
+          else { digits = s.slice(0, dot) + s.slice(dot + 1); decpt = dot; }
+        }
+        var lead = 0;
+        while (lead < digits.length - 1 && digits.charCodeAt(lead) === 48) lead++;
+        digits = digits.slice(lead);
+        decpt -= lead;
+        var end = digits.length;
+        while (end > 1 && digits.charCodeAt(end - 1) === 48) end--;
+        digits = digits.slice(0, end);
+        var digs = digits.length, str, exp;
+        if (decpt > -4 && decpt < digs) {
+          if (decpt > 0)
+            str = digits.slice(0, decpt) + '.' + digits.slice(decpt);
+          else
+            str = '0.' + '0'.repeat(-decpt) + digits;
+        } else if (decpt > 0 && decpt <= 15) {
+          str = digits + '0'.repeat(decpt - digs) + '.0';
+        } else {
+          exp = decpt - 1;
+          str = digits[0] + '.' + (digs > 1 ? digits.slice(1) : '0') +
+            'e' + (exp < 0 ? '-' : '+') + String(exp < 0 ? -exp : exp).padStart(2, '0');
+        }
+        var enc = Opal.Encoding && Opal.Encoding.US_ASCII;
+        str = (self < 0 ? '-' : '') + str;
+        return enc ? Opal.str(str, enc) : str;
+      }
+    end
+
     `self.toString(base)`
   end
 
   def truncate(ndigits = 0)
     %x{
+      if (self !== self) {
+        #{::Kernel.raise ::FloatDomainError, 'NaN'};
+      }
+      if (!isFinite(self)) {
+        #{::Kernel.raise ::FloatDomainError, 'Infinity'};
+      }
+
       var f = #{to_f};
 
       if (f % 1 === 0 && ndigits >= 0) {
         return f;
       }
 
-      var result;
+      // CRuby flo_truncate is flo_ceil for a negative number and
+      // flo_floor otherwise: toward zero. parseInt stringifies first,
+      // and "-1.12e-45" reads back as -1.
+      var result, roundup = f < 0 ? Math.ceil : Math.floor;
       if (ndigits >= 0) {
         var factor = Math.pow(10, ndigits);
-        result = parseInt(f * factor, 10) / factor;
+        result = roundup(f * factor) / factor;
       } else {
         var scale = Math.pow(10, -ndigits);
-        result = parseInt(f / scale, 10) * scale;
+        result = roundup(f / scale) * scale;
       }
 
       if (f % 1 === 0) {
         result = Math.round(result);
+      }
+      if (ndigits <= 0 && result === 0) {
+        /* ndigits <= 0 answers an Integer in CRuby: no negative zero
+           (Math.ceil(-1e-45) is JS -0). */
+        result = 0;
       }
 
       return result;
@@ -990,7 +1116,9 @@ class ::Number < ::Numeric
   end
 
   def negative?
-    `self == -Infinity || 1 / self < 0`
+    # CRuby flo_negative_p is value < 0.0: -0.0 answers false (the
+    # 1/self form catches the negative-zero sign bit CRuby ignores).
+    `self < 0`
   end
 
   %x{
@@ -1117,7 +1245,9 @@ class ::Float < ::Numeric
 
   self::INFINITY = `Infinity`
   self::MAX      = `Number.MAX_VALUE`
-  self::MIN      = `Number.MIN_VALUE`
+  # CRuby's MIN is DBL_MIN, the smallest NORMAL number - not the
+  # smallest subnormal (JS's Number.MIN_VALUE, 5e-324).
+  self::MIN      = `2.2250738585072014e-308`
   self::NAN      = `NaN`
 
   self::DIG      = 15
@@ -1135,6 +1265,14 @@ class ::Float < ::Numeric
   alias inspect to_s
   alias quo fdiv
   def to_i
+    %x{
+      if (self !== self) {
+        #{::Kernel.raise ::FloatDomainError, 'NaN'};
+      }
+      if (!isFinite(self)) {
+        #{::Kernel.raise ::FloatDomainError, 'Infinity'};
+      }
+    }
     `self < 0 ? Math.ceil(self) : Math.floor(self)`
   end
   alias to_int to_i

@@ -16,7 +16,13 @@ class ::Numeric
 
   def __coerced__(method, other)
     if other.respond_to?(:coerce)
-      a, b = other.coerce(self)
+      # CRuby rb_num_coerce_bin insists on a 2-element Array - a coerce
+      # answer of anything else is the TypeError, not a downstream error.
+      coerced = other.coerce(self)
+      unless coerced.is_a?(::Array) && coerced.length == 2
+        ::Kernel.raise ::TypeError, 'coerce must return [x, y]'
+      end
+      a, b = coerced
       a.__send__ method, b
     else
       case method
