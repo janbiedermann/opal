@@ -273,3 +273,20 @@ class ::IO
     alias winsize= __not_implemented__
   end
 end
+
+# io/console decorates StringIO as well (CRuby's io/console/stringio.rb).
+require 'stringio'
+
+class StringIO
+  # Reads and returns one character, with no echo back to add: a StringIO
+  # has no terminal to echo to, so getch is getc.
+  alias getch getc
+
+  def getpass(prompt = nil)
+    # Reads and returns a line (newline removed) with no echo back.
+    # CRuby writes the prompt to $stderr; StringIO just reads the line.
+    $stderr.print prompt if prompt
+    line = gets
+    line && line.chomp
+  end
+end
