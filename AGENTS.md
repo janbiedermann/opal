@@ -198,6 +198,33 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   point in the surrogate gap lands on U+E000, and the `\p{L}`/`\p{Nd}` ctype
   tests must not use the sticky `y` flag (a `lastIndex` leak showed up 2458
   vs 2459 characters into the Bengali succ run).
+- The Float family close (`spec/filters/unsupported/float.rb` carries the
+  whole-valued model gaps; `spec/filters/bugs/float.rb` is gone): `Float#to_s`
+  reimplements numeric.c `flo_to_s` over JS's shortest digits (JS `String(x)`
+  produces the same digit string as `ruby_dtoa`): fixed form when
+  `decpt > 0 && decpt < digs`, `digits+'0'*n+'.0'` when `decpt <= 15`,
+  `0.000ddd` when `decpt > -4`, else `d.ddd` + `e%+03d` (sign, min two
+  digits) - and it answers a US-ASCII tagged String (`Opal.str`). The gate is
+  `self % 1 !== 0`: whole-valued primitives share the Integer rendering (the
+  unfixable pin class, also `round(0.0)`-inspect and `-0.0`'s rationalize
+  sign). JS Math has **no frexp/ldexp** and the bare `Math` in compiled code
+  is the `::Math` constant slot - take them at Ruby level:
+  `#{::Math.frexp(`f`)}`. `Float#rationalize` (default) = rb_flt_rationalize:
+  simplest fraction in the closed half-ulp window by continued fraction
+  **in BigInt** - double endpoints collapse at 54-bit coefficients; the eps
+  path reuses `Rational#rationalize`, whose break is `c < b` strict (CRuby
+  `f_lt_p`, not `<=`). `truncate(ndigits<=0)` is sign-dispatched ceil/floor
+  (never `parseInt`, which reads "-1.12e-45" as -1) and `-0` normalizes to
+  Integer 0; `to_i`/`truncate` raise FloatDomainError for NaN/Infinity on the
+  **::Number** body slot (Float's own `to_i` is alias-only on the bridged
+  prototype); `negative?` is plain `self < 0` (CRuby says false for -0.0);
+  `Float::MIN` is 2.2250738585072014e-308 (smallest NORMAL, not
+  `Number.MIN_VALUE`). `Numeric#__coerced__` adds CRuby's TypeError 'coerce
+  must return [x, y]' (an Array of exactly 2); `Float#%` is one fmod plus one
+  sign correction (the old `(m+other)%other` zeroes large operands -
+  `0.59 % 7.761e-11` answered 0); `Rational#*` falls to the Float answer when
+  the product leaves the doubles (an Infinity ratio recursed
+  Kernel.Rational's reduction forever).
 - `library/coverage` (P2): `stdlib/coverage.rb` fronts the `opal/runtime/coverage.js`
   registry; its session semantics (a `session_id` bumped by `Opal.coverage_start`)
   give a file re-executing in a new session fresh counters, so
