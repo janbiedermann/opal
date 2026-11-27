@@ -1222,6 +1222,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   CRuby 3.4+ copies "optimized" literals through +@ and Opal marks literals as
   such nowhere (the `String#+@` no-magic-comment name is filtered as the
   frozen-literal model gap).
+- Stale-view audit of that contract: on a rewritten box only JS *property
+  reads* (`x.length`, `x[i]`) see the stale base value - String.prototype
+  methods (`slice`, `split`, `charCodeAt`, `startsWith`, regexp ops)
+  ToPrimitive through the overridden `toString` and see the current
+  characters. An `if (self.length === 0)` guard in a corelib fast path is a
+  latent bug that any *new* in-place box writer turns live (the StringIO
+  family's eager `commit_string` did): `String#chomp` returning self on a
+  `+""`+`<<` box silenced exe/irb's result echo (the port buffers each
+  result through `StringIO.new(+'')` + ColorPrinter). string.rb's readers
+  now valueOf first (`empty?`'s comment there is the pattern); grep
+  `self\.length` before adding a String fast path. UTF-16/32-style
+  `Encoding#bytes`/`#byte_at` still read native views, so in-place
+  rewrites must skip ascii-incompatible tags (stringio's `commit_string`
+  hands those a fresh String object instead).
 - String#[]/#byteslice "bignum too big to convert into 'long'" guards (mspec's
   `bignum_value` is 2**64): the signed-long range check must exempt JS `Infinity` -
   String#index slices internally with `self[offset, Infinity]`, and an unexempt
