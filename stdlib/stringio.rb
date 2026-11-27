@@ -1,4 +1,4 @@
-# helpers: coerce_to_or_raise, str
+# helpers: coerce_to_or_raise, str, deny_frozen_access, raise
 # backtick_javascript: true
 
 `/*eslint no-unsafe-finally: "off"*/`
@@ -39,26 +39,131 @@ class StringIO
       if (io.closed === "both") #{raise IOError, 'closed stream'};
     }
 
-    function get_string(io, enc) {
-      if (!io.string_is_valid) {
-        var buffer = io.buffer;
-        if (enc === nil || enc == null) {
-          io.string = buffer.$get_raw_string(0, nil, #{::Encoding::BINARY}, false);
-        } else {
-          // Decode the bytes with the external encoding, but when they aren't
-          // valid in it keep them as they are: a StringIO that received binary
-          // data must not lose the bytes a decoder can't read, and CRuby only
-          // tags the bytes with that encoding without checking them.
-          try {
-            io.string = enc['$decode!'](buffer);
-          } catch {
-            io.string = buffer.$get_raw_string(0, nil, #{::Encoding::BINARY}, false);
-            Opal.set_encoding(io.string, enc.$name());
-          }
-        }
+    // Bring the backend string back in sync with the buffer. CRuby's
+    // StringIO shares the string's memory, so a #write or #truncate rewrites
+    // the very String the stream was built from; io.string therefore answers
+    // that same object (#truncate "does not create a copy of the underlying
+    // string"). A boxed mutable backend is rewritten in place through the
+    // $$chars slot (corelib/string's mutable-boxed model); a frozen one is
+    // never rewritten (CRuby leaves a frozen backend untouched), and a
+    // primitive, which cannot be rewritten, is replaced.
+    function commit_string(io) {
+      var s = io.string;
+      if (s != null && typeof s === 'object' && s.$$frozen === true) {
         io.string_is_valid = true;
+        return;
       }
+      var built, buffer = io.buffer, enc = io.ext_enc;
+      if (enc === nil || enc == null) {
+        built = buffer.$get_raw_string(0, nil, #{::Encoding::BINARY}, false);
+        // (a write never retags the string: keep the tag it already had)
+        if (s && s.encoding && s.encoding.name) Opal.set_encoding(built, s.encoding.name);
+      } else {
+        // Decode the bytes with the external encoding, but when they aren't
+        // valid in it keep them as they are: a StringIO that received binary
+        // data must not lose the bytes a decoder can't read, and CRuby only
+        // tags the bytes with that encoding without checking them.
+        try {
+          built = enc['$decode!'](buffer);
+        } catch {
+          built = buffer.$get_raw_string(0, nil, #{::Encoding::BINARY}, false);
+          Opal.set_encoding(built, enc.$name());
+        }
+      }
+      // In-place rewrite is safe for the ASCII-compatible tags whose corelib
+      // readers go through valueOf; an UTF-16/32-style Encoding#bytes or
+      // #byte_at still reads the native JS views (length/charCodeAt), which
+      // stay stale on a rewritten $$chars box, so those streams keep getting
+      // a freshly built string object, as they did before.
+      var tag = (enc !== nil && enc != null) ? enc : (s != null ? s.encoding : null);
+      var inplace = typeof s === 'object' && s !== null &&
+        (tag == null || tag === nil || tag['$ascii_compatible?']() === true);
+      if (inplace) {
+        Opal.set_string_data(s, built.valueOf());
+        s.encoding = built.encoding;
+        s.binary_encoding = built.binary_encoding ?? built.encoding;
+      } else {
+        io.string = built;
+      }
+      io.string_is_valid = true;
+    }
+
+    function get_string(io, enc) {
+      if (!io.string_is_valid) commit_string(io);
       return io.string;
+    }
+
+    // A read's out_string buffer argument: CRuby coerces it through #to_str
+    // and refuses a frozen buffer before the closed-stream and length checks
+    // run (the same order as corelib/io.rb's do_sysread).
+    function check_read_buffer(out_string) {
+      if (out_string === nil || out_string === undefined) return nil;
+      var buf = $coerce_to_or_raise(out_string, Opal.String, 'to_str');
+      if (typeof buf === 'string')
+        $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + buf + '"', new Map([['receiver', buf]]));
+      $deny_frozen_access(buf);
+      return buf;
+    }
+
+    // Hand the read bytes over to the given buffer, dropping its previous
+    // content; the buffer keeps its own encoding tag (stringio >= 3.1.2).
+    function fill_read_buffer(buf, content) {
+      Opal.set_string_data(buf, content == null ? '' : (typeof content === 'string' ? content : content.valueOf()));
+      return buf;
+    }
+
+    // True when the character starting at pos of the buffer is not a whole
+    // character in the external encoding: a continuation byte, an invalid
+    // lead byte, or a character the buffer ends in the middle of. CRuby's
+    // each_codepoint raises ArgumentError ("invalid byte sequence in UTF-8")
+    // on those, while getc reads the bytes one at a time.
+    function invalid_char_start(io, pos, enc) {
+      var size = io.buffer.$size();
+      if (pos >= size) return false;
+      var name = (enc && enc.$name) ? enc.$name() : 'UTF-8';
+      var multibyte = {
+        'UTF-8': 1, 'UTF-16LE': 1, 'UTF-16BE': 1, 'UTF-32LE': 1, 'UTF-32BE': 1,
+        'EUC-JP': 1, 'Shift_JIS': 1, 'Windows-31J': 1, 'SJIS': 1, 'SJIS-Win': 1, 'GB18030': 1
+      };
+      if (!multibyte[name]) return false;
+      var b = io.buffer.data_view.getUint8(pos);
+      if (b <= 0x7f) return false;
+      var len = char_len(enc, io.buffer.data_view, pos, size);
+      if (name === 'UTF-8') {
+        var need = b >= 0xc2 && b <= 0xdf ? 2 : (b >= 0xe0 && b <= 0xef ? 3 : (b >= 0xf0 && b <= 0xf4 ? 4 : 1));
+        if (need === 1) return true;
+        return len < need;
+      }
+      return len === 1;
+    }
+
+    // Push bytes back before the current position, growing and shifting the
+    // string when they do not fit: the shared body of #ungetc and of
+    // #ungetbyte given a String.
+    function unget_bytes(io, bytes) {
+      var len = bytes.length;
+      if (len === 0) return;
+      var size = io.buffer.$size();
+      if (io.pos > size) {
+        // the position is past the end: pad the string with \000 up to it
+        io.buffer.$resize(io.pos);
+        io.buffer.$clear(0, size, io.buffer.$size() - size);
+        const dvp = io.buffer.data_view;
+        for (let j = 0; j < len; j++) dvp.setUint8(io.pos - len + j, bytes[j]);
+        io.pos = io.pos - len;
+      } else {
+        const off = Math.max(io.pos - len, 0);
+        if (len > io.pos) {
+          // more bytes than there is room before the position: the string
+          // grows and the excess is prepended
+          io.buffer.$resize(size + len - io.pos);
+          const dv = io.buffer.data_view;
+          for (let j = size - 1; j >= 0; j--) dv.setUint8(j + len - io.pos, dv.getUint8(j));
+        }
+        const dvw = io.buffer.data_view;
+        for (let j = 0; j < len; j++) dvw.setUint8(off + j, bytes[j]);
+        io.pos = off;
+      }
     }
 
     // code for '\r' is 13, code for '\n' is 10
@@ -183,6 +288,11 @@ class StringIO
 
     @autoclose = !!opts.fetch(:autoclose, true)
 
+    # whether the given backend is a frozen string for CRuby (Opal's
+    # primitive strings are its frozen literals) - the mode checks below
+    # need it before self.string= boxes it
+    frozen_input = !str.nil? && `typeof str === 'string' || str.$$frozen === true`
+
     self.string = str
 
     @close_on_exec = true
@@ -224,6 +334,9 @@ class StringIO
         end
       end
     end
+    # an explicit mode or flags Integer turns off the frozen-string mode
+    # downgrade (CRuby then refuses a frozen backend with EACCES instead)
+    mode_specified = !(mode.nil? && flags.nil?)
     mode = 'r+' unless mode
 
     raise(ArgumentError, 'mode is a empty string') if mode.empty?
@@ -247,10 +360,14 @@ class StringIO
       @opened = :write
       @closed = :read
       truncate = true if mode.include?('w')
-    elsif mode.include?('w')
+    elsif mode.include?('w') # w+, at, and similar duplex write spellings
       truncate = true
+      @opened = :duplex
+      @closed = false
     else
       @opened = :duplex
+      # a re-initialize (StringIO#reopen) must undo a read/write close
+      @closed = false
     end
 
     if flags
@@ -261,19 +378,30 @@ class StringIO
       truncate = true if (flags & ::IO::TRUNC) != 0
     end
 
-    # A frozen string cannot be the backend of a writable stream.
-    if @string.frozen? && @opened != :write
-      @opened = :read
-      @closed = :write
+    # A frozen string cannot be the backend of a writable stream. CRuby
+    # answers Errno::EACCES for a frozen string with an explicit write-mode
+    # (its shared buffer cannot be written), and a bare FrozenError when only
+    # the truncate bit asks for a write (IO::TRUNC with read access). With no
+    # mode at all the string defaults to r+, and a frozen string is then
+    # simply taken read-only instead of refusing. Opal's primitive strings are
+    # CRuby's frozen literals - both spellings answer frozen? true here, and
+    # the specs that ask for a writable backend always pass a boxed +"...".
+    if frozen_input
+      if !mode_specified
+        @opened = :read
+        @closed = :write
+      elsif @opened == :write || @opened == :duplex
+        raise Errno::EACCES, 'Permission denied'
+      elsif truncate
+        raise ::FrozenError, "can't modify frozen String: #{@string.inspect}"
+      end
     end
 
     if truncate
-      # the empty buffer keeps the source string's encoding
-      src_enc = @string.encoding
-      @string = `$str('', src_enc)`
-      @buffer = ::IO::Buffer.for(@string)
-      `self.buffer.readonly = false`
-      @string_is_valid = true
+      # CRuby truncates the backend string in place: it stays the stream's
+      # string, and the given object sees the truncation too.
+      @buffer.resize(0)
+      `commit_string(self)`
       rewind
     end
 
@@ -309,10 +437,16 @@ class StringIO
     end
 
     @ext_enc = if ext_enc || (enc_def_int.nil? && mode == 'r')
+                  @ext_enc_follows_string = false
                   ext_enc
                 elsif @binmode
+                  @ext_enc_follows_string = false
                   ::Encoding::BINARY
                 else
+                  # with no encoding asked for, CRuby's stringio derives the
+                  # external encoding from the string - and keeps deriving it,
+                  # so external_encoding follows later retags of the backend
+                  @ext_enc_follows_string = true
                   @string.encoding
                 end
 
@@ -351,6 +485,7 @@ class StringIO
     # Sets the data mode in self to binary mode
     `check_open(self)`
     @ext_enc = ::Encoding::BINARY
+    @ext_enc_follows_string = false
     @int_enc = nil
     @binmode = true
     self
@@ -450,7 +585,14 @@ class StringIO
   def each_codepoint(&block)
     # With a block given, calls the block with each remaining codepoint in the stream
     return enum_for(:each_codepoint) unless block_given?
-    while (chr = getc)
+    while true
+      invalid = `invalid_char_start(self, self.pos, self.ext_enc) === true`
+      if invalid
+        enc = @ext_enc || ::Encoding::UTF_8
+        raise ArgumentError, "invalid byte sequence in #{enc.name}"
+      end
+      chr = getc
+      break if chr.nil?
       yield(chr.ord)
     end
     self
@@ -469,6 +611,9 @@ class StringIO
   def external_encoding
     # Returns the Encoding object that represents the encoding of the stream,
     # or nil if the stream is in write mode and no encoding is specified.
+    # When the encoding was never asked for it is the underlying string's,
+    # and it keeps tracking that string.
+    return @string.encoding if @ext_enc_follows_string
     @ext_enc
   end
 
@@ -715,14 +860,18 @@ class StringIO
     # - Reads at the given offset (in bytes).
     # - Disregards, and does not modify, the stream’s position (see Position).
     # - Bypasses any user space buffering in the stream.
-    if out_string
-      # requires mutable Strings
-      raise NotImplementedError, 'out_string buffer is currently not supported'
-    end
+    # A given out_string is filled and answered, tagged binary like CRuby's.
+    buf = `check_read_buffer(out_string)`
     `check_readable(self)`
     raise(::EOFError) if @eof
     raise(::ArgumentError, 'invalid length') if maxlen && maxlen < 0
-    @buffer.get_raw_string(offset, maxlen, @ext_enc)
+    res = @buffer.get_raw_string(offset, maxlen, @ext_enc)
+    `if (buf !== nil) {
+       fill_read_buffer(buf, res);
+       Opal.set_encoding(buf, 'ASCII-8BIT');
+       return buf;
+     }
+     return res`
   end
 
   def print(*objects)
@@ -785,7 +934,9 @@ class StringIO
             end
           end
         else
-          line = `$coerce_to_or_raise(arg, Opal.String, "to_s")`
+          # puts prints to_s's String, and the default object form when
+          # to_s answers something else (CRuby's rb_io_puts fallback to inspect)
+          line = `(arg === nil || arg == null) ? '' : Opal.to_s(arg)`
           line += @write_lsep unless line.end_with?("\n")
           write(line)
         end
@@ -798,34 +949,34 @@ class StringIO
     # Reads bytes from the stream; the stream must be opened for reading:
     # If length is nil, reads all bytes using the stream’s data mode.
     # Otherwise reads up to length bytes in binary mode.
-    # Returns a string (either a new string or the given out_string
-    # [currently not supported by opal]) containing the bytes read.
+    # Returns a string (either a new string or the given out_string, which
+    # keeps its own encoding tag) containing the bytes read.
     # The encoding of the string depends on both length and out_string.
-    if out_string
-      # requires mutable Strings
-      raise NotImplementedError, 'out_string buffer is currently not supported'
-    end
+    buf = `check_read_buffer(out_string)`
     `check_readable(self)`
 
     if length.nil?
-      enc = @ext_enc
-      return `$str('', enc)` if @eof
+      if @eof
+        return `buf !== nil ? fill_read_buffer(buf, '') : $str('', self.ext_enc)`
+      end
       length = `Infinity`
     else
       length = `$coerce_to_or_raise(length, Opal.Integer, "to_int")`
       raise(ArgumentError, "negative length #{length} given") if length < 0
-      enc = ::Encoding::BINARY
-      return `$str('', enc)` if length == 0
-      return nil if @eof
+      return `buf !== nil ? fill_read_buffer(buf, '') : $str('', #{::Encoding::BINARY})` if length == 0
+      if @eof
+        `if (buf !== nil) fill_read_buffer(buf, '')`
+        return nil
+      end
     end
 
     s = @buffer.size
     read_len = `Math.min(length, s - self.pos)`
-    return `$str('', enc)` if read_len == 0 # @eof
+    return `buf !== nil ? fill_read_buffer(buf, '') : $str('', #{::Encoding::BINARY})` if read_len == 0 # @eof
     res = `length === Infinity ? punned(self.buffer, self.pos, read_len, self.ext_enc) : binary_read(self.buffer, self.pos, read_len, self.ext_enc)`
     @pos = @pos + read_len
     @eof = true if pos >= s
-    res
+    `buf !== nil ? fill_read_buffer(buf, res) : res`
   end
 
   def readbyte
@@ -847,7 +998,7 @@ class StringIO
     elsif @int_enc
       `$str(c, self.int_enc)`
     elsif @ext_enc
-      `$str(c, self.extt_enc)`
+      `$str(c, self.ext_enc)`
     else
       c
     end
@@ -878,49 +1029,57 @@ class StringIO
   end
 
   def readpartial(maxlen, out_string = nil)
-    # Reads up to maxlen bytes from the stream; returns a string (either a new string or the given out_string).
-    if out_string
-      # requires mutable Strings
-      raise NotImplementedError, 'out_string buffer is currently not supported'
-    end
+    # Reads up to maxlen bytes from the stream; returns a string (either a
+    # new string or the given out_string, which keeps its own encoding tag
+    # and loses its previous content, including on the EOFError path).
+    buf = `check_read_buffer(out_string)`
     # CRuby's readpartial reports a closed stream with its own message
     raise IOError, 'not opened for reading' if closed? || @closed == :read
     maxlen = `$coerce_to_or_raise(maxlen, Opal.Integer, "to_int")`
     raise(ArgumentError, "negative length #{maxlen} given") if maxlen < 0
-    return `$str('', #{::Encoding::BINARY})` if maxlen == 0
+    return `buf !== nil ? fill_read_buffer(buf, '') : $str('', #{::Encoding::BINARY})` if maxlen == 0
     raise IOError, 'not opened for reading' if @closed == :read || closed?
-    sysread(maxlen)
+    sysread(maxlen, buf)
   end
 
   def read_nonblock(maxlen, out_string = nil, exception: true)
     # Reads at most maxlen bytes from the stream in a non-blocking way; with
-    # no data available it raises EOFError (or returns nil when exception: false).
-    if out_string
-      # requires mutable Strings
-      raise NotImplementedError, 'out_string buffer is currently not supported'
-    end
+    # no data available it raises EOFError (or returns nil when exception:
+    # false). A given out_string is filled (or cleared at EOF) and answered.
+    buf = `check_read_buffer(out_string)`
     `check_readable(self)`
     if maxlen.nil?
-      raise ::EOFError, 'end of file reached' if @eof || @pos >= @buffer.size
-      return read(nil)
+      if @eof || @pos >= @buffer.size
+        `if (buf !== nil) fill_read_buffer(buf, '')`
+        return nil unless exception
+        raise ::EOFError, 'end of file reached'
+      end
+      res = read(nil)
+      return `buf !== nil ? fill_read_buffer(buf, res) : res`
     end
     maxlen = `$coerce_to_or_raise(maxlen, Opal.Integer, "to_int")`
     raise(ArgumentError, "negative length #{maxlen} given") if maxlen < 0
-    return `$str('', #{::Encoding::BINARY})` if maxlen == 0
-    raise ::EOFError, 'end of file reached' if @eof || @pos >= @buffer.size
-    read(maxlen)
+    return `buf !== nil ? fill_read_buffer(buf, '') : $str('', #{::Encoding::BINARY})` if maxlen == 0
+    if @eof || @pos >= @buffer.size
+      `if (buf !== nil) fill_read_buffer(buf, '')`
+      return nil unless exception
+      raise ::EOFError, 'end of file reached'
+    end
+    res = read(maxlen)
+    `buf !== nil ? fill_read_buffer(buf, res) : res`
   end
 
   def reopen(other = nil, mode = nil, **opts)
     if other && mode
-      mode = `$coerce_to_or_raise(mode, Opal.String, "to_str")`
+      # the mode is a String or an Integer of flags - initialize parses
+      # both, including the frozen-backend EACCES/FrozenError rules and the
+      # in-place truncation of the given string
       other = `$coerce_to_or_raise(other, #{::StringIO}, "to_strio")` rescue other
       string = if other.is_a?(::StringIO)
                   other.string
                 else
                   `$coerce_to_or_raise(other, Opal.String, "to_str")`
                 end
-      string = `$str('', string.$encoding())` if mode.include?('w') # truncate
       initialize(string, mode, **opts)
     elsif other.is_a?(::String)
       self.string = other
@@ -1000,6 +1159,14 @@ class StringIO
                 ::Encoding.find(int_enc)
               end
     @int_enc = int_enc == @ext_enc ? nil : int_enc
+    @ext_enc_follows_string = false
+    # CRuby retags the shared backend string, unless it is frozen; the
+    # buffer's bytes keep their own tagging and the string getter decodes
+    # them with the new external encoding.
+    `if (!(self.string != null && typeof self.string === 'object' && self.string.$$frozen === true) && typeof self.string !== 'string' && self.ext_enc != null && self.ext_enc !== nil) {
+       Opal.set_encoding(self.string, self.ext_enc.$name());
+       self.string.binary_encoding = self.ext_enc;
+     }`
     @string_is_valid = false
     self
   end
@@ -1077,6 +1244,10 @@ class StringIO
     # Assigns the underlying string as other_string, and sets position to zero;
     # returns other_string
     @string = other_string ? `$coerce_to_or_raise(other_string, Opal.String, "to_str")` : `$str('', #{::Encoding.default_external})`
+    # A primitive backend is Opal's immutable literal; CRuby's stringio
+    # always works on a mutable string of its own, and the buffer commits
+    # rewrite that object in place, so box it now and keep it as #string.
+    `if (typeof self.string === 'string') self.string = Opal.str(self.string, self.string.encoding)`
     @buffer = ::IO::Buffer.for(@string)
     `self.buffer.readonly = false` # Temporary override because of primitives.
     @string_is_valid = true
@@ -1098,35 +1269,43 @@ class StringIO
     # Reads bytes from the stream; the stream must be opened for reading:
     # If maxlen is nil, reads all bytes using the stream’s data mode.
     # Otherwise reads up to maxlen bytes in binary mode.
-    # Returns a string (either a new string or the given out_string
-    # [currently not supported by opal]) containing the bytes read.
+    # Returns a string (either a new string or the given out_string, which
+    # keeps its own encoding tag and loses its previous content) containing
+    # the bytes read.
     # The encoding of the string depends on both maxlen and out_string.
-    if out_string
-      # requires mutable Strings
-      raise NotImplementedError, 'out_string buffer is currently not supported'
-    end
+    buf = `check_read_buffer(out_string)`
 
     `check_readable(self)`
 
     if length.nil?
-      return `$str('', self.ext_enc)` if @eof
+      if @eof
+        return `buf !== nil ? fill_read_buffer(buf, '') : $str('', self.ext_enc)`
+      end
       length = `Infinity`
-      enc = @ext_enc
     else
       length = `$coerce_to_or_raise(length, Opal.Integer, "to_int")`
       raise(ArgumentError, "negative length #{length} given") if length < 0
-      enc = ::Encoding::BINARY
-      return `$str('', enc)` if length == 0
-      raise ::EOFError, 'end of file reached' if @eof || @pos >= @buffer.size
+      return `buf !== nil ? fill_read_buffer(buf, '') : $str('', #{::Encoding::BINARY})` if length == 0
+      if @eof || @pos >= @buffer.size
+        `if (buf !== nil) fill_read_buffer(buf, '')`
+        raise ::EOFError, 'end of file reached'
+      end
     end
 
     s = @buffer.size
     read_len = `Math.min(length, s - self.pos)`
-    return `$str('', enc)` if read_len == 0 # @eof
+    return `buf !== nil ? fill_read_buffer(buf, '') : $str('', #{::Encoding::BINARY})` if read_len == 0 # @eof
     res = `length === Infinity ? punned(self.buffer, self.pos, read_len, self.ext_enc) : binary_read(self.buffer, self.pos, read_len, self.ext_enc)`
     @pos = @pos + read_len
     @eof = true if @pos >= s
-    res
+    `buf !== nil ? fill_read_buffer(buf, res) : res`
+  end
+
+  def write_nonblock(string, exception: true)
+    # Writes the given string to the stream like #syswrite does; StringIO is
+    # never blocked, so the write always completes and #write_nonblock only
+    # accepts the exception: option for interface compatibility.
+    syswrite(string)
   end
 
   def syswrite(string)
@@ -1145,7 +1324,7 @@ class StringIO
     max = @pos + string_buffer_size
     @buffer.resize(max) if max > @buffer.size
     @buffer.copy(string_buffer, @pos, string_buffer_size)
-    @string_is_valid = false
+    `commit_string(self)`
     @pos += string_buffer_size
     string_buffer_size
   end
@@ -1157,19 +1336,34 @@ class StringIO
     # The stream must be opened for writing.
     `check_writable(self)`
     len = `$coerce_to_or_raise(len, Opal.Integer, "to_int")`
-    raise(::Errno::EINVAL, 'len cannot be negative') if len < 0
+    raise(::Errno::EINVAL, 'negative length') if len < 0
     @buffer.resize(len)
-    @string_is_valid = false
+    `commit_string(self)`
     0
   end
 
   alias tty? isatty
 
-  def ungetbyte(byte)
+  def ungetbyte(b)
     # Pushes back (“unshifts”) an 8-bit byte onto the stream; see Byte IO.
+    # A String argument pushes back all of its bytes, growing the string
+    # before the position the way #ungetc does; a numeric argument is
+    # constrained to its low byte (CRuby's NUM2CHR). (The parameter is not
+    # named byte: the compiler escapes that name, hiding it from x-strings.)
+    if b.is_a?(::String)
+      `unget_bytes(self, b.$bytes())`
+      `commit_string(self)`
+      @eof = false
+      return nil
+    end
+    return nil if b.nil?
+    if b.is_a?(::Numeric)
+      return nil if b < 0
+      b = b & 0xff
+    end
     @pos = @pos > 0 ? @pos - 1 : @pos
-    @buffer.set_byte(@pos, byte)
-    @string_is_valid = false
+    @buffer.set_byte(@pos, b)
+    `commit_string(self)`
     nil
   end
 
@@ -1178,31 +1372,8 @@ class StringIO
     # see Character IO.
     `check_readable(self)`
     str = `$coerce_to_or_raise(c, Opal.String, "to_str")`
-    %x{
-      const bytes = str.$bytes(), len = bytes.length;
-      let size = self.buffer.$size();
-      if (self.pos > size) {
-        // the position is past the end: pad the string with \000 up to it
-        self.buffer.$resize(self.pos);
-        self.buffer.$clear(0, size, self.buffer.$size() - size);
-        const dvp = self.buffer.data_view;
-        for (let j = 0; j < len; j++) dvp.setUint8(self.pos - len + j, bytes[j]);
-        self.pos = self.pos - len;
-      } else {
-        const off = Math.max(self.pos - len, 0);
-        if (len > self.pos) {
-          // more bytes than there is room before the position: the string
-          // grows and the excess is prepended
-          self.buffer.$resize(size + len - self.pos);
-          const dv = self.buffer.data_view;
-          for (let j = size - 1; j >= 0; j--) dv.setUint8(j + len - self.pos, dv.getUint8(j));
-        }
-        const dvw = self.buffer.data_view;
-        for (let j = 0; j < len; j++) dvw.setUint8(off + j, bytes[j]);
-        self.pos = off;
-      }
-    }
-    @string_is_valid = false
+    `unget_bytes(self, str.$bytes())`
+    `commit_string(self)`
     @eof = false
     nil
   end
