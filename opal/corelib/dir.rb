@@ -139,11 +139,11 @@ class ::Dir
         nfd = `$platform.dir_dup(#{fd})`
         if nfd
           # (the entry shares its DIR*-like handle with fd: allocate skips
-          # initialize, the slots mirror what initialize would have set)
+          # initialize, and CRuby's for_fd dirs answer no path - @path stays
+          # nil while the seam keeps walking the shared handle)
           dir = allocate
           dir.instance_variable_set(:@fileno, nfd)
           dir.instance_variable_set(:@closed, false)
-          dir.instance_variable_set(:@path, `Opal.platform.dir_path(#{fd})`)
           dir.instance_variable_set(:@pos, 0)
           dir
         else
