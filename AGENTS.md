@@ -1040,17 +1040,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   /BasicObject `__id__` register an id -> WeakRef back-ref table
   (`Opal.id_ref_get`) that `ObjectSpace._id2ref` reads, with number.rb's
   `number_id_back` for big Integers and nil registered at boot (ids:
-  booleans 0/2, nil 4, small Integers 2n+1, objects even from 6). Two traps
+  booleans 0/2, nil 4, small Integers 2n+1, objects even from 6). Three traps
   cost a cycle: every walk must snapshot `all_modules.length` first, because
   an `is_a?` inside the walk's own block materializes virtual metaclasses
-  into that very array mid-walk; and those virtual metas - plus the ones
-  boot's $allocate_class eagerly inherits onto subclasses of
-  meta-carrying classes - must be marked `$$hidden_meta` (runtime/class.rb
-  wraps is_a's ancestors() with `Opal._hidden_meta_depth` and
-  get_singleton_class marks whatever it builds; build_class_singleton_class
-  propagates the flag down the super-meta chain) or `each_object(Class)`
-  answers anonymous metas whose `#<Class:>` inspects nest each other and
-  mspec's "does not walk hidden metaclasses" finds one.
+  into that very array mid-walk; only METAS BUILT AS MACHINERY are marked
+  `$$hidden_meta` - those created inside an is_a walk (`Opal._hidden_meta_depth`
+  > 0), the super-metaclass chain one of those builds, and the ones boot's
+  $allocate_class eagerly inherits - while a singleton class a caller ASKED for
+  never is (get_singleton_class branches on that depth and even clears the flag
+  off a boot-inherited meta it hands back), or each_object hides a real
+  singleton (CRuby's shows it) or answers machinery; and Class#to_s nests the
+  attached object's own rendering ("#<Class:#<Class:0x..>>", and
+  "#<Class:#<#<Class:0x..>:0x..>>" for an object whose class is anonymous) - a
+  bare "#<Class:>" made every anonymous singleton read alike and mspec's "does
+  not walk hidden metaclasses" matched one.
 - ObjectSpace finalizers follow CRuby's table, NOT FinalizationRegistry
   (whose callback may never run): entries hold the targets strongly until
   exit, dedupe callables by `==` (Proc#== original-body) answering the
@@ -1227,13 +1230,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (`value.chomp(a[i + 1])`): chomping one "\n" off a "\n\n" separator leaves a
   trailing newline.
 - Dir fds are DIR* entries (the Dir family close): the node seam's `dirp` object is
-  what `Dir.for_fd` shares (new `platform.dir_dup`), so the walk position AND the
-  close are one object and the second close answers Errno::EBADF('closedir');
-  `Dir#fileno` says IOError 'closed directory' (not 'closed stream').
+  what `Dir.for_fd` shares (new `platform.dir_dup`, which answers the SAME fd like
+  CRuby's dir_fd), so the walk position AND the close are one object and the
+  second close answers Errno::EBADF('closedir'); `Dir#fileno` says IOError 'closed
+  directory' (not 'closed stream'), and a for_fd Dir answers `path` nil. The
+  emulated fd NUMBER must come out of the process's real fd table - the seam opens
+  a placeholder (`fs.openSync('/dev/null')`, the `Pipe.get_fd()` trick) - because a
+  private counter put the first Dir at `$stdout.fileno`'s number, and
+  `Dir.fchdir($stdout.fileno)` then found that table entry and answered 0 instead
+  of ENOTDIR (the ruby/spec Dir.fchdir examples went shuffle-dependent that way).
   Dir.fchdir/for_fd resolve real fds through fstatSync + /proc/self/fd
   (`platform.dir_path`) raising EBADF/ENOTDIR('fchdir') - the stat_ok flag is set
   AFTER fstatSync succeeds, setting it before the throwing call mis-raised ENOTDIR
-  for invalid fds. node has no fchdir, so Dir.fchdir is path-based (block form
+  for invalid fds, and a table entry whose `dirp.closed` a twin already flipped
+  answers EBADF too. node has no fchdir, so Dir.fchdir is path-based (block form
   restores the cwd and answers the block's value; wrap the Ruby-built path in
   `String(...)` inside the x-string). Dir.glob/Dir.[] tag each entry with the
   pattern's encoding (`arg.patenc` + `Opal.str`).
