@@ -103,11 +103,16 @@ class ::Class
       var singleton_of = self.$$singleton_of;
 
       if (singleton_of && singleton_of.$$is_a_module) {
-        return #{"#<Class:#{`singleton_of`.name}>"};
+        // (CRuby nests the attached object's own rendering, so an anonymous
+        // class gives "#<Class:#<Class:0x...>>" and its singleton nests again)
+        var nm = #{`singleton_of`.name};
+        if (nm === nil || nm === undefined) nm = #{`singleton_of`.to_s};
+        return "#<Class:" + nm + ">";
       }
       else if (singleton_of) {
-        // a singleton class created from an object
-        return #{"#<Class:#<#{`singleton_of.$$class`.name}:0x#{`Opal.id(singleton_of)`.to_s(16)}>>"};
+        // a singleton class created from an object: "#<Class:#<Klass:0x...>>",
+        // with an anonymous class named by its own to_s
+        return #{"#<Class:#<#{`singleton_of.$$class`.to_s}:0x#{`Opal.id(singleton_of)`.to_s(16)}>>"};
       }
 
       return #{super()};
