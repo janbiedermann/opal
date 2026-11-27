@@ -476,11 +476,16 @@ class ::String < `String`
       return false;
     }
 
+    // (both valueOf first: a boxed mutable String carries stale native
+    // length/index views; see the contract at the top of this file. Callers
+    // that already unwrapped answer themselves.)
     function starts_with(str, prefix) {
+      if (typeof str !== 'string') str = str.valueOf();
       return (str.length >= prefix.length && !ends_with_high_surrogate(prefix) && str.startsWith(prefix));
     }
 
     function ends_with(str, suffix) {
+      if (typeof str !== 'string') str = str.valueOf();
       return (str.length >= suffix.length && !starts_with_low_surrogate(suffix) && str.endsWith(suffix));
     }
 
@@ -973,11 +978,14 @@ class ::String < `String`
 
         def hash
           %x{
-            var hash = $opal32_init(), i, length = self.length;
+            // (self.valueOf(): for a boxed mutable String the native length/
+            // index views are the stale base value; see the contract at the
+            // top of this file)
+            var hash = $opal32_init(), i, s = self.valueOf(), length = s.length;
             hash = $opal32_add(hash, 0x5);
             hash = $opal32_add(hash, length);
             for (i = 0; i < length; i++) {
-              hash = $opal32_add(hash, self.charCodeAt(i));
+              hash = $opal32_add(hash, s.charCodeAt(i));
             }
             return hash;
           }
@@ -1074,9 +1082,12 @@ class ::String < `String`
   def +(other)
     other = `$coerce_to(#{other}, Opal.String, 'to_str')`
     %x{
-      if (other.length === 0 && self.$$class === Opal.String) return self;
-      if (self.length === 0 && other.$$class === Opal.String) return other;
-      return $str(self.valueOf() + other.valueOf(), self.encoding);
+      // (valueOf reads on both: a to_str coerced argument can be a boxed
+      // mutable String with the stale native length)
+      var s = self.valueOf(), o = other.valueOf();
+      if (o.length === 0 && self.$$class === Opal.String) return self;
+      if (s.length === 0 && other.$$class === Opal.String) return other;
+      return $str(s + o, self.encoding);
     }
   end
 
@@ -1360,7 +1371,7 @@ class ::String < `String`
   end
 
   def bytesize
-    binary_encoding.bytesize(self, `self.length`)
+    binary_encoding.bytesize(self, `self.valueOf().length`)
   end
 
   def byteslice(index, length = undefined)
@@ -1398,7 +1409,7 @@ class ::String < `String`
           $raise(Opal.RangeError, "bignum too big to convert into 'long'");
         if (length < 0) return nil;
         if (length == null || length === nil) {
-          if (self.length === 0) return nil; // no match possible
+          if (self.valueOf().length === 0) return nil; // no match possible
           length = 1;
         }
       }
@@ -1585,7 +1596,7 @@ class ::String < `String`
 
   def capitalize(*options)
     %x{
-      if (self.length === 0) return '';
+      if (self.valueOf().length === 0) return '';
       const opts = case_options(options, false);
       const locale = opts & 4 ? 'tr' : opts & 8 ? 'lt' : null;
       let first = first_char(self);
@@ -1684,25 +1695,27 @@ class ::String < `String`
   end
 
   def chomp(separator = $/)
-    return self if `separator === nil || self.length === 0`
+    return self if `separator === nil || self.valueOf().length === 0`
 
     separator = `$coerce_to_or_raise(separator, Opal.String, "to_str").valueOf()`
 
     %x{
       var result;
+      // (valueOf: for a boxed mutable String the native length view is the
+      // stale base value; see the contract at the top of this file)
+      var s = self.valueOf();
 
       if (separator == "\n") {
-        result = self.valueOf().replace(/\r?\n?$/, '');
+        result = s.replace(/\r?\n?$/, '');
       }
       else if (separator.length === 0) {
-        result = self.valueOf().replace(/(\r?\n)+$/, '');
+        result = s.replace(/(\r?\n)+$/, '');
       }
-      else if (self.length >= separator.length &&
+      else if (s.length >= separator.length &&
                !starts_with_low_surrogate(separator) &&
                !ends_with_high_surrogate(separator)) {
 
         // compare tail with separator
-        var s = self.valueOf();
         if (s.substring(s.length - separator.length) == separator) {
           result = s.substring(0, s.length - separator.length);
         }
@@ -1738,7 +1751,7 @@ class ::String < `String`
 
   def chr
     %x{
-      let result = self.length > 0 ? first_char(self.valueOf()) : '';
+      let s = self.valueOf(), result = s.length > 0 ? first_char(s) : '';
       return $str(result, self.encoding);
     }
   end
@@ -1873,8 +1886,9 @@ class ::String < `String`
       if (!suffix.$$is_string) {
         suffix = $coerce_to(suffix, Opal.String, 'to_str');
       }
-      if (ends_with(self, suffix)) {
-        return $str(self.slice(0, self.length - suffix.length), self.encoding);
+      var s = self.valueOf();
+      if (ends_with(s, suffix)) {
+        return $str(s.slice(0, s.length - suffix.valueOf().length), self.encoding);
       }
       return self;
     }
@@ -2057,7 +2071,7 @@ class ::String < `String`
         return self;
       }
 
-      if (self.length === 0) return self;
+      if (self.valueOf().length === 0) return self;
 
       if (separator.length === 0) {
         for (a = self.split(/((?:\r?\n){2})(?:(?:\r?\n)*)/), i = 0, n = a.length; i < n; i += 2) {
@@ -2076,7 +2090,7 @@ class ::String < `String`
       }
 
       chomped  = #{chomp(separator)};
-      trailing = self.length != chomped.length;
+      trailing = self.valueOf().length != chomped.length;
 
       if (starts_with_low_surrogate(separator) || ends_with_high_surrogate(separator)) {
         splitted = [chomped];
@@ -2755,16 +2769,16 @@ class ::String < `String`
     %x{
       // CRuby returns a fresh String (a subclass receiver's succ answers a
       // String instance, not the subclass)
-      if (self.length === 0) return $str('', self.encoding);
+      if (self.valueOf().length === 0) return $str('', self.encoding);
 
       // str_succ walks the string right to left: the first alphanumeric finds
       // its successor, a wrapped run leaves its class start in the slot and
       // carries, and the carry is finally INSERTED at the leftmost wrapped
       // position
-      var cps = [], ci, cu;
-      for (ci = 0; ci < self.length; ci++) {
-        cu = self.charCodeAt(ci);
-        cps.push(self.codePointAt(ci));
+      var cps = [], ci, cu, s = self.valueOf();
+      for (ci = 0; ci < s.length; ci++) {
+        cu = s.charCodeAt(ci);
+        cps.push(s.codePointAt(ci));
         if (cu >= 0xD800 && cu <= 0xDBFF) ci++; // surrogate pair: skip the low half
       }
       var carry = 1,
@@ -3117,7 +3131,7 @@ class ::String < `String`
 
   def split(pattern = undefined, limit = undefined, &block)
     %x{
-      if (self.length === 0) return (block && block !== nil) ? self : [];
+      if (self.valueOf().length === 0) return (block && block !== nil) ? self : [];
 
       if (limit === undefined) {
         limit = 0;
