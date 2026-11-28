@@ -1264,6 +1264,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   values pass PACKED to their blocks. Enumerable's no-block
   each/first/to_a-style walks pack; `Enumerator#each` itself keeps
   block-arity semantics (ruby/spec's :enum_each family).
+- Strings have two internal shapes - JS primitives (literals) and boxed
+  `String` objects (`+@`) - but the user has NO Ruby API to tell them apart,
+  so the two shapes MUST behave identically in Ruby space. Never write a
+  method whose Ruby-visible behavior branches on `typeof self === "string"`
+  (the shape): a bang that "computes and answers the new value" on a
+  primitive while really mutating (and raising FrozenError) on a box is a
+  semantic divergence inside one class String - a hard no-go (a whole
+  String-mutators batch was REVERTED for exactly this). Mutable String
+  methods - the bang pair, `[]=`, `slice!`, `setbyte`, `insert`, `prepend`,
+  `replace` - stay NotImplementedError stubs in corelib/unsupported.rb:
+  Opal does not support mutating Strings, and won't in the foreseeable
+  future; their specs stay filtered as the mutation/frozen-literal model
+  gap. The pre-existing `<<`/`concat`/`clear` box layer predates this rule:
+  don't widen its divergence.
 - Boxed mutable String mutation (`<<`/`concat`/`clear`, the String family close):
   a `new String(...)` object cannot rewrite its [[StringData]] slot (its index
   properties are non-writable), so a mutating boxed string keeps its characters in
