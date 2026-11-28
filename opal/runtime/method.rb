@@ -48,9 +48,15 @@ module ::Opal
       $apply_blockopts(body, blockopts);
 
       // Special case for a method definition in the
-      // top-level namespace
+      // top-level namespace: the def lands on Object as a PRIVATE method
+      // (CRuby marks toplevel defs private at the definition site - the
+      // frame visibility state starts private and a bare toplevel public
+      // command flips it; define_method is not on this path, so a toplevel
+      // define_method stays public as CRuby answers).
       if (obj === Opal.top) {
-        return Opal.defn(Opal.Object, jsid, body);
+        var res = Opal.defn(Opal.Object, jsid, body);
+        if (Opal.Object.$$private_toggle !== false) Opal.mark_private(Opal.Object, jsid);
+        return res;
       }
       // if instance_eval is invoked on a module/class, it sets inst_eval_mod
       else if (!obj.$$eval && obj.$$is_a_module) {
@@ -121,6 +127,16 @@ module ::Opal
       // initialize (the module_function copy of one, `def o.initialize`) is
       // an ordinary public singleton method
       if (jsid === '$initialize' && !mod.$$singleton_of) {
+        Opal.mark_private(mod, jsid);
+      }
+
+      // CRuby installs the copy hooks and respond_to_missing? private at
+      // the definition site whatever the body's visibility toggle says (a
+      // bare `public` before the def does not release them - only a named
+      // public/protected command after it can); singleton defs stay public
+      // (a probed `def o.respond_to_missing?` is a public singleton).
+      if (!mod.$$singleton_of && (jsid === '$initialize_copy' || jsid === '$initialize_clone' ||
+          jsid === '$initialize_dup' || jsid === '$respond_to_missing?')) {
         Opal.mark_private(mod, jsid);
       }
 
@@ -222,16 +238,41 @@ module ::Opal
     }
   end
 
+  # The live body behind a visibility-command clone (Module#public/private/
+  # protected :name on an inherited name): CRuby's clone references the
+  # original entry, so the definition it answers is the one currently at the
+  # home table - found by walking mod's chain strictly below mod. Answers
+  # undefined when the home entry is gone.
+  def self.visibility_clone_body(mod, jsid)
+    %x{
+      var mods = Opal.ancestors(mod), i, p, f;
+      for (i = mods.indexOf(mod) + 1; i < mods.length; i++) {
+        p = mods[i].$$prototype;
+        if (p && Object.hasOwn(p, jsid)) { f = Opal.effective_proto(mods[i])[jsid]; break; }
+      }
+      if (f === undefined || f.$$stub) return undefined;
+      return f;
+    }
+  end
+
   # CRuby's effective visibility of a name at a class/module: walk the
   # Ruby ancestor order; the nearest table that either MARKS the name (a
   # def-site or clone mark) or owns its definition answers - a definition
   # in a nearer table resets visibility to public, a stub entry hides the
   # name (undefined). Answers [table, 'private'|'protected'|'public'] or
-  # null when no lookup entry is reachable.
-  def self.resolve_visibility(mod, jsid)
+  # null when no lookup entry is reachable. With start_at_mod the walk
+  # begins at mod's OWN position, skipping the modules prepended to mod -
+  # CRuby's rb_export_method searches from RCLASS_ORIGIN, so a named
+  # visibility command sees the class' own def before a prepended module's
+  # (the "prepended module method to call super" pin).
+  def self.resolve_visibility(mod, jsid, start_at_mod = false)
     %x{
-      var mods = Opal.ancestors(mod);
-      for (var i = 0; i < mods.length; i++) {
+      var mods = Opal.ancestors(mod), start = 0;
+      if (start_at_mod) {
+        var k = mods.indexOf(mod);
+        if (k > 0) start = k;
+      }
+      for (var i = start; i < mods.length; i++) {
         var cmod = mods[i], proto = cmod.$$prototype;
         if (Object.hasOwn(proto, '$$dummy')) proto = proto.$$define_methods_on;
         if (Object.hasOwn(cmod, '$$private_names') && cmod.$$private_names.indexOf(jsid) !== -1)
@@ -423,6 +464,15 @@ module ::Opal
       // (the no_module_function flag).
       Opal.defn(obj, id, alias, true);
 
+      // CRuby's alias entry carries the source's effective visibility at
+      // the alias moment: aliasing a private method is private, aliasing
+      // it before the `private :name` command is not (probed pair).
+      var vis = Opal.resolve_visibility(obj, old_id);
+      if (vis !== null && vis[1] !== 'public') {
+        if (vis[1] === 'private') Opal.mark_private(obj, id);
+        else Opal.mark_protected(obj, id);
+      }
+
       return obj;
     }
   end
@@ -599,6 +649,25 @@ module ::Opal
     }
   end
 
+  # The visibility the RECEIVER resolves a name with (public/private/
+  # protected), or null when no lookup entry is reachable (or the entry is
+  # a stub - the JS-level found-body check stays the caller's). The
+  # singleton class answers through the meta when one exists (never
+  # materializing it), the plain class otherwise.
+  def self.receiver_visibility(obj, jsid)
+    %x{
+      var rv;
+      var meta = obj.$$meta;
+      if (meta != null && meta !== nil)
+        rv = Opal.resolve_visibility(meta, jsid);
+      else if (obj.$$class != null && obj.$$class !== nil)
+        rv = Opal.resolve_visibility(obj.$$class, jsid);
+      else
+        return null;
+      return rv === null ? null : rv[1];
+    }
+  end
+
   # Kernel#private_methods / #protected_methods: the visibility mark lists
   # along the receiver's singleton chain (all), or the singleton's own plus
   # the receiver class' own (the CRuby all=false shape: an included or
@@ -626,7 +695,19 @@ module ::Opal
         for (var m = 0; m < mods.length; m++) collect(mods[m]);
       } else {
         collect(singleton);
-        collect(obj.$$class);
+        // CRuby (probed 4.0.9): a class object's all=false list walks the
+        // whole singleton superclass chain - a superclass' singleton marks
+        // show on the subclass (ReflectSpecs' ds_pri pins it) - and ends on
+        // the first non-singleton class in the chain (its own table only:
+        // Object's Kernel methods stay out). For an ordinary object that
+        // first non-singleton class is obj.$$class, already collected.
+        var sup = singleton.$$super;
+        while (sup != null && sup !== nil && sup.$$is_singleton) {
+          collect(sup);
+          sup = sup.$$super;
+        }
+        if (sup != null && sup !== nil) collect(sup);
+        else collect(obj.$$class);
       }
       return names;
     }

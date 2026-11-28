@@ -427,4 +427,8 @@ class ::Rational < ::Numeric
   def marshal_load(payload)
     initialize(payload[0], payload[1])
   end
+
+  # CRuby's copy_over_check seam: Rational's marshal protocol methods are
+  # private on the class (Marshal reaches them through its own send)
+  private :marshal_dump, :marshal_load
 end

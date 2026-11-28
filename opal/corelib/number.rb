@@ -124,7 +124,7 @@ class ::Number < ::Numeric
     if `other.$$is_number`
       return `Number(self) / other`
     end
-    unless other.respond_to?(:coerce)
+    unless other.respond_to?(:coerce, true)
       ::Kernel.raise ::TypeError, "#{other} can't be coerced into #{self.class}"
     end
     coerced = other.coerce(self)
@@ -1360,7 +1360,7 @@ class ::Number < ::Numeric
       q = `Math.ceil(self / other)`
       return q === 0 ? 0 : q
     end
-    unless other.respond_to?(:coerce)
+    unless other.respond_to?(:coerce, true)
       ::Kernel.raise ::TypeError, "#{other} can't be coerced into #{self.class}"
     end
     coerced = other.coerce(self)

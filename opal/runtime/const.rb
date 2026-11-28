@@ -110,10 +110,14 @@ module ::Opal
     ::Kernel.warn msg
   end
 
-  def self.const_get_name(cref, name)
+  def self.const_get_name(cref, name, check_priv)
     %x{
       if (cref) {
         if (cref.$$const[name] != null) {
+          if (check_priv && cref.$$private_constants && cref.$$private_constants[name]) {
+            Opal.const_priv_owner = cref;
+            return Opal.const_priv_hit;
+          }
           if (cref.$$deprecated_constants && cref.$$deprecated_constants[name])
             Opal.warn_deprecated_constant(cref, name);
           return cref.$$const[name];
@@ -126,7 +130,7 @@ module ::Opal
   end
 
   # Walk up the ancestors chain looking for the constant
-  def self.const_lookup_ancestors(cref, name)
+  def self.const_lookup_ancestors(cref, name, check_priv)
     %x{
       var i, ii, ancestors;
 
@@ -136,6 +140,10 @@ module ::Opal
 
       for (i = 0, ii = ancestors.length; i < ii; i++) {
         if (ancestors[i].$$const && $has_own(ancestors[i].$$const, name)) {
+          if (check_priv && ancestors[i].$$private_constants && ancestors[i].$$private_constants[name]) {
+            Opal.const_priv_owner = ancestors[i];
+            return Opal.const_priv_hit;
+          }
           if (ancestors[i].$$deprecated_constants && ancestors[i].$$deprecated_constants[name])
             Opal.warn_deprecated_constant(ancestors[i], name);
           return ancestors[i].$$const[name];
@@ -168,6 +176,47 @@ module ::Opal
   end
 
   # Look for the constant just in the current cref or call `#const_missing`
+  # The private_constant marker for the qualified-lookup gates: the entry
+  # exists but a qualified read may not use it (Module#const_get and
+  # const_defined? skip the check, bare/relative reads never run it). The
+  # owner slot carries the defining class - CRuby's NameError #receiver is
+  # the OWNER of the found entry, not the base of the path it was read
+  # through (the PrivConstClassChild/PrivConstClass pins).
+  `Opal.const_priv_hit = {}`
+
+  # CRuby's private-constant NameError (variable.c "private constant
+  # %2$s::%1$s referenced", ref = the OWNER of the found entry): the label
+  # AND e.receiver are the defining class, e.name the constant name. Built
+  # through Opal.NameError in JS: a ::NameError read would compile to the
+  # $$$ const helper, which const.rb captures at BOOT (before boot.js sets
+  # Opal.$$$), and the receiver slot is written as its plain ivar property
+  # (corelib ivar storage).
+  def self.raise_private_constant(owner, name)
+    `(() => { var exc = Opal.NameError.$new('private constant ' + owner.toString() + '::' + name + ' referenced', name); exc.receiver = owner; return exc; })()`
+  end
+
+  # class C::Name / module C::Name: CRuby fetches the final segment of a
+  # QUALIFIED definition path with the privacy check - a bare class name
+  # never checks it (probed: bare `class X` for a private constant X answers
+  # the "X is not a class" TypeError, not the privacy NameError).
+  def self.check_private_const(mod, name)
+    %x{
+      if (mod == null || mod === '::') mod = $Object;
+      if (!mod.$$is_module && !mod.$$is_class) return;
+
+      var mods = $ancestors(mod);
+      for (var i = 0; i < mods.length; i++) {
+        var m = mods[i];
+        if (m.$$const && $has_own(m.$$const, name)) {
+          if (m.$$private_constants && m.$$private_constants[name])
+            throw Opal.raise_private_constant(m, name);
+          return;
+        }
+        if (m.$$autoload && m.$$autoload[name]) return;
+      }
+    }
+  end
+
   def self.const_get_local(cref, name, skip_missing)
     %x{
       if (cref == null) return;
@@ -185,16 +234,23 @@ module ::Opal
 
   # Look for the constant relative to a cref or call `#const_missing` (when the
   # constant is prefixed by `::`).
-  def self.const_get_qualified(cref, name, skip_missing)
+  def self.const_get_qualified(cref, name, skip_missing, skip_private)
     %x{
-      var result, cache, cached, current_version = Opal.const_cache_version;
+      // skip_private rides the JS call convention: a Ruby-level or compiled
+      // call leaves it Opal nil (JS-TRUTHY), so only an explicit true skips
+      // the private-constant check.
+      var result, cache, cached, current_version = Opal.const_cache_version, check_priv = skip_private !== true;
 
       if (name == null) {
         // A shortpath for calls like ::String => $$$("String")
-        result = Opal.const_get_name($Object, cref);
+        result = Opal.const_get_name($Object, cref, check_priv);
 
+        if (result === Opal.const_priv_hit) {
+          if (skip_missing) return;
+          throw Opal.raise_private_constant(Opal.const_priv_owner, cref);
+        }
         if (result != null) return result;
-        return Opal.const_get_qualified($Object, cref, skip_missing);
+        return Opal.const_get_qualified($Object, cref, skip_missing, skip_private);
       }
 
       if (cref == null) return;
@@ -212,8 +268,15 @@ module ::Opal
       cached = cache[name];
 
       if (cached == null || cached[0] !== current_version) {
-        ((result = Opal.const_get_name(cref, name))              != null) ||
-        ((result = Opal.const_lookup_ancestors(cref, name))      != null);
+        ((result = Opal.const_get_name(cref, name, check_priv))    != null) ||
+        ((result = Opal.const_lookup_ancestors(cref, name, check_priv)) != null);
+
+        if (result === Opal.const_priv_hit) {
+          // a marked constant reads as NOT FOUND for the defined?/skip path
+          // and as the NameError otherwise; the marker is never cached
+          if (skip_missing) return;
+          throw Opal.raise_private_constant(Opal.const_priv_owner, name);
+        }
         cache[name] = [current_version, result];
       } else {
         result = cached[1];
@@ -268,6 +331,9 @@ module ::Opal
         if (cref !== $Object && module == $Object) break;
 
         for (constant in module.$$const) {
+          // CRuby leaves private_constant names out of the listing (probed:
+          // both on the owner and through a subclass' inherited walk)
+          if (module.$$private_constants && module.$$private_constants[constant]) continue;
           constants[constant] = true;
         }
         if (module.$$autoload) {

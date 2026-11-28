@@ -1469,7 +1469,16 @@ module ::Kernel
     `Opal.receiver_visibility_methods(self, 'protected', all)`
   end
 
-  alias public_send __send__ # Invokes the method identified by symbol, passing it any arguments specified.
+  # CRuby's public_send refuses a name the receiver resolves non-public
+  # (the check rides the mark-table resolution - general dispatch stays
+  # permissive, the visibility-enforcement model gap).
+  def public_send(name, *args, &block)
+    vis = `(Opal.receiver_visibility(self, $jsid(name)) || '')`
+    if vis == 'private' || vis == 'protected'
+      raise ::NoMethodError.new(nil, name, args, receiver: self, visibility: vis)
+    end
+    __send__(name, *args, &block)
+  end
 
   def remove_instance_variable(name)
     # Removes the named instance variable from obj, returning that variable’s value.
@@ -1492,11 +1501,21 @@ module ::Kernel
     # Returns true if obj responds to the given method.
     # Private and protected methods are included in the search only if the optional second parameter evaluates to true.
     %x{
-      var body = self[$jsid(name)];
+      var jsid = $jsid(name);
+      var body = self[jsid];
 
       if (typeof(body) === "function") {
         if (body.$$alias_of == self.$__not_implemented__) return false;
-        else if (!body.$$stub) return true;
+        else if (!body.$$stub) {
+          // CRuby's visibility rule: a non-public answer only counts with
+          // include_all; otherwise the search falls through to the
+          // respond_to_missing? hook (the mock pins keep it called for a
+          // hidden method). A null resolution (stub nearer, etc) keeps the
+          // found-body answer.
+          var vis = Opal.receiver_visibility(self, jsid);
+          if (vis === null || vis === 'public' || $truthy(include_all))
+            return true;
+        }
       }
 
       if (typeof(self['$respond_to_missing?']) !== 'function' ||
@@ -1507,7 +1526,9 @@ module ::Kernel
       if (self['$respond_to_missing?'].$$pristine === true) {
         return false;
       } else {
-        return #{respond_to_missing?(name, include_all)};
+        // CRuby RTESTs the hook's answer - a nil/false hook answer is
+        // false, never the raw value (a mock returning nil pins this).
+        return $truthy(#{respond_to_missing?(name, include_all)});
       }
     }
   end

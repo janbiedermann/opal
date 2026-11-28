@@ -23,19 +23,11 @@ end
 class ::Module
   # Module#public/#private/#protected got real visibility-list implementations
   # in corelib/module.rb; the old stubs (public and the private/protected
-  # aliases of it) loaded after and would clobber them. private_class_method
-  # has no enforcement to model, so it stays a name-answerer.
-  def private_class_method(*methods)
-    `return (methods.length === 1) ? methods[0] : methods`
-  end
-
-  def private_constant(*)
-  end
-
-  alias public_class_method private_class_method
-  alias public_instance_method instance_method
-  # public_instance_methods lives in corelib/module.rb: CRuby's answer
-  # excludes protected names too, which the plain alias does not
+  # aliases of it) loaded after and would clobber them. private/
+  # public_class_method are now the singleton-side visibility commands in
+  # module.rb too, public_instance_method is the visibility-aware Method
+  # fetch there, and private_constant/public_constant are the per-constant
+  # privacy marks (the qualified-lookup gate lives in runtime/const.rb).
 end
 
 module ::Kernel

@@ -203,7 +203,7 @@ module ::Marshal
     def write(object = @object)
       if idx = @cache.index(object.object_id)
         write_object_link(idx)
-      elsif object.respond_to?(:marshal_dump)
+      elsif object.respond_to?(:marshal_dump, true)
         write_usr_marshal(object)
       elsif object.respond_to?(:_dump, true)
         write_userdef(object)

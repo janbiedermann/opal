@@ -190,7 +190,7 @@ class ::Array < `Array`
         if (size.$$is_array) {
           #{replace(size.to_a)}
           return self;
-        } else if (#{size.respond_to? :to_ary}) {
+        } else if (#{size.respond_to?(:to_ary, true)}) {
           #{replace(size.to_ary)}
           return self;
         }

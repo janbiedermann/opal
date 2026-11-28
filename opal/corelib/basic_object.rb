@@ -157,4 +157,14 @@ class ::BasicObject
   def respond_to_missing?(method_name, include_all = false)
     false
   end
+
+  # CRuby's BasicObject private hooks: probed private_instance_methods(false)
+  # is exactly initialize, method_missing and the three singleton_method_*
+  # hooks (respond_to_missing? and initialize ride the defn auto-rule).
+  %x{
+    Opal.mark_private(self, '$method_missing');
+    Opal.mark_private(self, '$singleton_method_added');
+    Opal.mark_private(self, '$singleton_method_removed');
+    Opal.mark_private(self, '$singleton_method_undefined');
+  }
 end
