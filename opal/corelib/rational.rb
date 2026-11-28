@@ -166,7 +166,15 @@ class ::Rational < ::Numeric
       ::Kernel.Rational(num, den)
 
     when ::Integer
-      ::Kernel.Rational(@num * other, @den)
+      # The multiply overflows the JS double once a factor passes
+      # 2**53 (a CRuby Bignum): fall back to the Float answer CRuby's
+      # rb_mul returns then, or the Infinity ratio would recurse through
+      # Kernel.Rational's reduction forever.
+      if `!isFinite(#{@num} * other)`
+        to_f * other
+      else
+        ::Kernel.Rational(@num * other, @den)
+      end
 
     when ::Float
       to_f * other
@@ -241,7 +249,11 @@ class ::Rational < ::Numeric
       elsif self == 0 && other < 0
         ::Kernel.raise ::ZeroDivisionError, 'divided by 0'
       else
-        to_f**other
+        # A fractional exponent answers a Float in CRuby. Going through
+        # to_f**other would send the Rational back into this method
+        # (Float#** coerces it right back here) - the exponent must be a
+        # Float for the arithmetic to end there.
+        to_f**other.to_f
       end
 
     else
@@ -306,7 +318,11 @@ class ::Rational < ::Numeric
       while (true) {
         c = #{`a`.ceil};
 
-        if (#{`c` <= `b`}) {
+        /* CRuby nurat_rationalize_internal breaks on f_lt_p(c, b): when
+           ceil(a) == b the closed interval's integer endpoint is NOT the
+           answer it picks - the recursion continues and a simpler pair
+           falls out of the final c * p1 + p0. */
+        if (#{`c` < `b`}) {
           break;
         }
 
@@ -345,7 +361,9 @@ class ::Rational < ::Numeric
   end
 
   def to_f
-    @num / @den
+    # fdiv, not /: Number#/ is floor division, which answered 0 for
+    # Rational(1, 4).to_f.
+    @num.fdiv(@den)
   end
 
   def to_i

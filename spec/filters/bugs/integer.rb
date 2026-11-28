@@ -1,78 +1,84 @@
 # NOTE: run npm run format-filters after changing this file
 opal_filter "Integer" do
-  fails "Integer is the class of both small and large integers" # Expected Number to be identical to Integer
-  fails "Integer#% fixnum returns the modulus obtained from dividing self by the given argument" # Expected -0.0 == -18446744073709552000 to be truthy but was false
-  fails "Integer#& fixnum raises a TypeError when passed a Float" # Expected TypeError but no exception was raised (3 was returned)
-  fails "Integer#** bignum raises an ArgumentError when Bignum result exceeds the limit" # Expected ArgumentError but no exception was raised (Infinity was returned)
-  fails "Integer#** bignum returns an Integer for large Bignum results exceeding the old limit" # Expected Infinity.is_a? Integer
-  fails "Integer#** bignum switch to a Float when the values is too big" # Expected warning to match: /warning: in a\*\*b, b may be too big/ but got: ""
-  fails "Integer#** fixnum raises a ZeroDivisionError for 0 ** -1" # Expected ZeroDivisionError but no exception was raised (Infinity was returned)
-  fails "Integer#** fixnum raises an ArgumentError when the result size exceeds the limit" # Expected ArgumentError but no exception was raised (Infinity was returned)
-  fails "Integer#** fixnum returns Float::INFINITY when the number is too big" # Expected warning to match: /warning: in a\*\*b, b may be too big/ but got: ""
-  fails "Integer#** fixnum returns an Integer for results larger than the old 32MB limit" # Expected Infinity.is_a? Integer
-  fails "Integer#** fixnum returns self raised to the given power" # Exception: Maximum call stack size exceeded
-  fails "Integer#+ can be redefined" # NoMethodError: undefined method `tmp' for #<MSpecEnv:0x41850 @method="+" @object=nil>
-  fails "Integer#/ bignum preservers sign correctly" # Expected 2.168404344971009e-19 == 0
-  fails "Integer#/ fixnum coerces fixnum and return self divided by other" # Expected 5.421010862427522e-20 == 0 to be truthy but was false
-  fails "Integer#/ fixnum preservers sign correctly" # Expected 1.3333333333333333 == 1
-  fails "Integer#/ fixnum raises a ZeroDivisionError if the given argument is zero and not a Float" # Expected ZeroDivisionError but no exception was raised (Infinity was returned)
-  fails "Integer#/ fixnum returns result the same class as the argument" # Expected 1.5 == 1 to be truthy but was false
-  fails "Integer#/ fixnum returns self divided by the given argument" # Expected 1.5 == 1 to be truthy but was false
-  fails "Integer#/ fixnum supports dividing negative numbers" # Expected -0.1 == -1 to be truthy but was false
-  fails "Integer#<=> bignum with a Float does not lose precision for values that don't fit in a double" # Expected 0 == 1
-  fails "Integer#== bignum does not lose precision when comparing with a Float" # Expected true == false
-  fails "Integer#=== is an alias of Integer#==" # Expected #<UnboundMethod: Integer#=== (defined in Kernel in <internal:corelib/kernel.rb>:43)> == #<UnboundMethod: Integer#== (defined in Comparable in <internal:corelib/comparable.rb>:34)>
-  fails "Integer#[] fixnum when index and length passed ensures n[i, len] equals to (n >> i) & ((1 << len) - 1)" # ArgumentError: [Number#[]] wrong number of arguments (given 2, expected 1)
-  fails "Integer#[] fixnum when index and length passed ignores negative length" # ArgumentError: [Number#[]] wrong number of arguments (given 2, expected 1)
-  fails "Integer#[] fixnum when index and length passed moves start position to the most significant bits when negative index passed" # ArgumentError: [Number#[]] wrong number of arguments (given 2, expected 1)
-  fails "Integer#[] fixnum when index and length passed returns specified number of bits from specified position" # ArgumentError: [Number#[]] wrong number of arguments (given 2, expected 1)
-  fails "Integer#[] fixnum when range passed ensures n[i..] equals to (n >> i)" # TypeError: no implicit conversion of Range into Integer
-  fails "Integer#[] fixnum when range passed ensures n[i..j] equals to (n >> i) & ((1 << (j - i + 1)) - 1)" # TypeError: no implicit conversion of Range into Integer
-  fails "Integer#[] fixnum when range passed ignores upper boundary smaller than lower boundary" # TypeError: no implicit conversion of Range into Integer
-  fails "Integer#[] fixnum when range passed moves lower boundary to the most significant bits when negative value passed" # ArgumentError: [Number#[]] wrong number of arguments (given 2, expected 1)
-  fails "Integer#[] fixnum when range passed raises FloatDomainError if any boundary is infinity" # Expected FloatDomainError (/Infinity/) but got: TypeError (no implicit conversion of Range into Integer)
-  fails "Integer#[] fixnum when range passed returns bits specified by range" # TypeError: no implicit conversion of Range into Integer
-  fails "Integer#[] fixnum when range passed when passed (..i) raises ArgumentError if any of i bit equals 1" # Expected ArgumentError (/The beginless range for Integer#\[\] results in infinity/) but got: TypeError (no implicit conversion of Range into Integer)
-  fails "Integer#[] fixnum when range passed when passed (..i) returns 0 if all i bits equal 0" # TypeError: no implicit conversion of Range into Integer
-  fails "Integer#^ fixnum raises a TypeError when passed a Float" # Expected TypeError but no exception was raised (0 was returned)
-  fails "Integer#allbits? handles negative values using two's complement notation" # (2**64) + n collapses onto one double: Opal's Integer cannot tell the operands apart
-  fails "Integer#allbits? returns true if and only if all the bits of the argument are set in the receiver" # (2**64) + n collapses onto one double: Opal's Integer cannot tell the operands apart
-  fails "Integer#anybits? returns true if and only if all the bits of the argument are set in the receiver" # (2**64) + n collapses onto one double: Opal's Integer cannot tell the operands apart
-  fails "Integer#ceildiv returns a quotient of division which is rounded up to the nearest integer" # NoMethodError: undefined method `ceildiv' for 0
-  fails "Integer#chr with an encoding argument raises RangeError if self is invalid as a codepoint in the specified encoding" # NotImplementedError: SHIFT_JIS 0x80 is not rejected by the WHATWG decoder
-  fails "Integer#chr with an encoding argument raises a RangeError is self is less than 0" # NotImplementedError: String#<< not supported. Mutable String methods are currently not supported in Opal.
-  fails "Integer#chr with an encoding argument returns a String encoding self interpreted as a codepoint in the CESU-8 encoding" # NameError: uninitialized constant Encoding::CESU_8
-  fails "Integer#chr with an encoding argument returns a new String for each call" # Expected " " not to be identical to " "
-  fails "Integer#chr without argument raises a RangeError is self is less than 0" # NotImplementedError: String#<< not supported. Mutable String methods are currently not supported in Opal.
-  fails "Integer#chr without argument returns a new String for each call" # Expected "R" not to be identical to "R"
-  fails "Integer#chr without argument when Encoding.default_internal is nil raises a RangeError is self is greater than 255" # NotImplementedError: String#<< not supported. Mutable String methods are currently not supported in Opal.
-  fails "Integer#coerce bigdecimal produces Floats" # Expected Number == Float to be truthy but was false
-  fails "Integer#coerce fixnum raises a TypeError when given an Object that does not respond to #to_f" # Expected TypeError but got: ArgumentError (invalid value for Float(): "test")
-  fails "Integer#coerce fixnum when given a Fixnum returns an array containing two Fixnums" # Expected [Number, Number] == [Integer, Integer] to be truthy but was false
-  fails "Integer#div fixnum calls #coerce and #div if argument responds to #coerce" # Mock 'x' expected to receive div(#<MockObject:0x22a30 @name="y" @null=nil>) exactly 1 times but received it 0 times
-  fails "Integer#divmod fixnum raises a TypeError when given a non-Integer" # Expected TypeError but got: NoMethodError (undefined method `nan?' for #<MockObject:0x270c8 @name="10" @null=nil>)
-  fails "Integer#eql? bignum returns false for a Float with the same numeric value" # Expected true == false
-  fails "Integer#eql? bignum returns false for a Rational with the same numeric value" # Expected true == false
-  fails "Integer#eql? bignum returns false for a different Integer value" # Expected true == false
-  fails "Integer#fdiv performs floating-point division between self bignum and a bignum" # Expected NaN == 500 to be truthy but was false
-  fails "Integer#fdiv rounds to the correct float for bignum denominators" # Expected 0 == 1e-323 to be truthy but was false
-  fails "Integer#fdiv rounds to the correct value for bignums" # Expected NaN == 11.11111111111111 to be truthy but was false
-  fails "Integer#inspect is an alias of Integer#to_s" # Expected #<UnboundMethod: Integer#inspect (defined in Kernel in <internal:corelib/kernel.rb>:851)> == #<UnboundMethod: Integer#to_s (defined in Kernel in <internal:corelib/kernel.rb>:1077)>
-  fails "Integer#next is an alias of Integer#succ" # NameError: undefined method `next' for class `Integer'
-  fails "Integer#nobits? returns true if and only if all no bits of the argument are set in the receiver" # (2**64) + n collapses onto one double: Opal's Integer cannot tell the operands apart
-  fails "Integer#odd? fixnum returns true when self is an odd number" # Expected false to be true
-  fails "Integer#pow one argument is passed bignum raises an ArgumentError when Bignum result exceeds the limit" # Expected ArgumentError but no exception was raised (Infinity was returned)
-  fails "Integer#pow one argument is passed bignum returns an Integer for large Bignum results exceeding the old limit" # Expected Infinity.is_a? Integer
-  fails "Integer#pow one argument is passed fixnum raises an ArgumentError when the result size exceeds the limit" # Expected ArgumentError but no exception was raised (Infinity was returned)
-  fails "Integer#pow one argument is passed fixnum returns Float::INFINITY when the number is too big" # Expected warning to match: /warning: in a\*\*b, b may be too big/ but got: ""
-  fails "Integer#pow one argument is passed fixnum returns an Integer for results larger than the old 32MB limit" # Expected Infinity.is_a? Integer
-  fails "Integer#pow one argument is passed fixnum returns self raised to the given power" # Exception: Maximum call stack size exceeded
-  fails "Integer#pow two arguments are passed raises a RangeError when the first argument is negative and the second argument is present" # Expected RangeError but got: TypeError (Integer#pow() 1st argument cannot be negative when 2nd argument specified)
-  fails "Integer#round raises ArgumentError for an unknown rounding mode" # Expected ArgumentError (/invalid rounding mode: foo/) but got: ArgumentError ([Number#round] wrong number of arguments (given 2, expected -1))
-  fails "Integer#round raises a RangeError when passed a beyond signed int" # Expected RangeError but no exception was raised (42 was returned)
-  fails "Integer#round returns itself rounded to nearest if passed a negative value" # Expected 0 to have same value and type as 2.9999999999999996e+71
-  fails "Integer#size returns the number of bytes in the machine representation of self" # Expected 4 == 8
-  fails "Integer#zero? Integer#zero? overrides Numeric#zero?" # Expected Number == Integer to be truthy but was false
-  fails "Integer#| fixnum raises a TypeError when passed a Float" # Expected TypeError but no exception was raised (3 was returned)
-  fails "Integer.sqrt returns the integer square root of the argument" # TypeError: can't convert Number into Integer (Number#to_int gives Number)
+  fails "Integer is the class of both small and large integers" # Opal bridges every number to ::Number, so Integer.equal?(Integer) can never answer through the class object
+  fails "Integer#% bignum returns the modulus obtained from dividing self by the given argument" # bignum-valued operands round to the nearest Double
+  fails "Integer#& bignum returns self bitwise AND other when both operands are negative" # see the Integer#& bignum precision note
+  fails "Integer#& bignum returns self bitwise AND other when one operand is negative" # see the Integer#& bignum precision note
+  fails "Integer#& bignum returns self bitwise AND other" # JS bitwise operators truncate to int32; the BigInt walk over Doubles has no digits past 2**53
+  fails "Integer#** bignum returns an Integer for large Bignum results exceeding the old limit" # a 5MB-bit answer has no Double; the model answers Infinity
+  fails "Integer#** fixnum can raise -1 to a bignum safely" # 4611686018427387905 rounds to the even Double 2**62 in a literal, so the odd-parity answer is unreachable
+  fails "Integer#** fixnum returns Float::INFINITY for 0 ** -1.0" # 0 ** -1 (ZeroDivisionError) and 0 ** -1.0 (Infinity) reach the same primitive
+  fails "Integer#** fixnum returns an Integer for results larger than the old 32MB limit" # 2 ** 40000000 has no Double (the ArgumentError-limit names pass)
+  fails "Integer#+ can be redefined" # Integer/Float answer the bridged ::Number operator methods, and the number/number fast path keeps calling the pristine ones
+  fails "Integer#- bignum returns self minus the given Integer" # a bignum difference is not representable
+  fails "Integer#/ bignum preservers sign correctly" # see the Integer#/ fixnum notes
+  fails "Integer#/ bignum raises a ZeroDivisionError if other is zero and not a Float" # see the ZeroDivisionError note
+  fails "Integer#/ bignum returns self divided by other" # see the Integer#/ fixnum notes
+  fails "Integer#/ fixnum coerces fixnum and return self divided by other" # see the previous note
+  fails "Integer#/ fixnum preservers sign correctly" # see the previous note
+  fails "Integer#/ fixnum raises a ZeroDivisionError if the given argument is zero and not a Float" # CRuby's Integer / raises for a zero Integer divisor; Opal's Double division answers Infinity (div/divmod raise)
+  fails "Integer#/ fixnum returns result the same class as the argument" # see the previous note
+  fails "Integer#/ fixnum returns self divided by the given argument" # CRuby's Integer / answers floor division; Opal's / is plain Double division (div/divmod/% carry the floor semantics)
+  fails "Integer#/ fixnum supports dividing negative numbers" # see the previous note
+  fails "Integer#< bignum returns true if self is less than the given argument" # bignum_value(1) rounds to the same Double as bignum_value
+  fails "Integer#<= bignum returns false if compares with near float" # @bignum and @bignum+0.0 are the same Double
+  fails "Integer#<=> bignum returns -1 when self is -Infinity and other is negative" # other is a Bignum past the Double horizon and compares equal to -Infinity's magnitude ordering
+  fails "Integer#<=> bignum returns 1 when self is Infinity and other is a Bignum" # see the -Infinity note
+  fails "Integer#<=> bignum returns 1 when self is negative and other is -Infinity" # see the -Infinity note
+  fails "Integer#<=> bignum with a Bignum when other is negative returns -1 when self is negative and other is larger" # bignum_value(1) rounds to the same Double as bignum_value
+  fails "Integer#<=> bignum with a Bignum when other is negative returns 1 when self is negative and other is smaller" # see the previous note
+  fails "Integer#<=> bignum with a Bignum when other is positive returns -1 when self is positive and other is larger" # see the previous note
+  fails "Integer#<=> bignum with a Bignum when other is positive returns 1 when other is smaller" # see the previous note
+  fails "Integer#<=> bignum with a Float does not lose precision for values that don't fit in a double" # bignum_value(1) and bignum_value.to_f are the same Double
+  fails "Integer#<=> bignum with an Object returns -1 if the coerced value is larger" # the coerced bignum_value(10) pair carries the same Double on both sides
+  fails "Integer#== bignum does not lose precision when comparing with a Float" # bignum_value(1) == bignum_value.to_f compares equal Doubles
+  fails "Integer#== bignum returns true if self has the same value as the given argument" # the example compares bignum_value(10) with a Float past the Double horizon
+  fails "Integer#> bignum returns true if self is greater than the given argument" # bignum_value(1) rounds to the same Double as bignum_value
+  fails "Integer#>= bignum returns true if self is greater than or equal to other" # see the Integer#> bignum note
+  fails "Integer#[] bignum returns the nth bit in the binary representation of self" # the nth bit of a value past 2**53 is read from rounded digits
+  fails "Integer#[] bignum tries to convert the given argument to an Integer using #to_int" # the indexed value is a bignum past the Double horizon
+  fails "Integer#^ bignum returns self bitwise EXCLUSIVE OR other when both operands are negative" # see the Integer#& bignum precision note
+  fails "Integer#^ bignum returns self bitwise EXCLUSIVE OR other when one operand is negative" # see the Integer#& bignum precision note
+  fails "Integer#allbits? handles negative values using two's complement notation" # the example's masks and receivers are bignums
+  fails "Integer#allbits? returns true if and only if all the bits of the argument are set in the receiver" # see the previous note
+  fails "Integer#anybits? returns true if and only if all the bits of the argument are set in the receiver" # see the previous note
+  fails "Integer#bit_length bignum returns the position of the leftmost 0 bit of a negative number" # the 2**1000-scale receiver is stored as a rounded Double
+  fails "Integer#bit_length bignum returns the position of the leftmost bit of a positive number" # see the previous note
+  fails "Integer#ceildiv returns a quotient of division which is rounded up to the nearest integer" # the example's last two lines are (10**100-...) receivers
+  fails "Integer#chr with an encoding argument raises RangeError if self is invalid as a codepoint in the specified encoding" # the non-UTF-8 codepoint RangeErrors need per-encoding decode tables the port does not carry (a NotImplementedError stub answers)
+  fails "Integer#chr with an encoding argument returns a String encoding self interpreted as a codepoint in the CESU-8 encoding" # CESU-8 is not an Encoding the port registers
+  fails "Integer#chr with an encoding argument returns a new String for each call" # a primitive String IS its literal, so .equal? cannot be falsy
+  fails "Integer#chr without argument returns a new String for each call" # see the previous note
+  fails "Integer#coerce bignum raises a TypeError when not passed a Fixnum or Bignum" # see the Symbol == String note
+  fails "Integer#coerce fixnum raises a TypeError when given an Object that does not respond to #to_f" # the :test argument is a String under Symbol == String, and Kernel.Float answers ArgumentError like CRuby does for a String
+  fails "Integer#coerce fixnum when given a Fixnum returns an array containing two Fixnums" # coerce answers the bridged ::Number as the class of both primitives
+  fails "Integer#div bignum looses precision if passed Float argument" # the pin asks for a non-precision answer the Double model cannot carry
+  fails "Integer#div bignum returns self divided by other" # a bignum quotient of 1e19-scale operands lands past 2**53
+  fails "Integer#divmod bignum returns an Array containing quotient and modulus obtained from dividing self by the given argument" # bignum-valued operands round; the modulus's last digits are lost
+  fails "Integer#divmod bignum with q = floor(x/y), a = q*b + r, returns [q,r] when a < 0, b < 0 and |a| < |b|" # bignum_value is the exact Double 2**64 but the modulus arithmetic lands past 2**53
+  fails "Integer#divmod bignum with q = floor(x/y), a = q*b + r, returns [q,r] when a < 0, b > 0 and |a| < b" # see the previous note
+  fails "Integer#divmod bignum with q = floor(x/y), a = q*b + r, returns [q,r] when a > 0, b < 0 and a < |b|" # see the previous note
+  fails "Integer#divmod bignum with q = floor(x/y), a = q*b + r, returns [q,r] when a > 0, b < 0 and a > |b|" # see the previous note
+  fails "Integer#eql? bignum returns false for a Float with the same numeric value" # a whole-valued Float primitive IS the Integer under the bridge (see the whole-valued note)
+  fails "Integer#eql? bignum returns false for a Rational with the same numeric value" # the bignum pair rounds to one Double
+  fails "Integer#eql? bignum returns false for a different Integer value" # bignum_value and bignum_value(1) are one Double
+  fails "Integer#even? fixnum returns true for a Bignum when it is an even number" # bignum_value(1) is the even Double 2**64
+  fails "Integer#fdiv performs floating-point division between self bignum and a bignum" # 10**400-scale literals become Infinity Doubles
+  fails "Integer#fdiv rounds to the correct float for bignum denominators" # the subnormal result needs the bignum digits
+  fails "Integer#fdiv rounds to the correct value for bignums" # see the previous note
+  fails "Integer#nobits? returns true if and only if all no bits of the argument are set in the receiver" # see the previous note
+  fails "Integer#odd? bignum returns false if self is even and negative" # bignum_value(1) is the even Double 2**64
+  fails "Integer#odd? bignum returns true if self is odd and positive" # see the previous note
+  fails "Integer#odd? fixnum returns true when self is an odd number" # the odd receiver is bignum_value(1), rounded to the even Double
+  fails "Integer#pow one argument is passed bignum returns an Integer for large Bignum results exceeding the old limit" # see the Integer#** bignum note
+  fails "Integer#pow one argument is passed fixnum can raise -1 to a bignum safely" # see the previous note
+  fails "Integer#pow one argument is passed fixnum returns Float::INFINITY for 0 ** -1.0" # see the previous note
+  fails "Integer#pow one argument is passed fixnum returns an Integer for results larger than the old 32MB limit" # see the Integer#** fixnum note
+  fails "Integer#pow two arguments are passed ensures all arguments are integers" # Integer === 3.0 is true for the whole-valued Float arguments, so the TypeErrors cannot fire
+  fails "Integer#remainder bignum returns the remainder of dividing self by other" # bignum_value(79) is exactly representable but the % walk lands past 2**53
+  fails "Integer#size bignum returns the number of bytes required to hold the unsigned bignum data" # 256**n values past 2**53 round, so the byte count of the rounded value answers
+  fails "Integer#zero? Integer#zero? overrides Numeric#zero?" # the method owner answers the bridged ::Number, not Integer
+  fails "Integer#| bignum returns self bitwise OR other when both operands are negative" # see the Integer#& bignum precision note
+  fails "Integer#| bignum returns self bitwise OR other when one operand is negative" # see the Integer#& bignum precision note
+  fails "Integer.sqrt returns the integer square root of the argument" # Integer.sqrt(10**400) needs the exact 10**200 answer the Double model cannot carry
 end

@@ -30,6 +30,10 @@ module ::Opal
           case 0: return l + r;
           case 1: return l - r;
           case 2: return l * r;
+          // case 3 stays the raw JS /: CRuby's Integer#/ floors, but a
+          // whole-valued Float is the same Double, so the fast path follows
+          // Float#/ (the Integer#/ answers sit in the whole-valued filter
+          // family) - and idioms like 1.0/3 must keep answering 0.3333.
           case 3: return l / r;
           case 4: return l < r;
           case 5: return l > r;

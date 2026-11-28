@@ -16,12 +16,27 @@ class ::Numeric
 
   def __coerced__(method, other)
     if other.respond_to?(:coerce)
-      a, b = other.coerce(self)
+      # CRuby rb_num_coerce_bin insists on a 2-element Array - a coerce
+      # answer of anything else is the TypeError, not a downstream error.
+      coerced = other.coerce(self)
+      unless coerced.is_a?(::Array) && coerced.length == 2
+        # CRuby do_coerce(err): the comparison family (rb_num_coerce_cmp/
+        # relop, err=0) aborts to nil on a NIL answer from #coerce, but
+        # ANY other misshapen answer raises the TypeError for both
+        # protocols ("coerce must return [x, y]" is unconditional).
+        if coerced.nil? && (method == :<=> || method == :< || method == :<= || method == :> || method == :>=)
+          return nil
+        end
+        ::Kernel.raise ::TypeError, 'coerce must return [x, y]'
+      end
+      a, b = coerced
       a.__send__ method, b
     else
       case method
       when :+, :-, :*, :/, :%, :&, :|, :^, :**
         ::Kernel.raise ::TypeError, "#{other.class} can't be coerced into Numeric"
+      when :remainder
+        ::Kernel.raise ::TypeError, "#{other.class} can't be coerced into #{self.class}"
       when :>, :>=, :<, :<=, :<=>
         ::Kernel.raise ::ArgumentError, "comparison of #{self.class} with #{other.class} failed"
       end
@@ -46,6 +61,29 @@ class ::Numeric
 
   def %(other)
     self - other * div(other)
+  end
+
+  # CRuby's Numeric#remainder (num_remainder): a non-Numeric other goes
+  # through the coerce protocol once (rb_num_coerce_bin's do_coerce), then
+  # % answers; when z is non-zero and x and y carry opposite signs the
+  # answer is z - y (an infinite Float y answers x). The sign probes are
+  # real message sends (the spec's mocks pin the send order).
+  def remainder(other)
+    x = self
+    y = other
+    unless y.is_a?(::Numeric)
+      unless y.respond_to?(:coerce)
+        ::Kernel.raise ::TypeError, "#{y.class} can't be coerced into #{x.class}"
+      end
+      x, y = y.coerce(x)
+    end
+    z = x % y
+    return z if z == 0
+    if (x < 0 && y > 0) || (x > 0 && y < 0)
+      return x if `y === Infinity || y === -Infinity`
+      return z - y
+    end
+    z
   end
 
   def abs
@@ -73,7 +111,29 @@ class ::Numeric
   end
 
   def div(other)
-    ::Kernel.raise ::ZeroDivisionError, 'divided by o' if other == 0
+    # CRuby's num_div: rb_equal(0, y) raises BEFORE anything divides
+    # (a whole-valued 0.0 counts - the model gap the ZeroDivisionError
+    # pins accept), then (self / other).floor answers. A Complex zero is
+    # caught by the same == probe, so no coercion is ever attempted for
+    # a Numeric argument.
+    if other == 0
+      ::Kernel.raise ::ZeroDivisionError, 'divided by 0'
+    end
+
+    unless other.is_a?(::Numeric)
+      # Integer#div (fix_divide with op "div") falls through to
+      # rb_num_coerce_bin: the coerce pair's left side receives #div
+      # (the mspec pin y.coerce -> [x, y]; x.div(y)).
+      unless other.respond_to?(:coerce)
+        ::Kernel.raise ::TypeError, "#{other.class} can't be coerced into #{self.class}"
+      end
+      coerced = other.coerce(self)
+      unless coerced.is_a?(::Array) && coerced.length == 2
+        ::Kernel.raise ::TypeError, 'coerce must return [x, y]'
+      end
+      a, b = coerced
+      return a.div(b)
+    end
 
     (self / other).floor
   end
@@ -83,6 +143,12 @@ class ::Numeric
   end
 
   def fdiv(other)
+    # Float division without the Integer floor gate - and division by zero
+    # answers Infinity (CRuby fdiv never takes the Integer raise path).
+    # A boxed self goes through to_f first (the spec's mock pins it).
+    if `typeof self === 'number' && typeof other === 'number'`
+      return `self / other`
+    end
     to_f / other
   end
 
