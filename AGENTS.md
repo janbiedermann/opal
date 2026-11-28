@@ -225,6 +225,42 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `0.59 % 7.761e-11` answered 0); `Rational#*` falls to the Float answer when
   the product leaves the doubles (an Infinity ratio recursed
   Kernel.Rational's reduction forever).
+ - The Integer family close (`spec/filters/{bugs,unsupported}/integer.rb`,
+   refiled at the family close): the number model answers CRuby's pins only
+   through the whole-valued and Double-precision filter classes - CRuby
+   `Integer /` is floor division with a ZeroDivisionError, Opal's `/` stays
+   raw JS division (floor-`/` was tried and REVERTED: whole-valued Float
+   primitives are the same Double, so `1.0` cannot take Integer's raise
+   path; div/divmod/%/fdiv/remainder stay independent and faithful).
+   `Numeric#div` = num_div (rb_equal(0,y) raises FIRST, then
+   `(self / other).floor`) but Integer receivers dispatch fix_divide with
+   op `div`, whose non-numeric arm is rb_num_coerce_bin: **other** receives
+   #coerce (do_coerce sends `y.coerce(x)`) and the coerced left side
+   receives #div (the mock pin). `Numeric#remainder` = num_remainder: one
+   do_coerce for a non-Numeric other, `z = x % y`, then `z - y` when z is
+   non-zero and x,y carry opposite signs (message sends - the spec mocks
+   pin the order; an infinite y answers x). `Integer#[]` mirrors
+   int_aref1/int_aref2 + big_shift2 shift-width guards: raw
+   ±Infinity/NaN bound → FloatDomainError naming the sign, huge FINITE
+   right counts answer 0/-1 unshifted, left count ≥ 2**64 RangeError
+   'shift width too big', a bignum result ≥ 2**53 NoMemoryError.
+   `**`'s BigInt square-and-multiply (intpow_checked) belongs to INTEGER
+   BASES only - a Float base with an Integer exponent is flo_pow (a
+   fractional base reached BigInt and died "not an integer", which killed
+   Numeric#abs2). `Integer#coerce` = rb_int_coerce: number other →
+   [other, self], else Kernel.Float(other) boxes the TypeError/ArgumentError
+   itself. `__coerced__` must split do_coerce's err flag: a NIL #coerce
+   answer aborts to nil on the comparison family ONLY, any other misshapen
+   answer raises 'coerce must return [x, y]' for BOTH families (the Float
+   'raises TypeError when #coerce misbehaves' pin answers
+   Symbol-junk, the Integer pin answers nil). `num_fast` records the
+   pristine operator fn on first call and keeps JS `+ - * /` while the
+   prototype chain still answers it - a redefined Integer#+ keeps running
+   the pristine path (the '+ can be redefined' filter line). Pair pins like
+   `1.quo(0)` ZDE vs `1.quo(0.0)` Infinity, or `0 ** -1` vs `0 ** -1.0`,
+   are whole-valued-unfixable - one primitive, two expected answers.
+   Note `spec/ruby/core/complex/marshal_dump_spec.rb` sits under a `!`
+   selection exclusion - PATTERN legs run it and the matrix never does.
 - `library/coverage` (P2): `stdlib/coverage.rb` fronts the `opal/runtime/coverage.js`
   registry; its session semantics (a `session_id` bumped by `Opal.coverage_start`)
   give a file re-executing in a new session fresh counters, so
