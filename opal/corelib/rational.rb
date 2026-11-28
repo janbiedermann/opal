@@ -249,7 +249,11 @@ class ::Rational < ::Numeric
       elsif self == 0 && other < 0
         ::Kernel.raise ::ZeroDivisionError, 'divided by 0'
       else
-        to_f**other
+        # A fractional exponent answers a Float in CRuby. Going through
+        # to_f**other would send the Rational back into this method
+        # (Float#** coerces it right back here) - the exponent must be a
+        # Float for the arithmetic to end there.
+        to_f**other.to_f
       end
 
     else
@@ -357,7 +361,9 @@ class ::Rational < ::Numeric
   end
 
   def to_f
-    @num / @den
+    # fdiv, not /: Number#/ is floor division, which answered 0 for
+    # Rational(1, 4).to_f.
+    @num.fdiv(@den)
   end
 
   def to_i
