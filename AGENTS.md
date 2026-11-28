@@ -2690,6 +2690,44 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `instance_methods`/`own_instance_methods` exclude private-resolving
   names, and `public_instance_methods` became a real method (the
   unsupported.rb alias had to go — that file loads last).
+- The privacy/visibility family close (reporting faithful; the DISPATCH
+  enforcement stays the deliberate Opal gap - the 18 surviving filter lines
+  all need it): the named visibility commands resolve through
+  `Opal.resolve_visibility(mod, jsid, start_at_mod = true)` - CRuby's
+  `rb_export_method` searches from RCLASS_ORIGIN, so a class' OWN def wins
+  over a module prepended to it, and a Module receiver falls back to Object
+  (Object contains Kernel). The commands' CLONE of an inherited name is not
+  a function copy: CRuby installs a ZSUPER, so Opal uses an alias-shaped
+  live trampoline (`$$alias_of` snapshot + `$$vis_clone = [mod, jsid]`,
+  body re-resolved by `Opal.visibility_clone_body`) - a later redefinition
+  at the home is seen through the clone (ChildPrivateMethodMadePublic),
+  `Method#super_method` skips entries whose resolved body equals the
+  current method's (the InheritedMethods pins answer the GRANDPARENT, past
+  clone and home), and the clone must mirror `$$source_location`.
+  Toplevel `def` marks private at the def site (`Opal.defs` on
+  `obj === Opal.top` unless `Opal.Object.$$private_toggle === false`); a
+  bare toplevel `public`/`private` flips that toggle, and
+  `Opal.load_normalized` save/reset/restores Object's three toggles around
+  every required file body - CRuby file frames leak nothing, and
+  `spec/ruby/language/fixtures/def.rb`'s file-level `private` had been
+  poisoning every later file's define_method in an mspec process.
+  private_constant/public_constant: per-module `$$private_constants` marks
+  + `const_cache_version++`; the gate fires on QUALIFIED reads only -
+  `Opal.const_get_qualified(..., skip_private)` via the never-cached
+  `Opal.const_priv_hit` marker, `Opal.klass_def`/`module_def` take a
+  compiler-emitted 8th `qualified` arg (ConstantPathNode form only, a bare
+  name never checks - the `X is not a class` TypeError path), the `::X`
+  form goes through the name==null shortpath; bare reads, const_get/
+  const_defined?, assignment and in-scope defined? stay open (probed). The
+  NameError `private constant OWNER::NAME referenced` names the marked
+  entry's OWNER in message, e.receiver AND e.name (a privately-inherited
+  name read through a child names the defining class, not the read base);
+  `Opal.constants()` excludes marked names. `Marshal::WriteBuffer#write`
+  must probe `respond_to?(:marshal_dump, true)` - Rational's marshal
+  protocol methods are private, as in CRuby (private_constant also needed
+  `name` validation from `Opal.const_name!` only - a hand-rolled
+  CONST_NAME_REGEXP check reached the `Opal::CONST_NAME_REGEXP` const read
+  inside runtime-mode files and broke boot).
 - `Opal.kernel_function`'s `Kernel.<name>` singleton must be a CALL-TIME
   FORWARDER, not a snapshot copy: lib/opal/compiler/cli/program.mjs boots
   a trailing `::Kernel.exit` (compiled file `(exit)`) and stdlib/await.rb
