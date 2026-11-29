@@ -350,6 +350,19 @@ describe("the ruby command", () => {
     assert.match(ruby("-v", "-e", "nil").out, /^opal \d/);
   });
 
+  test("-w and -W<n> fix the :deprecated warning category at boot", () => {
+    // CRuby: -w and -W2 turn the category on, -W0/-W1 and a plain run keep
+    // it off, the flags run in order (-w -W0 answers false), and a runtime
+    // $VERBOSE = true never moves it
+    assert.equal(ruby("-w", "-e", "puts Warning[:deprecated]").out, "true\n");
+    assert.equal(ruby("-W2", "-e", "puts Warning[:deprecated]").out, "true\n");
+    assert.equal(ruby("-W1", "-e", "puts Warning[:deprecated]").out, "false\n");
+    assert.equal(ruby("-W0", "-e", "puts Warning[:deprecated]").out, "false\n");
+    assert.equal(ruby("-w", "-W0", "-e", "puts Warning[:deprecated]").out, "false\n");
+    assert.equal(ruby("-e", "puts Warning[:deprecated]").out, "false\n");
+    assert.equal(ruby("-e", "$VERBOSE = true; puts Warning[:deprecated]").out, "false\n");
+  });
+
   describe("the compile cache", () => {
     test("caches the compiled script and its requires", () => {
       writeFileSync(join(DIR, "cached_lib.rb"), "CACHED = 'first'\n");
