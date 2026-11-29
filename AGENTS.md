@@ -1181,6 +1181,44 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   x-strings bind NO $raise/$inspect (add_stubs doesn't reach x-string
   bodies; the helpers line lacks them) - build those messages in plain JS
   with `Opal.$raise` or at Ruby-level `#{::Kernel.raise ...}`.
+- The predefined-globals family (corelib/variables.rb owns the `$gvars`
+  accessors): each guarded global keeps its value in a private backing slot
+  (`$rs_value`, `$ro_?`, `$ro_<`...) so a plain read compiles through the
+  accessor; a read-only global's GETTER must never answer nullish (`$X`
+  compiles to `$gvars.X ??= nil`, and a nullish read runs the SETTER - the
+  read-only NameError fired from a bare `$FILENAME` read). $/ and $-0 share
+  one slot; non-Strings are refused with TypeError "value of X must be
+  String" and Strings are stored frozen; only $stdout=/$stderr= gate on
+  #write - $stdin= accepts ANY object (ARGF then takes #readline's
+  NoMethodError). corelib writes into read-only slots ($?, $<, $FILENAME)
+  through seams EXPOSED ON `Opal` at the TOP of the file's x-string
+  (`Opal.gvar_set_child_status(...)`) - a `# helpers:` binding is taken at
+  boot, before later files' expose lines ran, and answers undefined.
+  CRuby's warning categories are fixed from the BOOT verbose level:
+  runtime `$VERBOSE = true` never moves `Warning[:deprecated]`; the CLI
+  flags (`exe/ruby -w/-W<n>`, drill `--verbose`) therefore stamp the
+  category themselves, and gates must test `W['$[]']('deprecated') === true`
+  (the getter answers a real false). `Warning.warn` does NOT append a
+  newline (Kernel#warn does). Kernel's emitter split (corelib/kernel.rb +
+  io.rb): `Kernel#print` never dispatches `print` - rb_io_print runs on
+  $stdout sending `write` per object ($, as its own write with the
+  "is set to non-nil value" deprecation, $\ one trailing send, an unset $_
+  reads nil); `Kernel#puts/#putc` split on identity `recv === $stdout` (the
+  recursion breaker - an own #puts wins the forward, a bare writer reaches
+  IO's own implementation, which is why puts works on a write-only object);
+  rb_io_writev sends line+newline in ONE write, split into separate sends
+  only when write's arity is exactly 1 (read `$$arity` when defined - a
+  rest-arg def's JS `length` lies) with the "outdated interface" warning
+  gated on runtime $VERBOSE AND the category AND stream !== $stderr; puts'
+  newline is "\n", never $/. The drill node runner stamps $0 through the
+  OPAL_PROGRAM_NAME ENV, never by prepending a line to the runner bundle -
+  that shifts every source-map position and breaks the backtrace specs.
+  `Opal.load` always calls `platform.load_file` (CRuby re-reads and
+  re-executes); the node loader skips the recompile when the registered
+  module holds the same source, or when a build-baked module's file has not
+  been touched since boot, and never re-reads a require already in the
+  require_table (mspec's spec_helper chain names a bare "mspec", which
+  lands on a directory).
 - exe/ruby's compile cache keeps parse warnings (lib/opal/exe/runtime_loader.rb):
   a cached program never parses, so the "END in method; use at_exit"
   family went silent on warm entries - CRuby re-parses every run and keeps
