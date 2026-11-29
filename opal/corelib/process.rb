@@ -392,7 +392,7 @@ module ::Process
         # emulation for other specs to pass
         ps = Process::Status.new(`{ status: 0, flags: 4 }`, ids[ids.size - 1])
         `ps.signaled = true`
-        $? = ps
+        `Opal.gvar_set_child_status(ps)`
         count
       end
     else
@@ -535,7 +535,7 @@ module ::Process
         if `out.error && typeof out.error == 'string'`
           # $? keeps exit 127 whatever the shell answered: that is the code
           # CRuby's failed spawn child exits with, and the specs check it
-          $? = ::Process::Status.new(`{ status: 127, flags: 4 }`, `out.pid`)
+          `Opal.gvar_set_child_status(#{::Process::Status.new(`{ status: 127, flags: 4 }`, `out.pid`)})`
           errcode = `out.error.toString()`
           klass = (Errno.const_get(errcode) rescue Errno::ENOENT)
           raise(klass, `out.exec_subject || #{cmdname}.toString()`)
@@ -581,7 +581,7 @@ module ::Process
         # that process. Which child it waits for depends on the value of the given pid.
         pid = `$coerce_to_or_raise(pid, Opal.Integer, "to_int")`
         wp, status = wait2(pid, flags)
-        $? = status unless status.nil?
+        `if (status !== nil) Opal.gvar_set_child_status(status)`
         wp
       end
 
@@ -596,7 +596,7 @@ module ::Process
           `{ status: result.status, flags: result.exited ? 4 : (result.signal == null ? 0 : 8), signal: result.signal }`,
           pid
         )
-        $? = status
+        `Opal.gvar_set_child_status(status)`
         [pid, status]
       end
 

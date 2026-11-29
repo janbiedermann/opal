@@ -51,7 +51,7 @@
       if (self.file !== undefined && self.file !== nil) self.file.$close();
       if (next_filename === nil) return self;
 
-      $gvars.FILENAME = (self.filename = next_filename);
+      $gvars['$ro_FILENAME'] = (self.filename = next_filename);
       self.file = nil;
       return self;
     }
@@ -445,7 +445,7 @@
 
       self.processed = false;
       self.file.$close();
-      $gvars.FILENAME = (self.filename = next_filename);
+      $gvars['$ro_FILENAME'] = (self.filename = next_filename);
       self.file = nil;
       return self;
     }
@@ -464,5 +464,6 @@
   alias_method :write, :__not_implemented__
 end.new(ARGV)
 
-# The default input of gets/ARGV reading.
-$< = ::ARGF
+# The default input of gets/ARGV reading ($< is read-only at the Ruby level;
+# the corelib writes its backing slot directly).
+%x{ $gvars['$ro_<'] = #{::ARGF} }

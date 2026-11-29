@@ -644,7 +644,10 @@
   Opal.load = function(path) {
     path = Opal.normalize(path);
 
-    if (Opal.platform?.load_file && !Opal.modules[path]) {
+    // CRuby's load re-reads and re-executes the file every time; the loader
+    // decides whether the registered module is stale (a rewritten tmp file
+    // must run its new content, an unchanged file keeps its module).
+    if (Opal.platform?.load_file) {
       Opal.platform.load_file(path);
     }
 

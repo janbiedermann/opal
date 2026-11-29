@@ -46,6 +46,9 @@ module RubyCommand
       end
 
       source, file = load_source
+      # CRuby's $0 is the script name as given, the same string as the main
+      # script's __FILE__ (the ruby_exe probe programs read it).
+      $0 = file
 
       if @syntax_check
         check_syntax(source, file)
@@ -114,8 +117,8 @@ module RubyCommand
             when 'W' then set_warning_level(option_value(arg, i, flag))
             when 'h' then puts usage; exit 0
             when 'c' then @syntax_check = true
-            when 'w' then $VERBOSE = true
-            when 'v' then puts version_line; $VERBOSE = true
+            when 'w' then $VERBOSE = true; ::Warning[:deprecated] = true
+            when 'v' then puts version_line; $VERBOSE = true; ::Warning[:deprecated] = true
             when 'd' then $DEBUG = true
             when 'n' then @loop_mode = :n
             when 'p' then @loop_mode = :p
@@ -147,6 +150,11 @@ module RubyCommand
       $VERBOSE = { '0' => nil, '1' => false, '2' => true }.fetch(level) do
         raise OptionError, "invalid warning level: #{level} (use 0, 1 or 2)"
       end
+      # CRuby's -w and -W<n> also set the :deprecated warning category at
+      # boot (the flags run in order: -w -W0 answers false); corelib's
+      # Warning fixes the category from the verbose level at boot, before
+      # this parser runs, so the flags stamp it directly.
+      ::Warning[:deprecated] = (level == '2')
     end
 
     # The script: the -e sources, the named file, or stdin.

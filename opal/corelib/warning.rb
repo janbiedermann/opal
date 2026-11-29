@@ -6,7 +6,13 @@ module ::Warning
   # $VERBOSE like CRuby's :deprecated does until explicitly assigned.
   %x{
     var $categories = Object.create(null);
-    $categories.deprecated = nil;
+    // CRuby 4.0.9 fixes the :deprecated flag from the verbose level at
+    // BOOT: a later $VERBOSE write changes nothing until an explicit
+    // Warning[:deprecated]= (probes: plain -e '$VERBOSE=true;
+    // p Warning[:deprecated]' answers false; -w with $VERBOSE=nil later
+    // still answers true).
+    $categories.deprecated =
+      $gvars.VERBOSE !== nil && $gvars.VERBOSE !== undefined && $gvars.VERBOSE !== false;
     $categories.experimental = true;
     $categories.performance = false;
     // CRuby 4.0.9 reads :strict_unused_block as false whenever it was not
