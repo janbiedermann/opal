@@ -1219,6 +1219,59 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   been touched since boot, and never re-reads a require already in the
   require_table (mspec's spec_helper chain names a bare "mspec", which
   lands on a directory).
+- `Kernel#autoload`/`#autoload?` are compile-time cref special forms
+  (call_specials.mjs `crefAutoloadRecv`/`crefAutoloadFallback`): bare,
+  self-qualified and Kernel-qualified calls run against
+  `$nesting[0] ?? <definition-time fallback>` - a def body takes the
+  enclosing class/module body's self when it has one, else
+  `self.$$s ?? (self.$$is_a_module ? self : self.$class())` (a def written
+  in a `Class.new` block takes that block's definee), a bare block takes
+  `self.$$s ?? Opal.Object`, top level Object. (`$$owner` rides the
+  function, not the receiver self - never usable inside a def body.) Other
+  receivers dispatch at run time: a Module object keeps the
+  receiver-honoring `Module#autoload`, and corelib/main.rb's Kernel slots
+  redirect to Object. The runtime model (runtime/const.rb `handle_autoload`,
+  after variable.c): `$const_set` deletes a pending `$$autoload` entry for
+  the name; a lookup deletes the entry, warns "Expected F to define C"
+  under VERBOSE and falls to const_missing when nothing was defined, and a
+  failed require leaves the entry armed. The four "called from included
+  module's method" examples are order-dependent UPSTREAM: CRuby 4.0.9
+  mspec run with `-H` at the same seed fails the same four names with the
+  same messages - judge an order-dependent cluster in the same shuffle on
+  both engines (`cd spec && RANDOM_SEED=<n> ruby --disable=gems
+  -Imspec/lib mspec/bin/mspec-run -f s -H <spec>`).
+- A runtime-mode file that boots before `runtime/string` (runtime.rb load
+  order: method at 18, string at 24, helpers at 33) must never use Ruby
+  `#{}` interpolation: the generated var line binds `Opal.dstr` when the
+  module factory runs, so a `realpath("#{path}.rb")` in runtime/method.rb
+  captured an undefined `$dstr` for the whole process and died at first
+  call - "$dstr is not a function" with a frame far from the cause. Write
+  `realpath(\`String(#{path}) + ".rb"\`)` (helpers.rb's `# helpers: ...
+  dstr` line is safe, it loads later).
+- The eval bridge's cref and orphan returns: a receiver-less `eval`
+  compiles with `nesting_inherit: true` (top.mjs declares no `$nesting`
+  temp - the program reads the caller's cref through the JS eval closure,
+  so a class defined in eval lands where the eval was written), while
+  instance_eval/module_eval/class_eval keep the receiver-as-cref rule
+  (the BasicObject constant-lookup pins). When the eval-return thrower
+  chain has no lambda-style frame (`this.thrower("eval_return")` answers
+  "orphan"), the call site passes `eval_return_orphan: true` and the
+  eval'd program raises LocalJumpError 'unexpected return' itself.
+- Kernel#dup/#clone allocate through `Opal.internal_copy_allocate` (CRuby's
+  rb_obj_alloc): a user-level `def self.allocate` is NEVER consulted - the
+  two ruby/spec "uses the internal allocator and does not call #allocate"
+  names pin it, and spec/opal/core/array/dup_spec.rb was rewritten for it
+  (its old example pinned Opal's deviation). Time#dup must `time_retag`
+  BEFORE `initialize_dup`: Kernel#initialize_copy refuses a copy of another
+  class, so the bridged-subclass instance must answer its class when the
+  copy hook runs. `Kernel#String`/`Opal.check_funcall` gate the
+  conversions through respond_to? and rescue ONLY the missing-method
+  dispatch's NoMethodError - the raw JS catch must `$pop_exception` it or
+  `$!` leaks and a later bare raise re-throws it under a foreign example's
+  name. `$LOADED_FEATURES.replace` drops the require_table entries of the
+  removed features too (`Opal.loaded_features_dropped`, variables.rb) -
+  the CRuby delete/re-require cycle only lines up when the table follows
+  the array.
 - exe/ruby's compile cache keeps parse warnings (lib/opal/exe/runtime_loader.rb):
   a cached program never parses, so the "END in method; use at_exit"
   family went silent on warm entries - CRuby re-parses every run and keeps
