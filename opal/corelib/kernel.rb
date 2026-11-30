@@ -70,7 +70,7 @@ module ::Kernel
 
       status = `out.status > 128 ? out.status - 128 : out.status`
       pid = `out.pid == null ? nil : out.pid`
-      $? = ::Process::Status.new(`{ status: status, flags: 4 }`, pid)
+      `Opal.gvar_set_child_status(#{::Process::Status.new(`{ status: status, flags: 4 }`, pid)})`
 
       if `out.status == 126 || out.status == 127` ||
          (`$platform.windows` && `out.stderr.includes("is not recognized as an internal or external command")`)
@@ -677,13 +677,26 @@ module ::Kernel
 
   def p(*args)
     # For each object obj, executes: $stdout.write(obj.inspect, "\n")
+    # (CRuby's rb_p_write: the write goes to $stdout's #write - one send
+    # with both strings, two sends when write takes exactly one argument;
+    # 'puts' is never dispatched, so a $stdout object's own #puts is not
+    # consulted either.)
     %x{
+      var out = $gvars.stdout;
+      var w = out['$write'];
+      var arity = w && w.$$arity !== undefined ? w.$$arity : (w ? w.length : 0);
       for (let i = 0; i < args.length; i++) {
-        $gvars.stdout['$puts'](args[i].$inspect());
+        var inspected = args[i].$inspect();
+        if (typeof w === 'function' && !w.$$stub && arity === 1) {
+          out.$write(inspected);
+          out.$write('\n');
+        } else {
+          out.$write(inspected, '\n');
+        }
       }
       // (CRuby's rb_p flushes when the answer went to a File-typed stdout -
       // that is what makes $stdout = f; p x readable before the close)
-      if ($gvars.stdout['$is_a?'](Opal.File)) $gvars.stdout.$flush();
+      if (out['$is_a?'](Opal.File)) out.$flush();
       return args.length > 1 ? args : (args[0] ?? nil);
     }
   end
@@ -692,11 +705,17 @@ module ::Kernel
 
   # pretty_inspect - is in stdlib/pp.rb
 
+  # The Kernel#print/puts/putc family re-emits through the $stdout gvar.
+  # CRuby's rb_f_puts/rb_f_putc split on identity: when the receiver *is*
+  # $stdout (the case a plain send would bounce back into this method),
+  # IO's own implementation runs on the object - it drives #write, so it
+  # works on an IO or on any object answering #write. Kernel#print
+  # (rb_f_print) never dispatches at all: the IO print algorithm always
+  # runs on $stdout, sending it #write.
+
   def print(*strs)
     # Equivalent to $stdout.print(*objects)
-    %x{
-      return $send($gvars.stdout, 'print', strs)
-    }
+    `return Opal.IO.$$prototype['$print'].apply($gvars.stdout, strs)`
   end
 
   # printf - is in corelib/kernel/format.rb
@@ -715,15 +734,23 @@ module ::Kernel
   end
 
   def putc(object)
-    # Equivalent to: $stdout.putc(int)
-    $stdout.putc(object)
+    # Equivalent to: $stdout.putc(int) - the rb_f_putc identity split above.
+    if `this === $gvars.stdout`
+      `Opal.IO.$$prototype['$putc'].call(this, object)`
+    else
+      $stdout.putc(object)
+    end
   end
 
   def puts(*strs)
-    # Equivalent to $stdout.puts(objects)
-    %x{
-      return $send($gvars.stdout, 'puts', strs)
-    }
+    # Equivalent to $stdout.puts(objects) - the rb_f_puts identity split
+    # above: an object with an own #puts wins the forward, a bare writer
+    # reaches this method again with itself as $stdout and takes IO's puts.
+    if `this === $gvars.stdout`
+      `Opal.IO.$$prototype['$puts'].apply(this, strs)`
+    else
+      $stdout.puts(*strs)
+    end
   end
 
   # CRuby's raise.c pieces that Kernel#raise below needs as JS helpers; a
@@ -1079,7 +1106,7 @@ module ::Kernel
       )
       status = `out.status > 128 ? out.status - 128 : out.status`
       pid = `out.pid == null ? nil : out.pid`
-      $? = ::Process::Status.new(`{ status: status, flags: 4 }`, pid)
+      `Opal.gvar_set_child_status(#{::Process::Status.new(`{ status: status, flags: 4 }`, pid)})`
 
       if exception
         raise ::Errno::ENOENT if `out.status == 126 || out.status == 127`
@@ -1469,7 +1496,16 @@ module ::Kernel
     `Opal.receiver_visibility_methods(self, 'protected', all)`
   end
 
-  alias public_send __send__ # Invokes the method identified by symbol, passing it any arguments specified.
+  # CRuby's public_send refuses a name the receiver resolves non-public
+  # (the check rides the mark-table resolution - general dispatch stays
+  # permissive, the visibility-enforcement model gap).
+  def public_send(name, *args, &block)
+    vis = `(Opal.receiver_visibility(self, $jsid(name)) || '')`
+    if vis == 'private' || vis == 'protected'
+      raise ::NoMethodError.new(nil, name, args, receiver: self, visibility: vis)
+    end
+    __send__(name, *args, &block)
+  end
 
   def remove_instance_variable(name)
     # Removes the named instance variable from obj, returning that variable’s value.
@@ -1492,11 +1528,21 @@ module ::Kernel
     # Returns true if obj responds to the given method.
     # Private and protected methods are included in the search only if the optional second parameter evaluates to true.
     %x{
-      var body = self[$jsid(name)];
+      var jsid = $jsid(name);
+      var body = self[jsid];
 
       if (typeof(body) === "function") {
         if (body.$$alias_of == self.$__not_implemented__) return false;
-        else if (!body.$$stub) return true;
+        else if (!body.$$stub) {
+          // CRuby's visibility rule: a non-public answer only counts with
+          // include_all; otherwise the search falls through to the
+          // respond_to_missing? hook (the mock pins keep it called for a
+          // hidden method). A null resolution (stub nearer, etc) keeps the
+          // found-body answer.
+          var vis = Opal.receiver_visibility(self, jsid);
+          if (vis === null || vis === 'public' || $truthy(include_all))
+            return true;
+        }
       }
 
       if (typeof(self['$respond_to_missing?']) !== 'function' ||
@@ -1507,7 +1553,9 @@ module ::Kernel
       if (self['$respond_to_missing?'].$$pristine === true) {
         return false;
       } else {
-        return #{respond_to_missing?(name, include_all)};
+        // CRuby RTESTs the hook's answer - a nil/false hook answer is
+        // false, never the raw value (a mock returning nil pins this).
+        return $truthy(#{respond_to_missing?(name, include_all)});
       }
     }
   end

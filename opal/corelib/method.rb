@@ -15,6 +15,13 @@
   // alias entries share the original definition for the super walk.
   function method_super_lookup(chain, name, method, owner) {
     var body = resolve_method_body(method);
+    // a visibility-command clone's DEFINITION is live: compare by what it
+    // dispatches to NOW (the CRuby clone references the original entry,
+    // and a redefinition at the home replaces the definition both share)
+    if (method.$$vis_clone) {
+      var live = Opal.visibility_clone_body(method.$$vis_clone[0], method.$$vis_clone[1]);
+      if (live !== undefined) body = resolve_method_body(live);
+    }
     var sname = method.$$source_name !== undefined ? method.$$source_name : name;
     var jsid = Opal.jsid(sname);
     var i, proto, slot, pos = -1;
@@ -31,7 +38,14 @@
       proto = chain[i].$$prototype;
       if (!proto || !Object.hasOwn(proto, jsid)) continue;
       slot = proto[jsid];
-      if (typeof slot === 'function' && !slot.$$stub) return [chain[i], slot];
+      if (typeof slot === 'function' && !slot.$$stub) {
+        // CRuby walks by method DEFINITION identity: the visibility
+        // command's clone shares the original entry's def, so the walk
+        // skips every entry carrying the SAME body (the InheritedMethods
+        // super_method pins answer A, past both the clone and its home).
+        if (resolve_method_body(slot) === body) continue;
+        return [chain[i], slot];
+      }
     }
     return null;
   }

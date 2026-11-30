@@ -602,11 +602,28 @@
     var module = Opal.modules[path];
 
     if (module) {
-      var retval = module(Opal);
-      if (retval instanceof Promise) {
-        // A special case of require having an async top:
-        // We will need to await it.
-        return retval.then($return_val(true));
+      // CRuby's file frames each start at default toplevel visibility and
+      // leave no residue behind: a bare `private`/`public` at the top of a
+      // required file never leaks into the files loaded after it (the
+      // language/fixtures/def.rb file-level `private` once poisoned every
+      // later top-level define_method in the process). Save the Object
+      // toggles, start the body at the default state, and restore.
+      var $Object = Opal.Object,
+          vis_p = $Object.$$private_toggle,
+          vis_r = $Object.$$protected_toggle,
+          vis_m = $Object.$$module_function;
+      $Object.$$private_toggle = $Object.$$protected_toggle = $Object.$$module_function = undefined;
+      try {
+        var retval = module(Opal);
+        if (retval instanceof Promise) {
+          // A special case of require having an async top:
+          // We will need to await it.
+          return retval.then($return_val(true));
+        }
+      } finally {
+        $Object.$$private_toggle = vis_p;
+        $Object.$$protected_toggle = vis_r;
+        $Object.$$module_function = vis_m;
       }
     }
     else {
@@ -627,7 +644,10 @@
   Opal.load = function(path) {
     path = Opal.normalize(path);
 
-    if (Opal.platform?.load_file && !Opal.modules[path]) {
+    // CRuby's load re-reads and re-executes the file every time; the loader
+    // decides whether the registered module is stale (a rewritten tmp file
+    // must run its new content, an unchanged file keeps its module).
+    if (Opal.platform?.load_file) {
       Opal.platform.load_file(path);
     }
 

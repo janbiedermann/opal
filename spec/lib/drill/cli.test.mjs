@@ -175,6 +175,15 @@ describe("exe/drill", () => {
     assert.equal(run(["--no-source-map", "-e", "puts gets.reverse"], "foo\n").stdout.trim(), "oof");
   });
 
+  test("--verbose switches the :deprecated warning category on at boot", () => {
+    // (CRuby fixes the warning categories from the boot verbose level: a
+    // later $VERBOSE = true does not move Warning[:deprecated])
+    assert.equal(run(["--no-source-map", "--verbose", "-e", "puts Warning[:deprecated]"]).stdout, "true\n");
+    assert.equal(run(["--no-source-map", "-e", "puts Warning[:deprecated]"]).stdout, "false\n");
+    const late = run(["--no-source-map", "-e", "$VERBOSE = true; puts Warning[:deprecated]"]);
+    assert.equal(late.stdout, "false\n");
+  });
+
   test("passes the program arguments", () => {
     assert.equal(run(["--no-source-map", "-e", "p ARGV", "--", "a", "-b"]).stdout, '["a", "-b"]\n');
   });

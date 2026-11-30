@@ -60,16 +60,49 @@ class ::Module
       // visibility in a child (a no-op), and the Method fixtures'
       // `public :abort, :exit` clone onto the fixture class, leaving
       // Kernel's own lists intact and covering only that class' subtree.
-      var id = $jsid(name), rv = Opal.resolve_visibility(mod, id);
+      var id = $jsid(name), rv = Opal.resolve_visibility(mod, id, true);
+      // CRuby rb_export_method: when the RECEIVER IS A MODULE and the name
+      // is not in its own lookup chain, the search falls back to Object
+      // (Object contains Kernel) - the Module fixtures' private/public of
+      // an Object-defined name through an anonymous module or through
+      // Kernel land here; the found entry then clones onto the receiver.
+      if (rv === null && mod.$$is_module)
+        rv = Opal.resolve_visibility(Opal.Object, id);
       if (rv === null) {
-        // Object-side names answer Kernel's entry points too (Object
-        // contains Kernel); CRuby accepts the call but the change is not
-        // observable (probed 4.0.9: Kernel.public of an Object-defined
-        // name changes nothing) - skip instead of raising
-        if (find_own_or_inherited_slot(mod, name) !== null) return;
         Opal.$raise(Opal.NameError, "undefined method '" + name + "' for " + visibility_name(mod));
       }
       if (rv[0] !== mod && rv[1] === target) return; // same visibility: no clone
+      if (rv[0] !== mod) {
+        // CRuby's clone copies the method ENTRY: the clone SHARES the
+        // original definition (so the super_method walk skips both) and
+        // dispatches through it live - a later redefinition at the original
+        // home is seen through the clone (the ChildPrivateMethodMadePublic
+        // pin). Opal's model of a shared definition is an alias-shaped
+        // wrapper ($$alias_of) that re-resolves the slot at call time.
+        var func = Opal.effective_proto(rv[0])[id];
+        if (func !== undefined && !func.$$stub) {
+          var tramp = function () {
+            var f = Opal.visibility_clone_body(mod, id);
+            if (f === undefined) {
+              Opal.$raise(Opal.NameError, "undefined method '" + name + "' for " + visibility_name(mod));
+            }
+            f.$$p = tramp.$$p; tramp.$$p = nil;
+            return f.apply(this, arguments);
+          };
+          tramp.$$alias_of = func;
+          tramp.$$source_name = name;
+          // the visibility command's clone keeps the definition's stamp
+          // (the Method#source_location "visibility overridden in a
+          // subclass" pin reads it through the subclass slot)
+          if (func.$$source_location !== undefined) tramp.$$source_location = func.$$source_location;
+          // the live-definition pair the super_method walk compares by
+          tramp.$$vis_clone = [mod, id];
+          Object.defineProperty(tramp, 'length', { value: func.length, configurable: true });
+          if (func.$$arity !== undefined) tramp.$$arity = func.$$arity;
+          if (func.$$parameters !== undefined) tramp.$$parameters = func.$$parameters;
+          $prop(mod.$$prototype, id, tramp);
+        }
+      }
       if (target === 'private')
         Opal.mark_private(mod, id);
       else if (target === 'protected')
@@ -550,7 +583,48 @@ class ::Module
     loc
   end
 
-  def public_constant(const_name)
+  # CRuby's per-constant privacy marks: the mark rides a per-module table
+  # (the deprecate_constant shape) and the runtime's QUALIFIED lookups gate
+  # on it (Opal.const_get_qualified / the class-definition path). Bare and
+  # relative lookups, const_get/const_defined? and constant assignment all
+  # reach marked constants, as in CRuby (probed 4.0.9).
+  def private_constant(*names)
+    `$deny_frozen_access(self)`
+
+    names.each do |name|
+      name = Opal.const_name!(name)
+
+      # CRuby requires the name's OWN entry in the receiver (an inherited
+      # name is the NameError, probed) - a registered autoload counts too
+      unless `self.$$const && $has_own(self.$$const, name) || (self.$$autoload && self.$$autoload[name])`
+        ::Kernel.raise ::NameError.new("constant #{self}::#{name} not defined", name)
+      end
+
+      %x{
+        if (!self.$$private_constants) self.$$private_constants = Object.create(null);
+        self.$$private_constants[name] = true;
+        Opal.const_cache_version++;
+      }
+    end
+  end
+
+  def public_constant(*names)
+    `$deny_frozen_access(self)`
+
+    names.each do |name|
+      name = Opal.const_name!(name)
+
+      unless `self.$$const && $has_own(self.$$const, name) || (self.$$autoload && self.$$autoload[name])`
+        ::Kernel.raise ::NameError.new("constant #{self}::#{name} not defined", name)
+      end
+
+      %x{
+        if (self.$$private_constants && self.$$private_constants[name]) {
+          delete self.$$private_constants[name];
+          Opal.const_cache_version++;
+        }
+      }
+    end
   end
 
   def deprecate_constant(*names)
@@ -755,6 +829,20 @@ class ::Module
       }
 
       return #{::UnboundMethod.new(self, `meth.$$owner || #{self}`, `meth`, name)};
+    }
+  end
+
+  # CRuby's visibility-aware Method fetch: the TypeError comes from the
+  # name coercion, a private/protected resolution raises NameError, and a
+  # missing name falls to instance_method's own message.
+  def public_instance_method(name)
+    %x{
+      name = ensure_symbol_or_string(name);
+      var rv = Opal.resolve_visibility(self, $jsid(name));
+      if (rv !== null && rv[1] !== 'public')
+        Opal.$raise(Opal.NameError,
+          "method '" + name + "' for " + visibility_name(self) + " is " + rv[1]);
+      return self.$instance_method(name);
     }
   end
 
@@ -995,6 +1083,39 @@ class ::Module
     }
   end
 
+  # CRuby's singleton-side visibility commands: the name resolves through
+  # the singleton chain (a bare instance method is NOT in it - NameError),
+  # and the change lands in the receiver's own singleton table.
+  def private_class_method(*methods)
+    %x{
+      $deny_frozen_access(self);
+
+      var names = visibility_names(methods);
+      if (names.length === 0)
+        return self;
+
+      var sc = self.$singleton_class();
+      for (var i = 0; i < names.length; i++)
+        set_visibility(sc, ensure_symbol_or_string(names[i]), 'private');
+      return self;
+    }
+  end
+
+  def public_class_method(*methods)
+    %x{
+      $deny_frozen_access(self);
+
+      var names = visibility_names(methods);
+      if (names.length === 0)
+        return self;
+
+      var sc = self.$singleton_class();
+      for (var i = 0; i < names.length; i++)
+        set_visibility(sc, ensure_symbol_or_string(names[i]), 'public');
+      return self;
+    }
+  end
+
   def private_instance_methods(all = true)
     %x{
       var names = [], seen = {}, m;
@@ -1111,17 +1232,29 @@ class ::Module
       else {
         for (var i = 0, length = methods.length; i < length; i++) {
           var meth = ensure_symbol_or_string(methods[i]),
-              id   = find_own_or_inherited_slot(self, meth),
-              func = id === null ? undefined : self.$$prototype[id];
+              id = $jsid(meth),
+              // CRuby's module_function runs the named-private protocol per
+              // name (rb_export_method: chain search, Object fallback for a
+              // module receiver, then flip-in-place / clone / same-vis
+              // no-op) and copies the FOUND body onto the singleton.
+              rv = Opal.resolve_visibility(self, id);
+          if (rv === null && self.$$is_module)
+            rv = Opal.resolve_visibility(Opal.Object, id);
+          if (rv === null) {
+            Opal.$raise(Opal.NameError, "undefined method '" + meth + "' for " + visibility_name(self));
+          }
 
+          var func = Opal.effective_proto(rv[0])[id];
           if (func === undefined || func.$$stub) {
             Opal.$raise(Opal.NameError, "undefined method '" + meth + "' for " + visibility_name(self));
           }
 
           // CRuby's module_function :name makes the module copy AND marks the
-          // instance-side method private
+          // instance-side method private - the mark only where the private
+          // protocol actually changes the entry (a name the module RESOLVES
+          // private already - require through Object - marks nothing)
+          if (rv[1] !== 'private') Opal.mark_private(self, id);
           Opal.defs(self, id, func);
-          Opal.mark_private(self, id);
         }
         return methods.length === 1 ? methods[0] : methods;
       }

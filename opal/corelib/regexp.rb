@@ -581,6 +581,10 @@ class ::Regexp < `RegExp`
 end
 
 class MatchData
+  # The tag the $~ assignment guard reads (Opal.gvars['~'] only stores nil or
+  # a MatchData, and the check runs before the class is resolvable at boot).
+  %x{ self.$$prototype.$$is_matchdata = true; }
+
   attr_reader :post_match, :pre_match, :regexp, :string
 
   def initialize(regexp, match_groups, no_matchdata: false)

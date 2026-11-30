@@ -1194,7 +1194,7 @@ class ::IO
       let status = (self.fd && truthy(self.autoclose)) ? $platform.io_close(self.fd) : nil;
       if (status !== nil && status !== undefined) {
         // must have been a #popen
-        $gvars['?'] = #{::Process::Status}.$new({ status: status, flags: 4 }, self.pid ?? nil);
+        Opal.gvar_set_child_status(#{::Process::Status}.$new({ status: status, flags: 4 }, self.pid ?? nil));
       }
       self.closed = 'both';
       self.pid = nil;
@@ -1905,15 +1905,21 @@ class ::IO
 
   def print(*objects)
     # Writes the given objects to the stream; returns nil. Appends the output record
-    # separator $OUTPUT_RECORD_SEPARATOR ($\), if it is not nil.
+    # separator $OUTPUT_RECORD_SEPARATOR ($\), if it is not nil. CRuby's
+    # rb_io_print: one #write send per object, $, ($OUTPUT_FIELD_SEPARATOR)
+    # as its own send between them when set (with the "$, is set to non-nil
+    # value" deprecation), and $\ as one trailing send.
     %x{
       check_writable(self);
-      if (objects.length === 0) objects = [$gvars['_']];
-      let lidx = objects.length - 1;
-      let wsep = !is_nil($gvars[',']) ? $gvars[','] : (!is_nil($gvars['\\']) ? $gvars['\\'] : nil);
+      // (rb_lastline_get: an unset $_ reads as nil)
+      if (objects.length === 0) objects = [$gvars['_'] ?? nil];
+      if (objects.length > 1 && !is_nil($gvars[','])) {
+        var W = Opal.Warning;
+        if (W && W['$[]']('deprecated') === true) W.$warn('$, is set to non-nil value\n');
+      }
       for (let idx = 0; idx < objects.length; idx++) {
-        if (idx === lidx) self.$write(objects[idx]);
-        else self.$write(objects[idx], wsep);
+        if (!is_nil($gvars[',']) && idx > 0) self.$write($gvars[',']);
+        self.$write(objects[idx]);
       }
       if (!is_nil($gvars['\\'])) self.$write($gvars['\\']);
       return nil;
@@ -1952,6 +1958,28 @@ class ::IO
         self.$write('\n');
         return nil;
       }
+      // CRuby's rb_io_writev: a line and its newline go out as one #write
+      // send, except when #write takes exactly one argument - then they are
+      // separate sends (with the "outdated interface" deprecation under
+      // $VERBOSE, unless the stream is $stderr).
+      var writev = function (parts) {
+        if (parts.length === 1) { self.$write(parts[0]); return; }
+        var w = self['$write'];
+        var arity = w.$$arity !== undefined ? w.$$arity : w.length;
+        if (arity === 1) {
+          // (rb_io_writev's deprecation: needs $VERBOSE *and* the
+          // :deprecated category, and stays quiet for $stderr)
+          if (self !== $gvars.stderr && truthy($gvars.VERBOSE)) {
+            var W = Opal.Warning;
+            if (W && W['$[]']('deprecated') === true)
+              W.$warn(self.$class().$to_s() +
+                '#write is outdated interface which accepts just one argument\n');
+          }
+          for (var k = 0; k < parts.length; k++) self.$write(parts[k]);
+        } else {
+          self.$write.apply(self, parts);
+        }
+      };
       for (let arg of args) {
         // (CRuby's puts SENDS to_ary to every non-String argument - a plain
         // object's NoMethodError is swallowed, a method_missing-based object
@@ -1967,7 +1995,7 @@ class ::IO
             let flat;
             try { flat = arg.$flatten(); } catch (e) { $pop_exception(e); flat = arg; }
             for (let a of flat) {
-              if (a['$=='](arg)) self.$write('[...]\n');
+              if (a['$=='](arg)) writev(['[...]', '\n']);
               else self.$puts(a);
             }
           }
@@ -1977,8 +2005,9 @@ class ::IO
           let line = arg.$to_s();
           if (!(line != null && (line.$$is_string || typeof line === 'string')))
             line = Opal.$inspect(arg).split(' ')[0] + '>';
-          if (!line.endsWith("\n")) line += '\n';
-          self.$write(line);
+          if (line === '') writev(['\n']);
+          else if (line.endsWith('\n')) writev([line]);
+          else writev([line, '\n']);
         }
       }
       return nil;
@@ -2895,6 +2924,9 @@ class ::IO
 end
 
 require 'corelib/file/constants'
+
+# ($stdin/$stdout/$stderr's assignment guards are accessors in corelib/variables.rb,
+# which boots before this file's ::STDIN/::STDOUT/::STDERR writes below.)
 
 ::STDIN = $stdin = ::IO.new(0, 'r', path: '<STDIN>').set_encoding(nil, nil)
 ::STDOUT = $stdout = ::IO.new(1, 'w', path: '<STDOUT>').set_encoding(nil, nil)

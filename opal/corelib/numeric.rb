@@ -15,7 +15,7 @@ class ::Numeric
   end
 
   def __coerced__(method, other)
-    if other.respond_to?(:coerce)
+    if other.respond_to?(:coerce, true)
       # CRuby rb_num_coerce_bin insists on a 2-element Array - a coerce
       # answer of anything else is the TypeError, not a downstream error.
       coerced = other.coerce(self)
@@ -72,7 +72,7 @@ class ::Numeric
     x = self
     y = other
     unless y.is_a?(::Numeric)
-      unless y.respond_to?(:coerce)
+      unless y.respond_to?(:coerce, true)
         ::Kernel.raise ::TypeError, "#{y.class} can't be coerced into #{x.class}"
       end
       x, y = y.coerce(x)
@@ -124,7 +124,7 @@ class ::Numeric
       # Integer#div (fix_divide with op "div") falls through to
       # rb_num_coerce_bin: the coerce pair's left side receives #div
       # (the mspec pin y.coerce -> [x, y]; x.div(y)).
-      unless other.respond_to?(:coerce)
+      unless other.respond_to?(:coerce, true)
         ::Kernel.raise ::TypeError, "#{other.class} can't be coerced into #{self.class}"
       end
       coerced = other.coerce(self)

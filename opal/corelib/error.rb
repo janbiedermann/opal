@@ -554,10 +554,19 @@ class ::NameError
   attr_reader :name
 
   # message defaults to nil (CRuby's NameError.new takes no required
-  # argument), so raise NameError with no message never takes an arity error
-  def initialize(message = nil, name = nil)
+  # argument), so raise NameError with no message never takes an arity error.
+  # The receiver slot is filled by the lookup paths that know the base
+  # (private-constant gates); an unfilled slot answers CRuby's ArgumentError
+  # (the KeyError 'no receiver is available' shape).
+  def initialize(message = nil, name = nil, receiver: nil)
     super message
     @name = name
+    @receiver = receiver
+  end
+
+  def receiver
+    return @receiver if @receiver != nil
+    ::Kernel.raise(::ArgumentError, 'no receiver is available')
   end
 end
 
@@ -628,13 +637,16 @@ class ::NoMethodError
     }
   }
 
-  def initialize(message = nil, name = nil, args = [], receiver: nil, super_method: nil)
+  def initialize(message = nil, name = nil, args = [], receiver: nil, super_method: nil, visibility: nil)
     super message, name
     @args = args
     @receiver = receiver
     # set by Opal.find_super for a super with no superclass method: the
     # message reads "no superclass method" instead of "undefined method"
     @super_method = super_method
+    # set by Kernel#public_send for a private/protected answer: the message
+    # reads "private method 'x' called for ..." (CRuby's shape)
+    @visibility = visibility
   end
 
   # CRuby raises when the receiver slot was never filled; a receiver
@@ -664,6 +676,11 @@ class ::NoMethodError
       var recv = self.receiver;
       if (recv === undefined)
         recv = nil;
+      // CRuby's private/protected-call message (Kernel#public_send raises
+      // this shape; "called for", not "for")
+      var vis = self.visibility;
+      if (vis != null && vis !== undefined && vis !== nil)
+        return vis + " method `" + mid + "' called for " + nme_receiver_desc(recv);
       // CRuby's super-without-superclass-method message (the only case
       // that spells it this way, and it keeps the call form as prefix)
       var lead = self.super_method === true ? 'super: no superclass method' : 'undefined method';

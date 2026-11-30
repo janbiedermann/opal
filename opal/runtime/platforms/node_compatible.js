@@ -85,6 +85,10 @@ if (Opal.platform.name == "node") {
     // ARGV
     platform.argv = process.argv.slice(1);
     if (platform.argv[1] === "--") platform.argv.splice(1, 1);
+    // The drill runners execute the program from a temporary runner file;
+    // they pass the script name through the environment so $0 names the
+    // script, not the runner.
+    if (typeof process.env.OPAL_PROGRAM_NAME === "string") platform.argv[0] = process.env.OPAL_PROGRAM_NAME;
 
     // ENV
     platform.env_keys = () => Object.keys(process.env).sort();
@@ -1443,6 +1447,7 @@ if (Opal.platform.name == "node") {
     // And finally, load and compile ruby files
     // This is called from Opal.load or Opal.require and facilitates direct loading of files, just like the former
     // stdlib/nodejs/require did. It could or should however respect LOAD_PATH, but thats for the future.
+    const BOOT_TIME = Date.now();
     platform.load_file = function (normalized_path) {
       if (!Opal.Opal.Compiler) {
         // A load failure is a LoadError in CRuby; a raw JS Error here would
@@ -1456,29 +1461,49 @@ if (Opal.platform.name == "node") {
       // but compile under the normalized name, which is where boot.js will
       // look for the module.
       var read_path = normalized_path;
-      if (!fs.existsSync(read_path)) read_path += ".rb";
-      if (!fs.existsSync(read_path)) {
+      if (!fs.existsSync(read_path) || !fs.statSync(read_path).isFile()) read_path += ".rb";
+      if (!fs.existsSync(read_path) || !fs.statSync(read_path).isFile()) {
         var rooted = "/" + normalized_path;
-        if (fs.existsSync(rooted)) read_path = rooted;
-        else if (fs.existsSync(rooted + ".rb")) read_path = rooted + ".rb";
+        if (fs.existsSync(rooted) && fs.statSync(rooted).isFile()) read_path = rooted;
+        else if (fs.existsSync(rooted + ".rb") && fs.statSync(rooted + ".rb").isFile()) read_path = rooted + ".rb";
+        else read_path = null;
       }
       // CRuby's require/load answer LoadError for a file that is not there
       // (the action() wrapper would raise the raw ENOENT otherwise).
-      if (!fs.existsSync(read_path)) {
+      if (read_path === null) {
         Opal.raise(Opal.LoadError, "cannot load such file -- " + normalized_path);
       }
-      let ruby = action(fs.readFileSync, read_path).toString(),
-        compiler = Opal.Opal.Compiler.$new(ruby, new Map().set("requirable", true).set("file", normalized_path)
+      let ruby = action(fs.readFileSync, read_path).toString();
+      // CRuby's load re-reads the file every time; the expensive part is the
+      // compile, so skip it when the module already registered under this
+      // name holds exactly this source (a repeated load of an unchanged file
+      // just runs the registered module again). For a module that was baked
+      // at build time there is no recorded source: treat it as current when
+      // the file has not been touched since this process booted, so build-
+      // time compile flags (-A, source locations, spec specials) are never
+      // silently replaced by a plain runtime compile.
+      if (Opal.modules[normalized_path]) {
+        const seen = platform.loaded_sources;
+        if (seen && seen.get(normalized_path) === ruby) return;
+        if ((!seen || !seen.has(normalized_path)) && fs.statSync(read_path).mtimeMs < BOOT_TIME) return;
+      }
+      const compiler = Opal.Opal.Compiler.$new(ruby, new Map().set("requirable", true).set("file", normalized_path)
           .set("absolute_path", path.resolve(read_path))
           .set("coverage", !!(Opal.coverage && Opal.coverage.compile_enabled))
-          .set("coverage_path", path.resolve(read_path))),
-        js = compiler.$compile(),
-        requires = compiler.$requires(),
-        req_path;
-      for (req_path of requires) {
-        platform.load_file(req_path, Opal.normalize(req_path));
+          .set("coverage_path", path.resolve(read_path)));
+      const js = compiler.$compile();
+      const requires = compiler.$requires();
+      for (const req_path of requires) {
+        // The compiled body's requires run as plain `require`s, so a feature
+        // already required (or already present as a bundled/stub module) must
+        // not be re-read: mspec's spec_helper chain names things the build
+        // resolved differently, and a bare "mspec" even lands on a directory.
+        var normalized_req = Opal.normalize(req_path);
+        if (Opal.require_table[normalized_req] || Opal.modules[normalized_req]) continue;
+        platform.load_file(req_path);
       }
       eval(js);
+      (platform.loaded_sources ??= new Map()).set(normalized_path, ruby);
     };
   });
 }

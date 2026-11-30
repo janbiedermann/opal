@@ -248,8 +248,9 @@ module ::Opal
   # updated `$nesting` array. The return value of the callback becomes the
   # value of the class expression; when no callback is given the expression
   # evaluates to `nil` (to match Ruby semantics for `class X; end`).
-  def self.klass_def(scope, superclass, name, body, parent_nesting, file, line)
+  def self.klass_def(scope, superclass, name, body, parent_nesting, file, line, qualified)
     %x{
+      if (qualified) Opal.check_private_const(scope, name);
       var klass = Opal.klass(scope, superclass, name, file == null ? null : [file, line]);
 
       if (body != null) {
@@ -402,7 +403,10 @@ module ::Opal
         return body.apply(object, args);
       }
 
-      if (!object['$respond_to?'](method)) {
+      // CRuby's conversion protocols #funcall the method regardless of
+      // visibility (probed: a private #to_ary is used by Array()/Array.new)
+      // - the search must include private/protected entries.
+      if (!object['$respond_to?'](method, true)) {
         $type_error(object, type);
       }
 
@@ -422,7 +426,9 @@ module ::Opal
   end
 
   def self.coerce_to_or_nil(object, type, method, args)
-    return if `object['$respond_to?'].$$stub` || !object.respond_to?(method)
+    # include_all: the conversion protocols reach private methods (CRuby
+    # probes the private #to_ary through Array()).
+    return if `object['$respond_to?'].$$stub` || !object.respond_to?(method, true)
 
     coerced = `$coerce_to(object, type, method, args)`
 

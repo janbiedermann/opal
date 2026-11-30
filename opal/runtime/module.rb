@@ -44,8 +44,9 @@ module ::Opal
   # The +file+ and +line+ arguments (one file-level temp and a literal line
   # at each call site) build the ['file', line] stamp the constant registry
   # keeps for CRuby's "previous definition of X was here" TypeError line.
-  def self.module_def(scope, name, body, parent_nesting, file, line)
+  def self.module_def(scope, name, body, parent_nesting, file, line, qualified)
     %x{
+      if (qualified) Opal.check_private_const(scope, name);
       var module = Opal.module(scope, name, file == null ? null : [file, line]);
 
       if (body != null) {
