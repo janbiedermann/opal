@@ -34,7 +34,32 @@ class ::Encoding
     end
 
     def aliases
-      @aliases ||= {}
+      # CRuby's alias table names 'locale' for the encoding of the
+      # process locale captured at boot (the same one locale_charmap
+      # spells); 'external' joins when default_external= assigns one.
+      # CRuby's name table also keeps the alias on the encoding it
+      # names; register seeds this getter during corelib boot, before
+      # the charmap encoding is registered, so the join is attempted
+      # on every call (idempotent).
+      @aliases ||= {'locale' => locale_charmap}
+      begin
+        enc = find(locale_charmap)
+        # runtime/string pre-seeds the register with a plain placeholder
+        # object; only a real Encoding instance can carry the alias name
+        if `enc.$$class != null`
+          enc.names << 'locale' unless enc.names.include?('locale')
+        end
+      rescue ::ArgumentError
+      end
+      @aliases
+    end
+
+    # CRuby's converter database carries no codec pair at all for
+    # Emacs-Mule: 7-bit content still moves through its generic ASCII
+    # loop, anything else raises Encoding::ConverterNotFoundError. Both
+    # Kernel#encode and Encoding::Converter.new follow that rule.
+    def no_converter_for?(name)
+      name == 'Emacs-Mule'
     end
 
     def compatible?(obj1, obj2)
@@ -146,8 +171,8 @@ class ::Encoding
       if `enc != null && enc !== nil` && !enc.ascii_compatible?
         raise ::ArgumentError, 'invalid encoding name (non ASCII)'
       end
-      return default_external if %w[external filesystem locale].include?(name)
-      return default_internal if name == 'internal'
+      return default_external if %w[external filesystem locale].include?(name.downcase)
+      return default_internal if name.downcase == 'internal'
       `Opal.find_encoding(name)`
     end
 
@@ -199,7 +224,9 @@ class ::Encoding
     end
 
     def name_list
-      list.map(&:names).flatten
+      # 'locale' is an alias but names no encoding of its own, so it
+      # rides the list the way CRuby's does
+      list.map(&:names).flatten + ['locale']
     end
   end
 
@@ -307,6 +334,27 @@ class ::Encoding
   class InvalidByteSequenceError < ::EncodingError; end
   class UndefinedConversionError < ::EncodingError; end
   class ConverterNotFoundError < ::EncodingError; end
+
+  # CRuby builds Encoding::Converter objects from its converter database.
+  # Opal ships no transcoder tables, but the pair lookup still answers
+  # what CRuby does for the pairs its database lacks: Emacs-Mule has no
+  # converter, so both Converter.new and String#encode raise for it
+  # (String#encode lets 7-bit strings through on the generic ASCII loop,
+  # as CRuby's rb_str_transcode does).
+  class Converter
+    def initialize(source, destination, **_options)
+      @source_encoding = ::Encoding.find(source)
+      @destination_encoding = ::Encoding.find(destination)
+
+      if ::Encoding.no_converter_for?(@source_encoding.name) ||
+         ::Encoding.no_converter_for?(@destination_encoding.name)
+        raise ::Encoding::ConverterNotFoundError,
+              "code converter not found (#{@source_encoding.name} to #{@destination_encoding.name})"
+      end
+    end
+
+    attr_reader :source_encoding, :destination_encoding
+  end
 end
 
 %x{

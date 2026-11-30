@@ -10,10 +10,14 @@ require 'corelib/string/encoding/sjis'
 # ISO-2022-JP and the UTF-16/32 wrappers are dummy there), and the flags have
 # to match: Encoding#ascii_compatible? answers false for dummies in CRuby, and
 # the specs iterate the dummy set expecting that.
+::Encoding.register 'CESU-8', inherits: ::Encoding::UTF_8, ascii: true
+::Encoding.register 'CP50221', inherits: ::Encoding::UTF_16LE, dummy: true
 ::Encoding.register 'CP932', inherits: ::Encoding::Shift_JIS, ascii: true
+::Encoding.register 'Emacs-Mule', inherits: ::Encoding::UTF_8, ascii: true
 ::Encoding.register 'EUC_KR', inherits: ::Encoding::UTF_16LE, ascii: true
 ::Encoding.register 'IBM437', aliases: ['CP437'], inherits: ::Encoding::ASCII_8BIT, ascii: true
 ::Encoding.register 'IBM720', inherits: ::Encoding::UTF_16LE, ascii: true
+::Encoding.register 'IBM775', aliases: ['CP775'], inherits: ::Encoding::ASCII_8BIT, ascii: true
 ::Encoding.register 'IBM866', inherits: ::Encoding::UTF_16LE, ascii: true
 ::Encoding.register 'ISO-8859-15', inherits: ::Encoding::UTF_16LE, ascii: true
 ::Encoding.register 'ISO-8859-16', inherits: ::Encoding::UTF_16LE, ascii: true

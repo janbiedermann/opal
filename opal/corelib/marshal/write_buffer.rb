@@ -39,11 +39,26 @@ end
 class ::String
   def __marshal__(buffer)
     buffer.save_link(self)
-    buffer.write_ivars_prefix(self)
+    # CRuby precedes any String whose encoding is neither ASCII-8BIT nor
+    # dummy with TYPE_IVAR ('I') and follows the body with an ivar section
+    # holding the synthetic ivar first: the symbol E answering F (US-ASCII)
+    # or T (UTF-8), or the symbol encoding answering the encoding name
+    # (w_encoding), merged with any real ivars under one count.
+    enc_ivar = buffer.dump_encoding_ivar?(self)
+    ivars = instance_variables
+    buffer.append('I') if enc_ivar || !ivars.empty?
     buffer.write_extends(self)
     buffer.write_user_class(::String, self)
     buffer.append('"')
     buffer.write_string(self)
+    if enc_ivar || !ivars.empty?
+      buffer.write_fixnum(ivars.length + (enc_ivar ? 1 : 0))
+      buffer.write_encoding_ivar(self) if enc_ivar
+      ivars.each do |ivar_name|
+        buffer.append_symbol(ivar_name)
+        buffer.write(instance_variable_get(ivar_name))
+      end
+    end
   end
 end
 
@@ -191,8 +206,10 @@ module ::Marshal
   class self::WriteBuffer
     attr_reader :buffer
 
-    def initialize(object)
+    def initialize(object, limit = nil)
       @object = object
+      @limit = limit
+      @depth = 0
       @buffer = ''
       @cache = []
       @symbol_cache = []
@@ -201,6 +218,25 @@ module ::Marshal
     end
 
     def write(object = @object)
+      # CRuby's maxdepth guard (w_object): the depth counts the nested
+      # write chain and raises past the limit; a nil or negative limit
+      # never binds
+      if @limit.nil? || @limit < 0
+        write_entry(object)
+      else
+        @depth += 1
+        raise ::ArgumentError, 'exceed depth limit' if @depth > @limit
+        begin
+          write_entry(object)
+        ensure
+          @depth -= 1
+        end
+      end
+
+      `Opal.str(#{@buffer}, "BINARY")`
+    end
+
+    def write_entry(object)
       if idx = @cache.index(object.object_id)
         write_object_link(idx)
       elsif object.respond_to?(:marshal_dump, true)
@@ -285,6 +321,30 @@ module ::Marshal
       append(s)
     end
 
+    # whether a String dumps through the TYPE_IVAR form because of its
+    # encoding (CRuby's w_encoding; ASCII-8BIT and dummy encodings never
+    # carry one)
+    def dump_encoding_ivar?(object)
+      enc = object.encoding
+      !enc.nil? && !enc.dummy? && enc != ::Encoding::ASCII_8BIT
+    end
+
+    # the synthetic encoding ivar CRuby's w_encoding writes into a
+    # String's ivar section (the count belongs to the section, not here)
+    def write_encoding_ivar(object)
+      enc = object.encoding
+      if enc == ::Encoding::US_ASCII || enc == ::Encoding::UTF_8
+        append_symbol('E')
+        append(enc == ::Encoding::US_ASCII ? 'F' : 'T')
+      else
+        append_symbol('encoding')
+        # the name is an ivar VALUE object, so it carries its own
+        # TYPE_STRING byte before write_string's length (w_encoding)
+        append('"')
+        write_string(enc.name)
+      end
+    end
+
     def append_symbol(sym)
       # structural names (class names, ivar names, member names) intern into
       # the symbol link table, a repeat is written as ';' + its index; data
@@ -357,7 +417,10 @@ module ::Marshal
       elsif f.equal?(::Float::NAN)
         write_string('nan')
       else
-        write_string(f.to_s)
+        # CRuby's rb_float_to_str is the shortest round-trip form, which
+        # is JavaScript's own rendering (1e-5, 98743561239011); only the
+        # sign of -0.0 differs, since JS String(-0) drops it
+        write_string(`Object.is(#{f}, -0) ? '-0' : String(#{f})`)
       end
     end
 

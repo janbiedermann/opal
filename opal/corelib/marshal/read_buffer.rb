@@ -471,16 +471,31 @@ module ::Marshal
 
       primitive_ivars = read_hash(cache: false)
 
+      # CRuby's w_encoding ivar: the symbol E answers T (UTF-8) or F
+      # (US-ASCII), the symbol encoding the encoding name; they restamp
+      # the loaded String's encoding rather than join the ivars
+      encoding = nil
+      real_ivars = {}
+      primitive_ivars.each do |name, value|
+        if name == 'E'
+          encoding = value == true ? 'UTF-8' : 'US-ASCII'
+        elsif name == 'encoding' && object.is_a?(::String)
+          encoding = value
+        else
+          real_ivars[name] = value
+        end
+      end
+
+      object = object.force_encoding(encoding) if encoding && object.is_a?(::String)
+
       # box a primitive string so it can carry the ivars; an already boxed
       # one (extended into a singleton class by an 'e' stream) keeps its box
-      if primitive_ivars.any? && object.is_a?(String) && `typeof object !== 'object'`
+      if real_ivars.any? && object.is_a?(String) && `typeof object !== 'object'`
         object = `Opal.str(object)`
       end
 
-      primitive_ivars.each do |name, value|
-        if name != 'E'
-          object.instance_variable_set(name, value)
-        end
+      real_ivars.each do |name, value|
+        object.instance_variable_set(name, value)
       end
 
       object
