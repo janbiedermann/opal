@@ -19,7 +19,6 @@ opal_filter "Exception" do
   fails "NameError#receiver returns the receiver when raised from #class_variable_get" # NoMethodError: undefined method `receiver' for #<NameError: `invalid_cvar_name' is not allowed as a class variable name>
   fails "NameError#receiver returns the receiver when raised from #instance_variable_get" # NoMethodError: undefined method `receiver' for #<NameError: 'invalid_ivar_name' is not allowed as an instance variable name>
   fails "NameError#to_s raises its own message for an undefined variable" # Expected "undefined method `not_defined' for #<MSpecEnv:0xb0b34>" =~ /undefined local variable or method `not_defined'/ to be truthy but was nil
-  fails "NameError.new accepts a :receiver keyword argument" # ArgumentError: [NameError#initialize] wrong number of arguments (given 3, expected -2)
   fails "NoMethodError#message uses a literal name when receiver is false" # passes isolated (the whole exception family leg, 209 examples, 0 failures); under the matrix shuffle an earlier file's residue lets false.foo answer without raising, so the rescue never runs and mspec reports no expectation
   fails "SignalException cannot be trapped with Signal.trap" # NotImplementedError: NotImplementedError
   fails "SignalException runs after at_exit" # NotImplementedError: NotImplementedError

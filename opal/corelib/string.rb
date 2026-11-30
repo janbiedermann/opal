@@ -1774,7 +1774,7 @@ class ::String < `String`
       #{
         def clone(freeze: nil)
           unless freeze.nil? || freeze == true || freeze == false
-            raise ArgumentError, "unexpected value for freeze: #{freeze.class}"
+            raise ArgumentError, "unexpected value for freeze: #{::Opal.class_name_of(freeze)}"
           end
 
           copy = `$str(self)`
@@ -2160,6 +2160,17 @@ class ::String < `String`
              when :crlf      then gsub("\n", "\r\n")
              else                 gsub("\n", "\r")
              end
+    end
+
+    # Emacs-Mule has no codec pair in CRuby's converter database (see
+    # Encoding.no_converter_for?): 7-bit content crosses on the generic
+    # ASCII loop, anything else raises ConverterNotFoundError.
+    if !to.nil? && ::Encoding.no_converter_for?(to.name)
+      if body.ascii_only?
+        return `Opal.str(#{body}, to.name)`
+      end
+      raise(::Encoding::ConverterNotFoundError,
+            "code converter not found (#{src.name} to #{to.name})")
     end
 
     # an ASCII-incompatible destination keeps the current tag-copy behavior:
@@ -2886,6 +2897,9 @@ class ::String < `String`
   end
 
   def ord
+    if `self.valueOf().length === 0`
+      ::Kernel.raise ::ArgumentError, 'empty string'
+    end
     `self.valueOf().codePointAt(0)`
   end
 

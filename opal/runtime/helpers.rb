@@ -59,11 +59,87 @@ module ::Opal
   def self.instance_variable_name!(name)
     name = `$coerce_to_or_raise(#{name}, Opal.String, "to_str")`
 
-    unless `/^@[a-zA-Z_][a-zA-Z0-9_]*?$/.test(name)`
+    # CRuby's is_ident_char: an @ (not @@) followed by ASCII word characters
+    # or any non-ASCII one (a "💙" is a name character there), no leading digit
+    unless `(function () { var n = #{name}; if (n.charCodeAt(0) !== 64) return false; var t = n.slice(1); return t.length > 0 && t.charCodeAt(0) !== 64 && !/^\d/.test(t) && /^[\w\u0080-\uffff]+$/.test(t) })()`
       ::Kernel.raise ::NameError.new("'#{name}' is not allowed as an instance variable name", name)
     end
 
     name
+  end
+
+  # CRuby's rb_check_funcall (vm_eval.c), the shape every implicit-conversion
+  # probe uses (Kernel#String's to_str/to_s, rb_to_id's to_str, ...): an
+  # overridden respond_to? (or respond_to_missing?) gates the call, the
+  # default one is never consulted (vm_respond_to answers "considered
+  # responded", so an object whose only answer is method_missing still gets
+  # the send). A real method body's raises ride out untouched; only the
+  # NoMethodError of a missing-method dispatch is rescued, exactly as
+  # check_funcall_missing wraps method_missing in rb_rescue2 - and the raw
+  # JavaScript catch must pair it with $pop_exception or $! leaks and a later
+  # bare raise re-throws this very object (mspec reports it under a foreign
+  # example's name). Answers JavaScript undefined when nothing ran.
+  def self.check_funcall(obj, name)
+    %x{
+      var slot = obj['$' + name],
+          rt = obj['$respond_to?'],
+          rtm = obj['$respond_to_missing?'];
+      // CRuby's vm_respond_to: when neither respond_to? nor respond_to_missing?
+      // is redefined it answers "considered responded" without any send, so the
+      // call goes out even though respond_to? would say false (an object whose
+      // only answer is method_missing - the mspec mock pins).
+      var basic = (rt === undefined || rt.$$stub || rt.$$pristine === true) &&
+        (rtm === undefined || rtm.$$stub || rtm.$$pristine === true);
+      if (!basic && !Opal.truthy(Opal.send(obj, 'respond_to?', [name, true]))) return undefined;
+      if (slot !== undefined && !slot.$$stub) return Opal.send(obj, slot, []);
+      try {
+        // name dispatch: the method_missing stub of the missing name answers
+        // the miss (a non-function argument to Opal.send would be a silent no-op)
+        return Opal.send(obj, name, []);
+      } catch (e) {
+        if (e && e.$$is_exception && e.$$class && Opal.is_a(e, Opal.NoMethodError)) {
+          // $pop_exception pairs the raise only when this JavaScript catch
+          // swallows the error; a re-throw leaves that bookkeeping to the
+          // compiled rescue that will handle it (popping before re-throwing
+          // leaves the outer handler with an empty $! stack)
+          $pop_exception(e);
+          return undefined;
+        }
+        throw e;
+      }
+    }
+  end
+
+  # The class name a conversion message prints. Opal has no Integer/Float
+  # class names to print (both are the bridged Number), so those answer their
+  # own names by shape.
+  def self.class_name_of(obj)
+    %x{
+      if (obj && obj.$$is_number) return Number.isInteger(obj) ? "Integer" : "Float";
+      return String(obj.$$class ? obj.$$class.$to_s() : typeof obj);
+    }
+  end
+
+  # CRuby's rb_to_id, the name check of the method-name family (Kernel#method,
+  # #public_method, #respond_to?, Module#instance_method, ...): a
+  # String/Symbol passes, anything answering #to_str through the
+  # rb_check_funcall shape is converted (a non-String answer names both
+  # classes, an overridden respond_to? veto answers the inspect form, and a
+  # nil answer counts as no conversion), and anything else answers
+  # "X is not a symbol nor a string".
+  def self.method_name!(name)
+    return name if `typeof name === 'string' || (name && name.$$is_string)`
+    %x{
+      // (the runtime-mode slot answers as Opal.$class_name_of, the jsid form)
+      var cname = Opal.$class_name_of(name),
+          n = Opal.$check_funcall(name, 'to_str');
+      if (n !== undefined && n !== nil) {
+        if (typeof n === 'string' || (n && n.$$is_string)) return n;
+        $raise(Opal.TypeError, "can't convert " + cname + " to String (" +
+          cname + "#to_str gives " + Opal.$class_name_of(n) + ")");
+      }
+      $raise(Opal.TypeError, Opal.$inspect(name) + ' is not a symbol nor a string');
+    }
   end
 
   def self.class_variable_name!(name)

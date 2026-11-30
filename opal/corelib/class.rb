@@ -34,7 +34,7 @@ class ::Class
 
   def clone(freeze: nil)
     unless freeze.nil? || freeze == true || freeze == false
-      raise ArgumentError, "unexpected value for freeze: #{freeze.class}"
+      raise ArgumentError, "unexpected value for freeze: #{::Opal.class_name_of(freeze)}"
     end
 
     copy = `Opal.allocate_class(nil, self.$$super)`

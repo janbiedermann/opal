@@ -1073,10 +1073,14 @@ class ::Time < `Date`
     copy = `new Date(self.getTime())`
 
     `time_copy_tag(copy, self)`
+    # the subclass tag rides before initialize_dup: CRuby allocates the copy
+    # with the receiver's class, and Kernel#initialize_copy refuses a copy of
+    # another class (Time.dup makes a bridged subclass, whose instance must
+    # already answer that class when the copy hook runs)
+    `time_retag(copy, self.$class())`
     copy.copy_instance_variables(self)
     copy.initialize_dup(self)
 
-    `time_retag(copy, self.$class())`
     copy
   end
 

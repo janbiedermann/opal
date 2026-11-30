@@ -51,6 +51,63 @@ class ::Random
       (num & 0x7fffffff) / 0x80000000
     end
 
+    # CRuby's rand_range (random.c): the Range arm sends #- to the end,
+    # takes #to_int (or #to_float) on the length, draws an integer or a
+    # float, then adds the begin back at Ruby level - so a custom element
+    # class answers its own type (the rand_spec "supports custom object
+    # types" pin) and a Float length takes the continuous float path.
+    def random_range(limit)
+      min = limit.begin
+      max = limit.end
+      return nil if min.nil? || max.nil?
+      excl = limit.exclude_end?
+
+      vmax = max - min
+      vmax = vmax.to_int if !vmax.is_a?(Float) && vmax.respond_to?(:to_int)
+
+      v = nil
+      if vmax.is_a?(Integer)
+        m = vmax - (excl ? 1 : 0)
+        v = random_int_upto(m + 1) if m >= 0
+      elsif (f = vmax.is_a?(Float) ? vmax : (vmax.to_float if vmax.respond_to?(:to_float)))
+        if f.infinite?
+          # the CRuby infinite-range shape: scale the draw onto the
+          # begin..end mid-point
+          minf = Float(min) / 2.0
+          maxf = Float(max) / 2.0
+          mid = maxf + minf
+          f = maxf - minf
+          scale = 2
+        else
+          raise ArgumentError, 'invalid argument' if f.nan?
+          mid = 0.5
+          scale = 1
+        end
+        if f > 0
+          r = random_float
+          v = scale > 1 ? ((r - 0.5) * f) * scale + mid : r * f
+        elsif f == 0 && !excl
+          v = 0.0
+        end
+      end
+
+      return nil if v.nil?
+      if v.is_a?(Float)
+        # CRuby's T_FLOAT arm adds the two floats directly when the begin
+        # is a number (rb_check_to_float answers for primitives; a custom
+        # begin is only converted when it has #to_float), and only else
+        # sends #+ to the begin
+        return v + min if min.is_a?(Numeric)
+        return v + min.to_float if min.respond_to?(:to_float)
+      end
+      min + v
+    end
+
+    # Uniform integer in [0, n - 1] - CRuby's random_ulong_limited(n - 1).
+    def random_int_upto(n)
+      `var v = Math.floor(#{random_float} * n); return v < n ? v : n - 1`
+    end
+
     def random_number(limit = undefined)
       %x{
         function randomFloat() {
@@ -66,28 +123,7 @@ class ::Random
         }
 
         function randomRange() {
-          var min = limit.begin,
-              max = limit.end;
-
-          if (min === nil || max === nil) {
-            return nil;
-          }
-
-          var length = max - min;
-
-          if (length < 0) {
-            return nil;
-          }
-
-          if (length === 0) {
-            return min;
-          }
-
-          if (max % 1 === 0 && min % 1 === 0 && !limit.excl) {
-            length++;
-          }
-
-          return randomInt(length) + min;
+          return #{self.random_range(limit)};
         }
 
         if (limit == null) {

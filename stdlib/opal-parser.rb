@@ -75,6 +75,9 @@ module Opal
               // CRuby's SyntaxError#path names the source the parser
               // failed on; Opal's ivar is the plain JS property (path)
               if (e.file != null) error.path = e.file;
+              // the raw line in the source handed to compile(), for the
+              // Kernel#eval bridge's file:line message prefix
+              error.$$js_line = e.line;
               throw error;
             }
             throw e;
@@ -171,6 +174,14 @@ end
 module Kernel
   def eval(str, binding = nil, file = nil, line = nil)
     str = `Opal.coerce_to_or_raise(#{str}, Opal.String, "to_str")`
+    # CRuby's eval type-checks the binding argument before anything else
+    # ("wrong argument type proc (expected binding)" - the builtin class
+    # names print lowercase for Proc).
+    unless binding.nil? || Opal.is_a(binding, ::Binding)
+      tname = `#{binding.class.name}`
+      tname = "proc" if tname == "Proc"
+      ::Kernel.raise ::TypeError, "wrong argument type #{tname} (expected binding)"
+    end
     if binding && binding.irb_vars
       # The irb bridge (TOPLEVEL_BINDING and dups): compile with the
       # compiler's irb: option so top-level locals live in Opal.irb_vars
@@ -182,12 +193,16 @@ module Kernel
       # and the source shift moves the line table the same way (backtraces
       # included).
       source = line && line > 1 ? ("\n" * (line - 1)) + str : str
-      compiling_options = __OPAL_COMPILER_CONFIG__.merge(file: file || '(eval)', irb: true)
+      fname = file || '(eval)'
+      compiling_options = __OPAL_COMPILER_CONFIG__.merge(file: fname, irb: true)
       compiler = Opal::Compiler.new(source, compiling_options)
-      code = compiler.compile
+      code = begin
+        compiler.compile
+      rescue ::Opal::SyntaxError => e
+        `throw Opal.eval_syntax_error(e, fname, #{line})`
+      end
       code += compiler.source_map.to_data_uri_comment unless compiling_options[:no_source_map]
       recv = binding.receiver
-      fname = file || '(eval)'
       # sourceURL names the Function frames `(irb):N` in backtraces like
       # CRuby eval does; the sourceMappingURL comment above is for tooling.
       %x{
@@ -213,7 +228,11 @@ module Kernel
     # the code can use and assign the binding's local variables
     compiling_options[:scope_variables] = binding.local_variables.map(&:to_s) if binding
     compiler = Opal::Compiler.new(source, compiling_options)
-    code = compiler.compile
+    code = begin
+      compiler.compile
+    rescue ::Opal::SyntaxError => e
+      `throw Opal.eval_syntax_error(e, #{file}, #{line})`
+    end
     code += compiler.source_map.to_data_uri_comment unless compiling_options[:no_source_map]
     if binding
       binding.js_eval(`code.toString()`)
@@ -239,6 +258,28 @@ end
 # The Kernel#eval stub copied its singleton at corelib/unsupported time;
 # refresh the Kernel singleton onto this real body.
 %x{ Opal.kernel_function('eval') }
+
+%x{
+  Opal.eval_syntax_error = function (e, file, line) {
+    // CRuby reports an eval syntax error with a "file:line: " message
+    // prefix, the line offset by eval's line-number argument. The bridge
+    // pads the source when the line is above 1, so the compiler's line is
+    // already offset; a zero, negative or absent line is applied here.
+    // (Ruby nil reaches this as an object: test it, never <=.)
+    if (line === Opal.nil) line = null;
+    var l = e.$$js_line, msg;
+    if (typeof l === 'number') {
+      if (line != null && line <= 1) l += line - 1;
+      msg = file + ':' + l + ': ' + e.message;
+    } else {
+      msg = file + ': ' + e.message;
+    }
+    var err = Opal.Opal.SyntaxError.$new(msg);
+    err.path = e.path;
+    err.$set_backtrace(e.$backtrace());
+    return err;
+  };
+}
 
 %x{
   Opal.compile = function(str, options) {

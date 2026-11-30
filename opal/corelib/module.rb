@@ -347,6 +347,24 @@ class ::Module
         #{::Kernel.raise ::NameError, "autoload must be constant name: #{const}"}
       }
 
+      // CRuby's rb_get_path on the file argument: #to_path first, #to_str
+      // as the fall-back, Opal.type_error naming the class otherwise.
+      // (Primitives carry stub entries for both - guard $$stub.)
+      if (typeof path !== 'string') {
+        var to_path = path['$to_path'], to_str = path['$to_str'], coerced;
+        if (to_path && !to_path.$$stub) {
+          coerced = path['$to_path']();
+          if (typeof coerced === 'string' || coerced.$$is_string) path = coerced;
+          else Opal.type_error(path, 'String', 'to_path', coerced);
+        } else if (to_str && !to_str.$$stub) {
+          coerced = path['$to_str']();
+          if (typeof coerced === 'string' || coerced.$$is_string) path = coerced;
+          else Opal.type_error(path, 'String', 'to_str', coerced);
+        } else {
+          Opal.type_error(path, 'String');
+        }
+      }
+
       if (path == "") {
         #{::Kernel.raise ::ArgumentError, 'empty file name'}
       }
@@ -359,7 +377,7 @@ class ::Module
         // the compiler stamps the call site (the trailing optional args)
         // so const_source_location can answer the autoload location while
         // the entry is unresolved
-        self.$$autoload[#{const}] = { path: #{path}, loaded: false, required: false, success: false, exception: false,
+        self.$$autoload[#{const}] = { path: #{path}, loaded: false, required: false, exception: false,
           loc: typeof file === 'string' && !Opal.opal_core_file(file) ? [file, line] : null };
 
         if (self.$const_added && !self.$const_added.$$pristine) {
@@ -375,14 +393,19 @@ class ::Module
       // same toplevel-table redirect as autoload itself
       if (self === Opal.Kernel) self = Opal.Object;
 
-      if (self.$$autoload && self.$$autoload[#{const}] && !self.$$autoload[#{const}].required && !self.$$autoload[#{const}].success) {
+      // CRuby's rb_autoload: the entry is spent once the constant exists
+      // (a direct require of the autoload file satisfies it), and the
+      // lookup reports nothing.
+      if (self.$$const && self.$$const[#{const}] != null) return nil;
+
+      if (self.$$autoload && self.$$autoload[#{const}] && !self.$$autoload[#{const}].required) {
         return self.$$autoload[#{const}].path;
       }
 
       var ancestors = self.$ancestors();
 
       for (var i = 0, length = ancestors.length; i < length; i++) {
-        if (ancestors[i].$$autoload && ancestors[i].$$autoload[#{const}] && !ancestors[i].$$autoload[#{const}].required && !ancestors[i].$$autoload[#{const}].success) {
+        if (ancestors[i].$$autoload && ancestors[i].$$autoload[#{const}] && !ancestors[i].$$autoload[#{const}].required) {
           return ancestors[i].$$autoload[#{const}].path;
         }
       }
@@ -486,12 +509,7 @@ class ::Module
       for (i = 0, ii = modules.length; i < ii; i++) {
         module = modules[i];
         if (module.$$const[#{name}] != null) { return true; }
-        if (
-          module.$$autoload &&
-          module.$$autoload[#{name}] &&
-          !module.$$autoload[#{name}].required &&
-          !module.$$autoload[#{name}].success
-        ) {
+        if (module.$$autoload && module.$$autoload[#{name}] && !module.$$autoload[#{name}].required) {
           return true;
         }
       }
@@ -863,7 +881,14 @@ class ::Module
   end
 
   def extend_object(object)
+    # CRuby's default extend_object (the C-level arm of rb_obj_extend)
+    # is where the extend chain actually splices the module in: the
+    # singleton inclusion happens here, through the same machinery as
+    # include but WITHOUT dispatching append_features (that hook belongs
+    # to Module#include only). An override that never calls super leaves
+    # the object unchanged, as in CRuby.
     `$deny_frozen_access(object)`
+    `Opal.append_features(self, #{object.singleton_class})`
     nil
   end
 

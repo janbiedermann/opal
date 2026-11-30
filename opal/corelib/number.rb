@@ -1280,7 +1280,13 @@ class ::Number < ::Numeric
       }
     end
 
-    `self.toString(base)`
+    # The whole-valued tail (CRuby's Integer rendering, and any base) is
+    # US-ASCII tagged too, as Integer#to_s below stamps it.
+    %x{
+      var ts = self.toString(base);
+      var tenc = Opal.Encoding && Opal.Encoding.US_ASCII;
+      return tenc ? Opal.str(ts, tenc) : ts;
+    }
   end
 
   def truncate(ndigits = 0)
@@ -1608,7 +1614,14 @@ class ::Integer < ::Numeric
       ::Kernel.raise ::ArgumentError, "invalid radix #{base}"
     end
 
-    `self.toString(base)`
+    # CRuby tags every Integer#to_s answer US-ASCII (any base): the
+    # digits never carry the process locale's encoding. Same tagging as
+    # Float#to_s above.
+    %x{
+      var s = self.toString(base);
+      var enc = Opal.Encoding && Opal.Encoding.US_ASCII;
+      return enc ? Opal.str(s, enc) : s;
+    }
   end
 
   alias inspect to_s

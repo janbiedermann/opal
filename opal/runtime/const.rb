@@ -1,7 +1,7 @@
 # backtick_javascript: true
 # use_strict: true
 # opal_runtime_mode: true
-# helpers: prop, raise, Object, has_own
+# helpers: prop, raise, Object, has_own, gvars
 
 module ::Opal
   # Walk up the nesting array looking for the constant
@@ -156,21 +156,43 @@ module ::Opal
 
   def self.handle_autoload(cref, name)
     %x{
-      if (!cref.$$autoload[name].loaded) {
-        cref.$$autoload[name].loaded = true;
+      // CRuby's rb_autoload_load: the entry (and its placeholder
+      // constant) is dropped the moment the load defines the constant
+      // ($const_set's autoload_delete above) or when the loaded file
+      // failed to define it (rb_const_remove + the "Expected ... to
+      // define ..." warning); a failed require leaves the entry armed so
+      // the next read retries.
+      var entry = cref.$$autoload && cref.$$autoload[name];
+      if (!entry || entry.loaded && !entry.required) {
+        if (entry && entry.exception) { throw entry.exception; }
+        return;
+      }
+      if (!entry.loaded) {
+        entry.loaded = true;
         try {
-          Opal.Kernel.$require(cref.$$autoload[name].path);
+          // CRuby fires the autoload through main.require (the mspec mock
+          // of main.require pins it); Opal.top's chain reaches Kernel#require
+          // the same way, and a mock on the main singleton wins first.
+          Opal.top.$require(entry.path);
         } catch (e) {
-          cref.$$autoload[name].exception = e;
+          entry.exception = e;
           throw e;
         }
-        cref.$$autoload[name].required = true;
+        entry.required = true;
         if (cref.$$const[name] != null) {
-          cref.$$autoload[name].success = true;
+          // the load defined the constant: $const_set already dropped the
+          // entry (CRuby's rb_const_set runs autoload_delete over a
+          // pending one); the return just hands the constant over
           return cref.$$const[name];
         }
-      } else if (cref.$$autoload[name].loaded && !cref.$$autoload[name].required) {
-        if (cref.$$autoload[name].exception) { throw cref.$$autoload[name].exception; }
+        // the file loaded without defining the constant: CRuby removes the
+        // placeholder and the entry, warns, and the read falls through to
+        // const_missing (a later autoload call registers fresh)
+        delete cref.$$autoload[name];
+        if ($gvars.VERBOSE === true) {
+          var label = cref === $Object ? '' : cref.$name() + '::';
+          Opal.Kernel.$warn('Expected ' + entry.path + ' to define ' + label + name + " but it didn't\n");
+        }
       }
     }
   end
@@ -367,7 +389,7 @@ module ::Opal
         return nil;
       }
 
-      $raise(Opal.NameError, "constant "+cref+"::"+cref.$name()+" not defined");
+      $raise(Opal.NameError, "constant "+cref+"::"+name+" not defined");
     }
   end
 

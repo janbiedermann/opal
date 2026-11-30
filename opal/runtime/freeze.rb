@@ -73,7 +73,7 @@ module ::Opal
       // primitive carries no $$frozen flag, so name them here - without this a
       // write to one dies with a bare JS TypeError ("Cannot create property...")
       // that escapes every Ruby rescue.
-      if (obj.$$frozen || typeof obj === 'boolean' || typeof obj === 'number') {
+      if (obj.$$frozen || obj === nil || typeof obj === 'boolean' || typeof obj === 'number') {
         var $cls = typeof obj === 'number' ? (Number.isInteger(obj) ? 'Integer' : 'Float') : obj.$class();
         // CRuby names the class and renders the receiver with #inspect; when
         // that raises or answers a non-String it writes "..." instead (the

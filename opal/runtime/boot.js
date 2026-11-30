@@ -310,6 +310,12 @@
 
     if (name in cref.$$const || ("$$autoload" in cref && name in cref.$$autoload)) {
       new_const = false;
+      // CRuby's rb_const_set over an autoload placeholder drops the
+      // pending entry (variable.c autoload_delete): a direct require of
+      // the autoload file satisfies the constant and the entry is gone
+      // afterwards - autoload? answers nil, and a later autoload call
+      // registers fresh.
+      if (cref.$$autoload && name in cref.$$autoload) delete cref.$$autoload[name];
     }
 
     cref.$$const[name] = value;

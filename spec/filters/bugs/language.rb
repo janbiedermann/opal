@@ -1,11 +1,5 @@
 # NOTE: run npm run format-filters after changing this file
 opal_filter "language" do
-  # (three entries live outside spec/ruby/language: the ruby_exe fixtures under
-  # spec/ruby/core/exception/fixtures and the signal spec - keep them here as
-  # the family harvest does not reach their files)
-  fails "An Exception reaching the top level kills all threads and fibers, ensure clauses are only run for threads current fibers, not for suspended fibers with ensure on non-root fiber" # NotImplementedError: Thread creation not available (the ruby_exe fixture spawns threads)
-  fails "An Exception reaching the top level kills all threads and fibers, ensure clauses are only run for threads current fibers, not for suspended fibers with ensure on the root fiber" # NotImplementedError: Thread creation not available (the ruby_exe fixture spawns threads)
-  fails "Interrupt shows the backtrace and has a signaled exit status" # the Interrupt-at-exit report and its signaled Process::Status are not modeled
   fails "$LOAD_PATH.resolve_feature_path returns what will be loaded without actual loading, .rb file" # Opal resolves requires through Opal.modules/require_table, not a filesystem $LOAD_PATH (which boots empty; the exes carry their tree bundled)
   fails "$LOAD_PATH.resolve_feature_path returns what will be loaded without actual loading, .so file" # Opal has no dynamically loadable extensions, and its $LOAD_PATH boots empty (requires answer from Opal.modules)
   fails "A Symbol literal raises an EncodingError when an interpolated symbol has invalid bytes" # Opal Strings hold characters and force_encoding only retags, so an invalid UTF-8 byte sequence cannot be seen after retagging (byte-model gap); #dump spells the byte as \u00FF, not \xFF
@@ -39,6 +33,8 @@ opal_filter "language" do
   fails "Accessing a class variable raises a RuntimeError when a class variable is overtaken in an ancestor class" # Expected RuntimeError (/class variable @@cvar_overtaken of .+ is overtaken by .+/) but no exception was raised ("subclass" was returned)
   fails "Accessing a class variable raises a RuntimeError when accessed from the toplevel scope (not in some module or class)" # Expected RuntimeError (class variable access from toplevel) but got: NameError (uninitialized class variable @@cvar_toplevel1 in MSpecEnv)
   fails "Allowed characters allows not ASCII upcased characters at the beginning" # NameError: wrong constant name ἍBB
+  fails "An Exception reaching the top level kills all threads and fibers, ensure clauses are only run for threads current fibers, not for suspended fibers with ensure on non-root fiber" # NotImplementedError: Thread creation not available (the ruby_exe fixture spawns threads)
+  fails "An Exception reaching the top level kills all threads and fibers, ensure clauses are only run for threads current fibers, not for suspended fibers with ensure on the root fiber" # NotImplementedError: Thread creation not available (the ruby_exe fixture spawns threads)
   fails "An endless method definition with a setter name is reported as a parse error by Ripper" # NameError: uninitialized constant Ripper (the ripper library is not ported)
   fails "An endless method definition with an operator name ending in `=` is not reported as a parse error by Ripper" # NameError: uninitialized constant Ripper (the ripper library is not ported)
   fails "An ensure block inside 'do end' block does not introduce extra backtrace entries" # compiled-function naming gap: the ensure return-thrower IIFE adds a frame and the block frames render as undefined/yield1 instead of CRuby's in 'block'; the def frame also maps to the begin line, not the raise line
@@ -53,6 +49,7 @@ opal_filter "language" do
   fails "Instance variables global variable when global variable is uninitialized warns about accessing uninitialized global variable in verbose mode" # Expected warning to match: /warning: global variable `\$specs_uninitialized_global_variable' not initialized/ but got: ""
   fails "Instantiating a singleton class raises a TypeError when allocate is called" # Expected TypeError but no exception was raised (#<Object:0x90a56> was returned)
   fails "Instantiating a singleton class raises a TypeError when new is called" # Expected TypeError but no exception was raised (#<Object:0x90a74> was returned)
+  fails "Interrupt shows the backtrace and has a signaled exit status" # the Interrupt-at-exit report and its signaled Process::Status are not modeled
   fails "Keyword arguments are now separated from positional arguments when the method takes a ** parameter does not convert a positional Hash to keyword arguments" # Expected ArgumentError (wrong number of arguments (given 4, expected 3)) but no exception was raised (42 was returned)
   fails "Keyword arguments are now separated from positional arguments when the method takes a key: parameter when it's called with a positional Hash and no ** raises ArgumentError" # Expected ArgumentError (wrong number of arguments (given 4, expected 3)) but no exception was raised (42 was returned)
   fails "Keyword arguments are separated from positional arguments" # Expected [[], {}] == [[{}], {}] to be truthy but was false
