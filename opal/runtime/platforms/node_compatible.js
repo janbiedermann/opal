@@ -500,6 +500,36 @@ if (Opal.platform.name == "node") {
     // Opal corelib Arrays are real JS arrays ($$is_array marks them too),
     // so only a non-array second argument (the [cmd, argv0] rename form)
     // keeps node's raw join.
+    // CRuby's process_args_cmd: a single-string command line runs WITHOUT
+    // the shell when it carries none of these metacharacters (and its first
+    // token is not a shell reserved word). Same list as process.c's strchr
+    // test: *?{}[]<>()~&|\$;'`"# and newline, plus '=' before the first
+    // blank (an assignment preceding the command name).
+    function spawn_shell_needed(cmd) {
+      const prog = String(cmd);
+      const sh_cmds = [
+        "if", "then", "else", "elif", "fi", "case", "esac", "for", "in",
+        "do", "done", "while", "until", "function", "time", "select",
+      ];
+      let first = -1,
+        firstLen = 0;
+      for (let i = 0; i < prog.length; i++) {
+        const ch = prog[i];
+        if (ch === " " || ch === "\t") {
+          if (first >= 0 && !firstLen) firstLen = i - first;
+        } else if (first < 0) {
+          first = i;
+        }
+        if ("*?{}[]<>()~&|\\$;'`\"\n#".includes(ch)) return true;
+        if (ch === "=" && !firstLen) return true;
+      }
+      if (first >= 0) {
+        if (!firstLen) firstLen = prog.length - first;
+        if (sh_cmds.includes(prog.slice(first, first + firstLen))) return true;
+      }
+      return false;
+    }
+
     function shell_join_call(cmd, args) {
       if (!args) return [cmd, args];
       if (Array.isArray(args)) {
@@ -717,12 +747,44 @@ if (Opal.platform.name == "node") {
       if (platform.windows) opts.windowsHide = true;
       else opts.shell = "sh";
       if (wait) {
-        if (!platform.windows) {
+        if (platform.windows) {
           let [c, a] = shell_join_call(arguments[0], arguments[1]);
           arguments[0] = c;
           arguments[1] = a;
+        } else if (spawn_shell_needed(arguments[0])) {
+          let [c, a] = shell_join_call(arguments[0], arguments[1]);
+          arguments[0] = c;
+          arguments[1] = a;
+        } else {
+          // CRuby's process_args_cmd bypasses the shell for a command line
+          // with no shell metacharacter (and splits it on blanks) - so an
+          // unfindable command dies silently, without sh's "not found"
+          // landing on $stderr
+          opts.shell = false;
+          const toks = String(arguments[0]).trim().split(/[ \t]+/);
+          arguments[0] = toks[0];
+          arguments[1] = toks.slice(1).concat(arguments[1] || []);
         }
         res = child_process.spawnSync.apply(null, arguments);
+        if (!platform.windows && res.status === null && res.error) {
+          // a failed exec answers CRuby's shell-style status: 127
+          // (ENOENT) / 126 (EACCES); ENOEXEC retries through the shell,
+          // as CRuby's spawn does when the kernel refuses the binary
+          const code = res.error.code || "EINVAL";
+          if (code === "ENOEXEC") {
+            opts.shell = "sh";
+            let [c, a] = shell_join_call(arguments[0], arguments[1]);
+            res = child_process.spawnSync(c, a, opts);
+          } else {
+            return {
+              status: code === "EACCES" || code === "EPERM" ? 126 : 127,
+              pid: res.pid,
+              error: code,
+              stdout: res.stdout ? res.stdout.toString() : null,
+              stderr: res.stderr ? res.stderr.toString() : null,
+            };
+          }
+        }
         return {
           status: res.status,
           pid: res.pid,

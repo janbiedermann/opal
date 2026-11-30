@@ -689,12 +689,17 @@ module ::Opal
           if (rv !== null && rv[1] === kind) names.push(n);
         }
       };
-      var singleton = obj.$$meta || Opal.get_singleton_class(obj);
+      // A primitive (Integer/String/true/false/nil) can have no singleton
+      // class: its lists come from its own class, never a materialized meta.
+      var prim = typeof obj === 'number' || typeof obj === 'string' ||
+        obj === true || obj === false || obj === nil;
+      var singleton = obj.$$meta || (prim ? obj.$$class : Opal.get_singleton_class(obj));
       if (Opal.truthy(#{all})) {
         var mods = singleton.$ancestors();
         for (var m = 0; m < mods.length; m++) collect(mods[m]);
       } else {
         collect(singleton);
+        if (prim) return names;
         // CRuby (probed 4.0.9): a class object's all=false list walks the
         // whole singleton superclass chain - a superclass' singleton marks
         // show on the subclass (ReflectSpecs' ds_pri pins it) - and ends on
@@ -860,6 +865,49 @@ module ::Opal
         recv['$respond_to?']('respond_to_missing?', true);
       if (!has_hook) return false;
       return !!recv['$respond_to_missing?'](name, false);
+    }
+  end
+
+  # The Kernel#__dir__ target (CRuby's f_current_dirname with
+  # rb_current_realfilepath): the dirname of the file the calling code was
+  # compiled from, expanded to a real path. An eval frame has no real file:
+  # "(eval)" and the implicit "(eval at FILE:LINE)" marker answer nil, and
+  # a caller-given filename (eval "...", nil, "foo.rb") stays as written,
+  # dirname and all. A loaded file takes its realpath - and since a
+  # requirable name has no extension, the .rb is put back for the probe.
+  def self.dir_of_file(path, loaded = true)
+    return nil if path == "(eval)"
+    return nil if path.start_with?("(eval ") && path.end_with?(")")
+
+    unless loaded
+      return ::File.dirname(path)
+    end
+
+    real =
+      begin
+        ::File.realpath(path)
+      rescue ::SystemCallError
+        begin
+          # (the JS concatenation, not "…#{}…" : this file boots before
+          # runtime/string defines Opal.dstr, so the helper line here would
+          # capture an undefined $dstr for the whole process)
+          ::File.realpath(`String(#{path}) + ".rb"`)
+        rescue ::SystemCallError
+          ::File.expand_path(path)
+        end
+      end
+    ::File.dirname(real)
+  end
+
+  # The allocator CRuby's clone/dup use (rb_obj_alloc): the receiver's class
+  # own internal factory, never a user-level `def self.allocate`. A
+  # module-ish object takes Module's factory, which builds the JavaScript
+  # constructor that carries its method prototype; Class#clone/#dup have
+  # their own paths for class objects.
+  def self.internal_copy_allocate(obj)
+    %x{
+      var body = obj.$$is_a_module ? Opal.Module['$allocate'] : Opal.Class.$$prototype['$allocate'];
+      return body.call(obj.$$class);
     }
   end
 

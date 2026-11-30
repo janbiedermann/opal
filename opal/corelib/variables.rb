@@ -316,18 +316,37 @@
 # the cache by the normalized name, which is what the deleted path stands
 # for once the leading "/" and the extension are dropped; the list holds
 # that same normalized name, so an absolute path deletes both.
-def $LOADED_FEATURES.delete(item)
-  out = super
-  %x{
-    var name = Opal.normalize(String(item));
-    delete Opal.require_table[name];
-    if (name !== String(item)) {
-      for (var i = self.length - 1; i >= 0; i--) {
-        if (self[i] === name) self.splice(i, 1);
+%x{
+  // the entries dropped from the list also lose their require_table mark
+  // ($LOADED_FEATURES.delete and #replace both run this)
+  Opal.loaded_features_dropped = function (paths) {
+    for (const item of paths) {
+      var name = Opal.normalize(String(item));
+      delete Opal.require_table[name];
+      if (name !== String(item)) {
+        for (var i = Opal.loaded_features.length - 1; i >= 0; i--) {
+          if (Opal.loaded_features[i] === name) Opal.loaded_features.splice(i, 1);
+        }
       }
     }
-  }
+  };
+}
+def $LOADED_FEATURES.delete(item)
+  out = super
+  %x{ Opal.loaded_features_dropped([item]); }
   out
+end
+# #replace is the other hand mspec uses to rewind the list (the autoload
+# "satisfied by require" specs): the features the replace removed lose their
+# require_table entry too, so a later require of one re-runs the file.
+def $LOADED_FEATURES.replace(other)
+  %x{
+    var kept = new Set(other);
+    var removed = Opal.loaded_features.filter(function (f) { return !kept.has(f); });
+    Opal.loaded_features_dropped(removed);
+  }
+  super
+  self
 end
 # $:, $LOAD_PATH and $-I name one array (CRuby's load_path feature); the
 # variables themselves are read-only, the array is mutable.
