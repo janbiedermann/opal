@@ -2209,6 +2209,41 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   a fixture that dumps the plain strings builds fine and only blows up later in
   `s.version.prerelease?`. `SafeMarshal` reads both classes, so dump the real
   ones in specs.
+- Marshal's String encoding ivar (the encoding family close): CRuby's
+  w_encoding prefixes any String whose tag is neither ASCII-8BIT nor dummy
+  with TYPE_IVAR ('I') and merges one synthetic ivar into the ivar section
+  under ONE count, first: symbol `E` answering `F` (US-ASCII) or `T`
+  (UTF-8), or symbol `encoding` answering a `"NAME"` String - the body's
+  own TYPE_STRING byte is written by w_encoding, not by write_string - and
+  the `E`/`encoding` symbols ride the symlink table (`;\x00` on repeats).
+  The reader maps them to `force_encoding` (never an ivar, never a box) and
+  must apply them ONLY to Strings: Regexp streams also carry the ivar
+  (`IC:*\x06Regexp/\x00\x00\x06:\x06EF`) and stay filtered.
+  `Marshal.dump(obj, port_or_limit, line_length)`: an Integer 2nd arg is the
+  depth limit (raise 'exceed depth limit', nil/negative never binds; the
+  depth counts nested `write` calls and must decrement on siblings, so the
+  guard wraps write_entry in begin/ensure), and a non-IO port answers the
+  GetWriteIO TypeError 'instance of IO needed'. Float dump bodies are the
+  shortest round-trip form, JavaScript's own `String(f)` (1e-5,
+  98743561239011; `-0.0` needs '-0' - JS String drops the sign); whole-valued
+  Floats are Integer primitives and still dump as 'l+ bignum' (the pair-pin
+  filter class), and CRuby's `StringSubclass.new` is ASCII-8BIT tagged
+  (String.new is empty+BINARY), so its plain `C:` dump expectation is the
+  String.new-tag model gap.
+- The 'locale' encoding trio: seed `Encoding.aliases` with
+  `{'locale' => locale_charmap}`, `name_list` answers 'locale', and
+  `Encoding.find` case-folds the special names external/filesystem/locale/
+  internal; CRuby also keeps the alias name on the encoding it names
+  (#names), and the aliases getter runs during corelib boot (register
+  seeds it) - `opal/runtime/string.rb` pre-seeds `Opal.encodings["UTF-8"]`
+  with a bare `{name, names}` POJO, so the names-join must skip objects
+  without `$$class`. Alias encodings are ONE registration
+  (`register 'IBM775', aliases: ['CP775']` - one class, both constants,
+  names canonical-first), never a second class beside the original.
+- CRuby's Integer#to_s (every base) and the whole-valued tail of
+  Number#to_s answer US-ASCII tagged Strings: stamp `Opal.str(s, US_ASCII)`
+  guarded by `Opal.Encoding && ...`, since these bodies run before the
+  Encoding class lands at boot.
 - An empty `**kwargs` forwarded to a method with an optional *positional*
   arrives as that positional (an object, not nothing): `Zlib::GzipWriter.wrap`
   forwarding to `new(io, level = ...)` handed it the empty Hash, which then
