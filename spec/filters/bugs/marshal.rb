@@ -1,6 +1,5 @@
 # NOTE: run npm run format-filters after changing this file
 opal_filter "Marshal" do
-  fails "Marshal.dump ignores the recursion limit if the limit is negative" # ArgumentError: wrong number of arguments (given 2, expected 1)
   fails "Marshal.dump raises a TypeError if dumping a Mutex instance" # Expected TypeError but no exception was raised ( "\x04\bo: Mutex\x06:\f@lockedF" was returned)
   fails "Marshal.dump when passed a StringIO should raise an error" # Expected TypeError but got: Exception
   fails "Marshal.dump with Float represents a Float much greater than 1 with a very small fractional part" # Expected "\x04\bl+\b#\xCD\xBE\x1C\xBA\x00" == "\u0004\bf\u0011799346183459" to be truthy but was false
