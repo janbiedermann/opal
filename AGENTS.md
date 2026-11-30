@@ -1524,6 +1524,14 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   platform/node/{linux,macos,freebsd} files all load everywhere). Lines whose
   comment quotes a `C:/...` path are Windows failures: keep them when the Linux
   harvest shows them passing (12 of the File family's 33 were exactly that).
+- `tasks/format-filters.mjs` REBUILDS each filter file: only lines matching
+  `/^ {2}fails/` survive (plus the group headers) - a re-appended filter line
+  without its two-space indent, a bare comment line, or a line after the
+  block's `end` is silently dropped. A full-run leg, not an inverted one, is
+  the stale-filter verdict: an inverted run selects only the filtered
+  examples, and shuffle-sensitive names (autoload order clusters, "No
+  behavior expectation was found" residue names) pass there yet still fail
+  in the matrix order (5 of 17 sweep candidates did).
 - `Regexp#===` records `$~`/`$1` (match or nil; a non-string without to_str
   clears $~ too): `case arch when /re/` bodies read `$1`, and
   `stdlib/rubygems/platform.rb` boots on exactly that - a non-recording
