@@ -163,7 +163,15 @@ module ::Opal
       raise(::ArgumentError, 'no cmd given') if !arg || arg.is_a?(::Hash)
       cmdname = `$coerce_to_or_raise(arg, Opal.String, "to_str")`
     end
-    raise Errno::ENOENT if cmdname.empty?
+    if cmdname.empty?
+      if `js_opts.no_raise === true`
+        # system("") answers nil with a 127 in $?, not the ENOENT spawn("")
+        # raises (CRuby's doRaise split in rb_spawner).
+        `Opal.gvar_set_child_status(#{::Process::Status.new(`{ status: 127, flags: 4 }`, nil)})`
+        return [cmdname, `{ status: 127, error: null, stdout: '', stderr: '' }`]
+      end
+      raise Errno::ENOENT
+    end
 
     raise(::ArgumentError, 'no command given') unless cmdname
     raise(::ArgumentError, 'cmd contains null byte') if `cmdname.includes("\x00")`
@@ -225,6 +233,11 @@ module ::Opal
           # Errno synchronously, naming the bare path like CRuby does.
           bad = `$platform.precheck_chdir && $platform.precheck_chdir(#{arg}.toString())`
           if `bad != null`
+            if `js_opts.no_raise === true`
+              # system answers nil for a chdir failure too (127 in $?)
+              `Opal.gvar_set_child_status(#{::Process::Status.new(`{ status: 127, flags: 4 }`, nil)})`
+              return [cmdname, `{ status: 127, error: null, stdout: '', stderr: '' }`]
+            end
             klass = (Errno.const_get(`bad[0]`) rescue Errno::ENOENT)
             raise(klass, `bad[1]`)
           end
@@ -369,6 +382,13 @@ module ::Opal
         # spawn leaves the reaped child's 127 in $?; exec leaves $? alone
         unless `js_opts.exec === true`
           `Opal.gvar_set_child_status(#{::Process::Status.new(`{ status: 127, flags: 4 }`, nil)})`
+        end
+        # Kernel#system (the seam's no_raise caller) answers nil with that
+        # 127 status instead of raising: hand back the failed status and
+        # skip the spawn (CRuby never runs the shell for a prechecked miss,
+        # which is why system writes nothing to stderr).
+        if `js_opts.no_raise === true`
+          return [cmdname, `{ status: 127, error: null, stdout: '', stderr: '' }`]
         end
         errcode = `bad[0]`
         klass = (Errno.const_get(errcode) rescue Errno::ENOENT)

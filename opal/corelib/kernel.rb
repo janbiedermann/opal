@@ -1175,14 +1175,21 @@ module ::Kernel
   # syscall - not supported
 
   if `$platform.process_spawn`
-    def system(*argv, exception: false)
+    def system(*argv, exception: false, **rest)
       # Creates a new child process by doing one of the following in that process:
       #   Passing string command_line to the shell.
       #   Invoking the executable at exe_path.
       ::Opal.check_spawn_bool_opt('exception', exception)
+      # every other keyword is a spawn option: hand the options Hash back to
+      # the seam as the trailing positional argument it pops (exception:
+      # alone was consumed by this signature, as in CRuby).
+      argv.push(rest) unless rest.empty?
       cmdname, out = ::Opal.process_spawn_opts_and_execute(
         argv,
-        `{ stdio: [#{$stdin.fileno}, #{$stdout.fileno}, #{$stderr.fileno}], wait: true }`
+        # wait: the spawn is synchronous; no_raise: CRuby's system answers
+        # nil (+ a 127 in $?) for every pre-exec failure instead of the
+        # Errno::ENOENT-style raise spawn/backticks/popen answer.
+        `{ stdio: [#{$stdin.fileno}, #{$stdout.fileno}, #{$stderr.fileno}], wait: true, no_raise: true }`
       )
       status = `out.status > 128 ? out.status - 128 : out.status`
       pid = `out.pid == null ? nil : out.pid`
