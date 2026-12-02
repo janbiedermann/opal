@@ -753,6 +753,24 @@
     if (Opal.uncaught_exception_listener) {
       return Opal.uncaught_exception_listener(error);
     }
+    // An uncaught SignalException: CRuby runs the at_exit blocks and then
+    // dies by the signal itself (the wait status is 128+signo, not exit 1).
+    // The bare SignalException class also suppresses the report; Interrupt
+    // and other subclasses still print it. The signal number and its bare
+    // name ride for run_end_procs_and_exit's tail.
+    if (Opal.SignalException && error instanceof Opal.SignalException && error.signo) {
+      var bare = null,
+        list = Opal.platform.process_sig_list;
+      if (list) {
+        // the bare name for the OS kill: the list's first entry with that
+        // number, like the Ruby-level Hash#key
+        for (const ent of list) if (ent[1] === error.signo) { bare = ent[0]; break; }
+      }
+      if (bare) {
+        Opal.signal_death = bare;
+        if (error.$$class === Opal.SignalException) Opal.signal_death_quiet = true;
+      }
+    }
     // An uncaught exception: CRuby runs the at_exit blocks first (with $!
     // set to the exception) and prints the report after them, status 1.
     // The CLI's trailing Kernel#exit reaches the walk again after this one;

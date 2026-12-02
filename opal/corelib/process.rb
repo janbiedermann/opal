@@ -44,9 +44,10 @@ module ::Process
   @__clocks__ = []
 
   class << self
-    def __register_clock__(name, func)
-      const_set name, @__clocks__.size
-      @__clocks__ << func
+    def __register_clock__(name, func, id = @__clocks__.size)
+      # ids follow the Linux clock_gettime(2) numbering when given
+      const_set name, id
+      @__clocks__[id] = func
     end
 
     # _fork - not supported, An internal API for fork. Do not call this method directly. But specs test it anyway ...
@@ -59,8 +60,10 @@ module ::Process
     end
 
     def argv0
-      # Returns the name of the script being executed.
-      `$platform.argv[0]`.freeze if `$platform.argv[0]`
+      # Returns the path given for the main script - the same string as $0,
+      # which the runners stamp from the program's argv/OPAL_PROGRAM_NAME
+      # and hand out frozen (so the same object answers every call).
+      $0
     end
 
     %x{
@@ -69,10 +72,12 @@ module ::Process
           case 'float_second':      return  (ms / 1000);         // number of seconds as a float (default)
           case 'float_millisecond': return  (ms / 1);            // number of milliseconds as a float
           case 'float_microsecond': return  (ms * 1000);         // number of microseconds as a float
-          case 'second':            return ((ms / 1000)    | 0); // number of seconds as an integer
-          case 'millisecond':       return ((ms / 1)       | 0); // number of milliseconds as an integer
-          case 'microsecond':       return ((ms * 1000)    | 0); // number of microseconds as an integer
-          case 'nanosecond':        return ((ms * 1000000) | 0); // number of nanoseconds as an integer
+          // (Math.trunc, not |0: the realtime clock's ms count passes 2^31,
+          // and its nanoseconds pass 2^53 - the bitmask read garbage)
+          case 'second':            return  Math.trunc(ms / 1000);    // number of seconds as an integer
+          case 'millisecond':       return  Math.trunc(ms / 1);       // number of milliseconds as an integer
+          case 'microsecond':       return  Math.trunc(ms * 1000);    // number of microseconds as an integer
+          case 'nanosecond':        return  Math.trunc(ms * 1000000); // number of nanoseconds as an integer
           default: #{::Kernel.raise ::ArgumentError, "unexpected unit: #{`unit`}"}
         }
       }
@@ -80,11 +85,22 @@ module ::Process
 
     def clock_getres(clock_id, unit = :float_second)
       # Returns a clock resolution as determined by POSIX function clock_getres():
+      # the documented symbolic base clocks answer their own granularity;
+      # the registered numeric ids all run on nanosecond-grade sources.
       ms = case clock_id
-           when :CLOCK_REALTIME then 1
-           when :CLOCK_MONOTONIC then 1
+           when :GETTIMEOFDAY_BASED_CLOCK_REALTIME,
+                :GETRUSAGE_BASED_CLOCK_PROCESS_CPUTIME_ID,
+                :GETTIMEOFDAY_BASED_CLOCK_MONOTONIC then 0.001 # 1 microsecond
+           when :TIME_BASED_CLOCK_REALTIME,
+                :TIME_BASED_CLOCK_MONOTONIC then 1000 # 1 second
            else
-             raise ::Errno::EINVAL, 'unknown clock_id'
+             id = if clock_id.is_a?(::Symbol)
+                    const_get(clock_id) rescue nil
+                  else
+                    clock_id
+                  end
+             raise ::Errno::EINVAL, 'unknown clock_id' unless id && @__clocks__[id]
+             0.000001 # 1 nanosecond
            end
       `clock_unit_ms(unit, ms)`
     end
@@ -160,34 +176,35 @@ module ::Process
       alias euid= __not_implemented__
     end
 
-    if `$platform.process_exec`
+    if `$platform.process_spawn`
       def exec(*args)
-        # Replaces the current process by doing one of the following:
-        env = {}
-        env = argv.shift if argv.first.is_a? ::Hash
-        env = ::ENV.to_h.merge!(env)
-        js_env = `{}`
-        env.each { |k, v| `js_env[k] = v.toString()` }
-        `delete js_env["SHELL"]`
-        js_opts = `{ stdio: 'pipe', env: js_env }`
-
-        cmdname = argv.shift
-        if Array === cmdname
-          `js_opts.argv0 = #{cmdname[1]}`
-          cmdname = cmdname[0]
+        # CRuby replaces this process image with the command. We run the
+        # command on this process's own stdio, then exit with its status:
+        # the difference from exit is that no at_exit block runs, exactly
+        # what exit!-style $platform.exit gives. A failed exec raises the
+        # Errno with the bare subject and leaves $? untouched (CRuby's
+        # answer, unlike spawn's 127).
+        `Opal.io_flush_at_queue_tail()` # CRuby flushes the stdio buffers on exec
+        cmdname, out = ::Opal.process_spawn_opts_and_execute(
+          args,
+          `{ stdio: [#{$stdin.fileno}, #{$stdout.fileno}, #{$stderr.fileno}], wait: true, exec: true }`
+        )
+        errcode = `out.error && (typeof out.error === 'string' ? out.error : String(out.error.code || 'EINVAL'))`
+        if `!!errcode`
+          klass = (Errno.const_get(errcode) rescue Errno::ENOENT)
+          raise(klass, `out.exec_subject || cmdname.toString()`)
         end
-
-        opts = argv.shift
-
-        if opts.is_a?(::Hash)
-          `js_opts.cwd = #{opts[:chdir]}` if opts.key?(:chdir)
-          so = opts[:out]
-          se = opts[:err]
+        st = `out.status`
+        if st.nil?
+          # signal death: the wait status CRuby would carry
+          sig = `out.signal`
+          if `sig != null`
+            st = 128 + (::Signal.list[`String(out.signal).replace(/^SIG/, '')`] || 9)
+          else
+            st = 1
+          end
         end
-
-        `js_opts.shell = true` unless ::File.absolute_path?(cmdname)
-
-        `$platform.process_exec(#{cmdname}, #{argv}, js_opts)`
+        `$platform.exit(#{st})`
       end
     else
       alias exec __not_implemented__
@@ -246,7 +263,7 @@ module ::Process
       def getpgid(pid)
         # Returns the process group ID for the given process ID pid
         pid = `$coerce_to_or_raise(pid, Opal.Integer, "to_int")`
-        `$platform.getpgid(pid)`
+        Integer(`$platform.getpgid(pid)`)
       end
 
       def getpgrp
@@ -263,29 +280,52 @@ module ::Process
         # Returns the scheduling priority for specified process, process group, or user.
         kind = `$coerce_to_or_raise(kind, Opal.Integer, "to_int")`
         id = `$coerce_to_or_raise(id, Opal.Integer, "to_int")`
-        `$platform.getpriority(kind, id)`
+        Integer(`$platform.getpriority(kind, id)`)
       end
     else
       alias getpriority __not_implemented__
     end
 
+    %x{
+      // (an Opal x-string temp read of a JS null compiles to `v ??= nil`
+      // first, so the null check has to stay inside the JavaScript)
+      function $rlimit_or_inf(v, inf) { return v == null ? inf : v; }
+    }
+
+    def rlimit_resource(resource)
+      # CRuby's rlimit id argument: an Integer, a String/Symbol name (the
+      # RLIMIT_ prefix is implicit), or an object going through #to_str
+      # first and #to_int only when that misses.
+      return resource if resource.is_a?(::Integer)
+      name = nil
+      %x{
+        if (resource.$$is_string) {
+          name = resource;
+        } else {
+          var s = $coerce_to_or_nil(resource, Opal.String, 'to_str');
+          if (s != null && s !== nil) name = s;
+        }
+      }
+      unless name
+        return `$coerce_to_or_raise(resource, Opal.Integer, "to_int")`
+      end
+      id = `Opal.Process["RLIMIT_" + name.toString()]`
+      raise(::ArgumentError, "invalid resource name: #{name}") if `id === undefined`
+      id
+    end
+
     if `$platform.getrlimit`
       def getrlimit(resource)
         # Returns a 2-element array of the current (soft) limit and
-        # maximum (hard) limit for the given resource.
-        rsrc = if resource.is_a?(::Integer)
-                 resource
-               elsif resource.is_a?(::String) || resource.is_a?(::Symbol)
-                 resource = resource.to_s
-                 `$platform["RLIMIT_" + resource.toString()]`
-               else
-                 `$coerce_to_or_nil(resource, Opal.String, "to_str")` || `$coerce_to_or_raise(resource, Opal.Integer, "to_int")`
-               end
-        raise(::ArgumentError, 'unknown resource') unless rsrc
+        # maximum (hard) limit for the given resource. CRuby's message
+        # for an unknown name is 'invalid resource name: NAME'.
+        rsrc = rlimit_resource(resource)
         result = `$platform.getrlimit(rsrc)`
-        # TODO: remove the Number() below when BigInt support has been merged
-        # The Number() causes rounding errors
-        [`Number(result.cur)`, `Number(result.max)`]
+        raise(::Errno::EINVAL, 'invalid resource') if `result == null`
+        inf = (1 << 64) - 1
+        # the seam answers null for "unlimited"; RLIM_INFINITY as a Ruby
+        # Integer (the JS number would round to 2**64)
+        [`$rlimit_or_inf(result.cur, inf)`, `$rlimit_or_inf(result.max, inf)`]
       end
     else
       alias getrlimit __not_implemented__
@@ -380,19 +420,46 @@ module ::Process
         count = 0
         ids.each do |pd|
           if pd == own_pid
-            raise(::SignalException, 'TERM') if signame == 'TERM'
-            raise(::Interrupt) if signame == 'INT'
-            next if signame == 'EXIT'
+            # CRuby runs a registered Signal.trap handler synchronously at
+            # the kill call - the handler's #caller shows this frame.
+            handler = `$platform.process_trap_get ? $platform.process_trap_get(#{signame}.toString()) : null`
+            if `handler != null && handler !== nil`
+              handler.call(signame)
+              count += 1
+              next
+            end
+            # trap(sig, :IGNORE) installs SIG_IGN: the signal is dropped.
+            # trap(sig, :DEFAULT) restores SIG_DFL, which rb_f_kill's self
+            # branch hands straight to the OS.
+            disp = `$platform.process_trap_disposition ? $platform.process_trap_disposition(#{signame}.toString()) : null`
+            if `disp === 'ignore'`
+              count += 1
+              next
+            elsif `disp !== 'default'`
+              # No Ruby-level trap: CRuby's own startup handler decides
+              # (Init_signal). It installs its raising handler for INT/HUP/
+              # QUIT/TERM/ALRM/USR1/USR2 - Interrupt for SIGINT, SignalException
+              # for the others - treats SIGPIPE/SIGSYS as no-ops, never raises
+              # for SIGCHLD, and leaves the rest at SIG_DFL for the OS.
+              case signame
+              when 'INT'
+                raise(::Interrupt)
+              when 'HUP', 'QUIT', 'TERM', 'ALRM', 'USR1', 'USR2'
+                raise(::SignalException, signame)
+              when 'PIPE', 'SYS', 'CHLD', 'CLD', 'CONT', 'WINCH', 'EXIT'
+                count += 1
+                next
+              end
+            end
+            raise(::Errno::ESRCH) if `$platform.kill(pd, #{signame}.toString()) === 'ESRCH'`
+            count += 1
+            next
           end
           # ESRCH must reach the caller: ruby/spec uses kill(0, pid) as the
           # "process is gone" probe after waiting for it
           raise(::Errno::ESRCH) if `$platform.kill(pd, #{signame}.toString()) === 'ESRCH'`
           count += 1
         end
-        # emulation for other specs to pass
-        ps = Process::Status.new(`{ status: 0, flags: 4 }`, ids[ids.size - 1])
-        `ps.signaled = true`
-        `Opal.gvar_set_child_status(ps)`
         count
       end
     else
@@ -488,18 +555,11 @@ module ::Process
       def setrlimit(resource, cur, max = nil)
         # Sets limits for the current process for the given resource
         # to cur_limit (soft limit) and max_limit (hard limit); returns nil.
-        rsrc = if resource.is_a?(::Integer)
-                 resource
-               elsif resource.is_a?(::String) || resource.is_a?(::Symbol)
-                 resource = resource.to_s
-                 `$platform["RLIMIT_" + resource.toString()]`
-               else
-                 `$coerce_to_or_nil(resource, Opal.String, "to_str")` || `$coerce_to_or_raise(resource, Opal.Integer, "to_int")`
-               end
-        raise(::ArgumentError, 'unknown resource') unless rsrc
+        rsrc = rlimit_resource(resource)
         cur = `$coerce_to_or_raise(cur, Opal.Integer, "to_int")`
-        max = max ? `$coerce_to_or_raise(max, Opal.Integer, "to_int")` : cur
-        `$platform.setrlimit(rsrc, BigInt(cur), BigInt(max))`
+        max = max.nil? ? cur : `$coerce_to_or_raise(max, Opal.Integer, "to_int")`
+        res = `$platform.setrlimit(rsrc, cur, max)`
+        raise(::Errno::EINVAL, 'invalid resource') if `res === false`
         nil
       end
     else
@@ -632,6 +692,19 @@ module ::Process
     end
   end
 
-  __register_clock__(:CLOCK_REALTIME, `$platform.clock_realtime`)
-  __register_clock__(:CLOCK_MONOTONIC, `$platform.clock_monotonic`) if `$platform.clock_monotonic`
+  # The Linux clock_gettime(2) ids; the coarse/raw/boottime variants ride
+  # the same node sources (performance.now / Date.now), and the CPU clocks
+  # exist only where the platform reports process CPU time.
+  __register_clock__(:CLOCK_REALTIME, `$platform.clock_realtime`, 0)
+  __register_clock__(:CLOCK_REALTIME_COARSE, `$platform.clock_realtime`, 5)
+  if `$platform.clock_monotonic`
+    __register_clock__(:CLOCK_MONOTONIC, `$platform.clock_monotonic`, 1)
+    __register_clock__(:CLOCK_MONOTONIC_RAW, `$platform.clock_monotonic`, 4)
+    __register_clock__(:CLOCK_MONOTONIC_COARSE, `$platform.clock_monotonic`, 6)
+    __register_clock__(:CLOCK_BOOTTIME, `$platform.clock_monotonic`, 7)
+  end
+  if `$platform.clock_cputime`
+    __register_clock__(:CLOCK_PROCESS_CPUTIME_ID, `$platform.clock_cputime`, 2)
+    __register_clock__(:CLOCK_THREAD_CPUTIME_ID, `$platform.clock_cputime`, 3)
+  end
 end

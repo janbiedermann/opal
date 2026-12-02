@@ -996,6 +996,23 @@ class ::IO
         self.opened = 'read';
         self.closed = 'write';
       }
+      // (a mode-less IO.new(fd) takes the descriptor's real access mode,
+      // as CRuby's io_setup does after F_GETFL: an fd inherited from a
+      // spawn fd mapping or a dup serves the direction it was opened in.
+      // node has no fcntl; /proc/self/fdinfo answers the same mode.)
+      if (is_nil(arg_mode) && flags === 0 && typeof $platform.fd_flags === 'function') {
+        const have = $platform.fd_flags(fd);
+        if (have != null) {
+          const acc = have & 3; // O_RDONLY 0, O_WRONLY 1, O_RDWR 2
+          if (acc === 1) {
+            self.opened = 'write';
+            self.closed = 'read';
+          } else if (acc === 2) {
+            self.opened = 'duplex';
+            self.closed = nil;
+          }
+        }
+      }
       self.flags = flags; // need to store flags for #reopen
 
       // (node has no fcntl(2); /proc/self/fdinfo answers the access mode of
@@ -1191,10 +1208,12 @@ class ::IO
       // (CRuby's io_close flushes the userspace buffer before the fd goes:
       // a closed pipe reading end answers EPIPE here, as its write(2) does)
       close_finalize(self);
+      if (Opal.io_keep_on_exec) Opal.io_keep_on_exec.delete(self.fd);
       let status = (self.fd && truthy(self.autoclose)) ? $platform.io_close(self.fd) : nil;
-      if (status !== nil && status !== undefined) {
-        // must have been a #popen
-        Opal.gvar_set_child_status(#{::Process::Status}.$new({ status: status, flags: 4 }, self.pid ?? nil));
+      if (status !== null && status !== nil && status !== undefined) {
+        // must have been a #popen: the seam answers a Status-shaped object
+        // (exit code + EXITED flag, or signal + SIGNALED)
+        Opal.gvar_set_child_status(#{::Process::Status}.$new(status, self.pid ?? nil));
       }
       self.closed = 'both';
       self.pid = nil;
@@ -1203,8 +1222,16 @@ class ::IO
   end
 
   def close_on_exec=(bool)
-    # Sets a close-on-exec flag.
+    # Sets a close-on-exec flag. Opal's fds all carry CLOEXEC at the OS
+    # level (node's default), so the spawn side reads this registry to
+    # decide what close_others: false must carry into the child.
     raise ::IOError if closed?
+    keep = !bool
+    %x{
+      Opal.io_keep_on_exec ||= new Set();
+      if (#{keep}) Opal.io_keep_on_exec.add(self.fd);
+      else Opal.io_keep_on_exec.delete(self.fd);
+    }
     @close_on_exec = !!bool
   end
 
@@ -2927,10 +2954,14 @@ require 'corelib/file/constants'
 
 # ($stdin/$stdout/$stderr's assignment guards are accessors in corelib/variables.rb,
 # which boots before this file's ::STDIN/::STDOUT/::STDERR writes below.)
-
-::STDIN = $stdin = ::IO.new(0, 'r', path: '<STDIN>').set_encoding(nil, nil)
-::STDOUT = $stdout = ::IO.new(1, 'w', path: '<STDOUT>').set_encoding(nil, nil)
-::STDERR = $stderr = ::IO.new(2, 'w', path: '<STDERR>').set_encoding(nil, nil)
+# (CRuby's predefined streams wrap the descriptors without a mode check -
+# rb_get_stdstdio never consults F_GETFL for an explicit mode. Mode-less
+# IO.new takes the descriptor's real access mode, which is also what lets
+# a spawn :err => :close child boot at all: its fd 2 refuses writes, and
+# an explicit 'w' would abort boot with EINVAL, as it does in CRuby.)
+::STDIN = $stdin = ::IO.new(0, path: '<STDIN>').set_encoding(nil, nil)
+::STDOUT = $stdout = ::IO.new(1, path: '<STDOUT>').set_encoding(nil, nil)
+::STDERR = $stderr = ::IO.new(2, path: '<STDERR>').set_encoding(nil, nil)
 
 # The default output of print/puts without an explicit IO, and of IO.copy_stream.
 $> = $stdout

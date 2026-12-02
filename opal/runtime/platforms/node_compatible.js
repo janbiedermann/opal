@@ -157,6 +157,12 @@ if (Opal.platform.name == "node") {
       platform.RLIMIT_NOFILE = 7;
       platform.RLIMIT_MEMLOCK = 8;
       platform.RLIMIT_AS = 9;
+      platform.RLIMIT_LOCKS = 10;
+      platform.RLIMIT_SIGPENDING = 11;
+      platform.RLIMIT_MSGQUEUE = 12;
+      platform.RLIMIT_NICE = 13;
+      platform.RLIMIT_RTPRIO = 14;
+      platform.RLIMIT_RTTIME = 15;
     }
 
     // Syscalls
@@ -177,7 +183,194 @@ if (Opal.platform.name == "node") {
     platform.getgroups = typeof process.getgroups === "function" ? process.getgroups : () => [];
     platform.getpid = () => process.pid;
     platform.getppid = () => process.ppid;
-    platform.getpriority = (_kind, pid) => os.getPriority(pid);
+    // process.c's posix_sh_cmds table: a single-string command reaches
+    // /bin/sh unless it holds a shell metacharacter AND its first word is
+    // none of these POSIX builtins/reserved words. Only the direct-exec form
+    // gets CRuby's executability check, so a builtin word (spawn("exit 0"))
+    // answers "no problem" here - the shell runs it.
+    const POSIX_SH_CMDS = new Set(["!", ".", ":", "break", "case", "continue",
+      "do", "done", "elif", "else", "esac", "eval", "exec", "exit", "export",
+      "fi", "for", "if", "in", "readonly", "return", "set", "shift", "then",
+      "times", "trap", "unset", "until", "while"]);
+    // CRuby checks the command's executability before the spawn returns
+    // (when the command line reaches exec directly, not through shell
+    // metacharacters): a missing file answers ENOENT, an unexecutable one
+    // EACCES, both naming the bare subject. Answers null when the command
+    // can exec, [code, subject] when it cannot.
+    platform.precheck_exec = (cmd, pathOverride) => {
+      if (POSIX_SH_CMDS.has(cmd)) return null;
+      const check = (p) => {
+        let st;
+        try {
+          st = fs.statSync(p);
+        } catch (e) {
+          return e.code === "ENOENT" ? ["ENOENT", cmd] : ["EACCES", cmd];
+        }
+        if (st.isDirectory()) return ["EACCES", cmd]; // the shell's EACCES too
+        try {
+          fs.accessSync(p, fs.constants.X_OK);
+        } catch {
+          return ["EACCES", cmd];
+        }
+        return null;
+      };
+      if (cmd.includes("/")) return check(cmd);
+      const search = (pathOverride != null ? pathOverride : process.env.PATH) || "";
+      let enoent = false;
+      for (const dir of search.split(path.delimiter)) {
+        if (!dir) continue;
+        const r = check(path.join(dir, cmd));
+        if (r === null) return null;
+        if (r[0] === "ENOENT") enoent = true;
+      }
+      return enoent ? ["ENOENT", cmd] : ["EACCES", cmd];
+    };
+    // CRuby's spawn child fails chdir before exec: a missing directory
+    // answers ENOENT, a non-directory ENOTDIR, both naming the bare path.
+    platform.precheck_chdir = (dir) => {
+      let st;
+      try {
+        st = fs.statSync(dir);
+      } catch (e) {
+        return [e.code === "ENOTDIR" ? "ENOTDIR" : "ENOENT", dir];
+      }
+      return st.isDirectory() ? null : ["ENOTDIR", dir];
+    };
+    // Process.getpgid: node has no getpgid(2); /proc/<pid>/stat answers the
+    // same field POSIX does. "0" means this process, and a dead pid answers
+    // ESRCH like the syscall. The comm field can hold spaces and parens, so
+    // the numeric tail is read after the last ")".
+    platform.getpgid = (pid) => {
+      const target = pid === 0 ? process.pid : pid;
+      let stat;
+      try {
+        stat = fs.readFileSync("/proc/" + target + "/stat", "utf8");
+      } catch (e) {
+        if (e.code === "ENOENT") Opal.Kernel.$raise(Opal.Errno.ESRCH.$new());
+        return null;
+      }
+      const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      const pgid = parseInt(rest[2], 10);
+      return Number.isNaN(pgid) ? null : pgid;
+    };
+    // Process.getrlimit: /proc/self/limits carries the same table the
+    // syscall reads; "unlimited" answers null and the corelib substitutes
+    // RLIM_INFINITY.
+    platform.getrlimit = (resource) => {
+      const RLIMIT_NAMES = [
+        "cpu time",
+        "file size",
+        "data size",
+        "stack size",
+        "core file size",
+        "resident set",
+        "processes",
+        "open files",
+        "locked memory",
+        "address space",
+        "file locks",
+        "pending signals",
+        "msgqueue size",
+        "nice priority",
+        "realtime priority",
+        "realtime timeout",
+      ];
+      const name = RLIMIT_NAMES[resource];
+      if (name === undefined) return null;
+      let table;
+      try {
+        table = fs.readFileSync("/proc/self/limits", "utf8");
+      } catch (e) {
+        return null;
+      }
+      // the label holds single spaces and the columns are padded: the two
+      // value fields are the first numeric/"unlimited" word run, the units
+      // word follows them (and "Max nice priority" has no units word)
+      const isValue = (w) => w === "unlimited" || /^\d+$/.test(w);
+      for (const line of table.split("\n")) {
+        const fields = line.trim().split(/\s+/);
+        if (fields[0] !== "Max" || fields.length < 4) continue;
+        let i = 1;
+        while (i < fields.length && !isValue(fields[i])) i++;
+        if (fields.length - i < 2) continue;
+        const label = fields.slice(1, i).join(" ");
+        if (label === name) {
+          // "unlimited" answers null here: 2**64-1 does not survive JS
+          // numbers, and the corelib substitutes RLIM_INFINITY as a Ruby
+          // Integer
+          const val = (s) => (s === "unlimited" ? null : parseInt(s, 10));
+          return { cur: val(fields[i]), max: val(fields[i + 1]) };
+        }
+      }
+      return null;
+    };
+    // Process.setrlimit: prlimit(1) with no command is the syscall; it
+    // runs synchronously, so the transient change is invisible.
+    platform.setrlimit = (resource, cur, max) => {
+      const RLIMIT_OPTS = [
+        "--cpu",
+        "--fsize",
+        "--data",
+        "--stack",
+        "--core",
+        "--rss",
+        "--nproc",
+        "--nofile",
+        "--memlock",
+        "--as",
+        "--locks",
+        "--sigpending",
+        "--msgqueue",
+        "--nice",
+        "--rtprio",
+        "--rttime",
+      ];
+      const opt = RLIMIT_OPTS[resource];
+      if (opt === undefined) return false;
+      const fmt = (v) => (v >= 2 ** 64 - 1 || v < 0 ? "unlimited" : String(v));
+      try {
+        child_process.execFileSync(
+          "/usr/bin/prlimit",
+          [opt + "=" + fmt(cur) + ":" + fmt(max), "--pid=" + process.pid],
+          { stdio: "ignore" },
+        );
+      } catch (e) {
+        Opal.Kernel.$raise(Opal.SystemCallError, "prlimit failed: " + (e.message || e));
+      }
+      return true; // success: the corelib answers nil
+    };
+    // Process.sysconf: the handful of names reachable without a libc call.
+    platform.SC_NGROUPS_MAX = "NGROUPS_MAX";
+    platform.SC_PAGE_SIZE = "PAGE_SIZE";
+    platform.SC_NPROCESSORS_ONLN = "NPROCESSORS_ONLN";
+    platform.SC_CLK_TCK = "CLK_TCK";
+    platform.sysconf = (name) => {
+      switch (name) {
+        case "NGROUPS_MAX":
+          try {
+            return parseInt(fs.readFileSync("/proc/sys/kernel/ngroups_max", "utf8"), 10);
+          } catch {
+            return 65536;
+          }
+        case "PAGE_SIZE":
+          return (os.pageSizes && os.pageSizes[0]) || 4096;
+        case "NPROCESSORS_ONLN":
+          return os.cpus().length;
+        case "CLK_TCK":
+          return 100;
+        default:
+          return null;
+      }
+    };
+    // CLOCK_PROCESS_CPUTIME_ID / CLOCK_THREAD_CPUTIME_ID: process.cpuUsage
+    // counts from process boot, as CRuby's getrusage(2)-based clocks do;
+    // microseconds -> the millisecond unit the clock table uses. Opal runs
+    // one thread, so the thread clock is the process clock.
+    platform.clock_cputime = () => {
+      const u = process.cpuUsage();
+      return (u.user + u.system) / 1000;
+    };
+    platform.getpriority = (kind, pid) => os.getPriority(pid === 0 || pid === process.pid ? process.pid : pid);
     platform.getuid = typeof process.getuid === "function" ? process.getuid : () => -1;
     platform.initgroups =
       typeof process.initgroups === "function" ? (user, gid) => action(process.initgroups, user, gid) : () => [];
@@ -185,13 +378,15 @@ if (Opal.platform.name == "node") {
       // signal is a bare signal name ("TERM"), or "0" for the liveness
       // probe; answers "ESRCH" when the process is gone so the corelib can
       // raise the Ruby errno itself (a thrown node error would only reach a
-      // bare rescue and vanish)
+      // bare rescue and vanish). The Signal.list map is keyed by those bare
+      // names, so look the name up as it stands (an "SIG"+name key never hit
+      // it and node silently fell back to its SIGTERM default).
       if (signal !== "0" && children[pid]) {
-        children[pid].kill(platform.process_sig_list.get("SIG" + signal));
+        children[pid].kill(platform.process_sig_list.get(signal));
         delete children[pid];
         return null;
       }
-      const sig = signal === "0" ? 0 : platform.process_sig_list.get("SIG" + signal);
+      const sig = signal === "0" ? 0 : platform.process_sig_list.get(signal);
       try {
         process.kill(pid, sig);
       } catch (e) {
@@ -226,7 +421,8 @@ if (Opal.platform.name == "node") {
       if (typeof process.setgroups === "function") return action(process.setgroups, grps);
       return [];
     };
-    platform.setpriority = (_kind, pid, prio) => action(os.setPriority, pid, prio);
+    platform.setpriority = (_kind, pid, prio) =>
+      action((p) => (os.setPriority(pid === 0 ? process.pid : pid, p), 0), prio);
     platform.setproctitle = (title) => {
       process.title = title;
     };
@@ -525,7 +721,12 @@ if (Opal.platform.name == "node") {
       }
       if (first >= 0) {
         if (!firstLen) firstLen = prog.length - first;
-        if (sh_cmds.includes(prog.slice(first, first + firstLen))) return true;
+        const word = prog.slice(first, first + firstLen);
+        if (sh_cmds.includes(word)) return true;
+        // the same builtin exemption as precheck_exec: a builtin word has
+        // no file to exec, so the direct (shell-less) spawnSync path would
+        // only answer ENOENT for it - and CRuby lets it reach the shell.
+        if (POSIX_SH_CMDS.has(word)) return true;
       }
       return false;
     }
@@ -612,71 +813,20 @@ if (Opal.platform.name == "node") {
         return e.code === "ESRCH";
       }
     }
+    // A sentinel answers its status file from its EXIT trap, which runs after
+    // the command's death - so a dead command (the pidfile pid) with no status
+    // file yet says nothing: only the sentinel being gone (or a zombie, whose
+    // traps already ran) without a status file means it never wrote one.
+    function spawn_sentinel_gone(f) {
+      if (!f.sentinel) return spawn_child_dead(f);
+      const stt = proc_state(f.sentinel);
+      return stt === null || stt === "Z";
+    }
     // sh's own exec failures, reported on the captured stderr. bash writes
     // "sh: line N: SUBJECT: MESSAGE", dash writes "sh: SUBJECT: MESSAGE".
     // token is the command word from the spawn line: a word with no slash
     // was found through a PATH search, and CRuby reports those failures as
     // ENOENT (the file is not executable *through PATH*), not EACCES.
-    function sh_exec_error(errfile, token) {
-      let text = "";
-      try {
-        text = fs.readFileSync(errfile, "utf8");
-      } catch {
-        return null;
-      }
-      const MESSAGES = [
-        "command not found",
-        "not found",
-        "Permission denied",
-        "Is a directory",
-        "Not a directory",
-        "No such file or directory",
-        "no such file or directory",
-        "not a directory",
-        "cannot execute existing file",
-        "cannot execute",
-        "Text file busy",
-        "Argument list too long",
-      ];
-      for (const line of text.split("\n")) {
-        const trimmed = line.trimEnd();
-        let msg = null;
-        for (const m of MESSAGES) {
-          if (trimmed.endsWith(": " + m)) {
-            msg = m;
-            break;
-          }
-        }
-        if (!msg) continue;
-        let subject = trimmed.slice(0, trimmed.lastIndexOf(": " + msg));
-        let is_cd = false;
-        const cut2 = subject.lastIndexOf(": ");
-        if (cut2 > 0) {
-          const tail = subject.slice(cut2 + 2);
-          if (tail.startsWith("cd: ")) {
-            is_cd = true;
-            subject = tail.slice(4);
-          } else subject = tail;
-        }
-        let code;
-        if (is_cd) {
-          if (msg.toLowerCase() === "not a directory") code = "ENOTDIR";
-          else if (msg.toLowerCase().startsWith("no such file")) code = "ENOENT";
-          else code = "EACCES";
-          return { code, subject };
-        }
-        const via_path = !String(token).includes("/");
-        if (msg === "command not found" || msg === "not found") code = "ENOENT";
-        else if (msg.toLowerCase().startsWith("no such file")) code = "ENOENT";
-        else if (msg.toLowerCase() === "not a directory") code = "ENOTDIR";
-        else if (msg === "Text file busy") code = "EBUSY";
-        else if (msg === "Argument list too long") code = "E2BIG";
-        else code = via_path ? "ENOENT" : "EACCES";
-        if (via_path && (msg === "Permission denied" || msg === "Is a directory")) subject = token;
-        return { code, subject };
-      }
-      return null;
-    }
     function spawn_claim_status(f) {
       // exactly one waiter reaps the sentinel's status (link() is atomic)
       try {
@@ -693,7 +843,11 @@ if (Opal.platform.name == "node") {
     });
     function spawn_waitpid(pid, flags) {
       const nohang = (flags & 1) === 1;
-      const keys = pid === -1 ? Object.keys(spawn_managed) : spawn_managed[pid] ? [String(pid)] : [];
+      // pid 0 means "any child in the calling process group": every
+      // sentinel but a pgroup: true/0 one shares the group of its parent.
+      const keys = pid === -1 ? Object.keys(spawn_managed)
+        : pid === 0 ? Object.keys(spawn_managed).filter((k) => !spawn_managed[k] || !spawn_managed[k].detached_group)
+        : spawn_managed[pid] ? [String(pid)] : [];
       if (keys.length === 0) {
         if (pid > 0 && popen_pids[pid]) {
           // an IO.popen child: no sentinel status file for it, its exit
@@ -718,7 +872,7 @@ if (Opal.platform.name == "node") {
           const f = spawn_managed[k];
           if (!f) continue;
           const st = spawn_claim_status(f);
-          if (st !== null || (spawn_child_dead(f) && !fs.existsSync(f.status))) {
+          if (st !== null || (spawn_sentinel_gone(f) && !fs.existsSync(f.status))) {
             delete spawn_managed[k];
             spawn_cleanup(f);
             // a sentinel reports a signaled child as 128 + signum (its own
@@ -738,6 +892,15 @@ if (Opal.platform.name == "node") {
         opts = arguments[arguments.length - 1],
         wait = opts.wait;
       delete opts.wait;
+      // node walks the stdio array positionally and skips the holes of a
+      // sparse one, so an fd mapped to index 18 by an Integer option key
+      // never reaches the child unless the gaps are real entries. 'ignore'
+      // keeps the gap from inheriting the parent's own descriptor there
+      // (CRuby's CLOEXEC default closes those; node's inherit clears it).
+      if (opts.stdio && typeof opts.stdio === "object" && opts.stdio.length) {
+        const s = opts.stdio;
+        for (let i = 0; i < s.length; i++) if (!(i in s)) s[i] = "ignore";
+      }
       if (!opts.env) opts.env = process.env;
       if (node_modules_path) {
         if (!opts.env.NODE_PATH) opts.env.NODE_PATH = "";
@@ -787,6 +950,7 @@ if (Opal.platform.name == "node") {
         }
         return {
           status: res.status,
+          signal: res.signal ?? null,
           pid: res.pid,
           error: res.error,
           stdout: res.stdout ? res.stdout.toString() : null,
@@ -807,6 +971,11 @@ if (Opal.platform.name == "node") {
         children[res.pid] = res;
         return { status: null, pid: res.pid, error: null, stdout: "", stderr: "" };
       }
+      // a command-array argv[0] rides an `exec -a` prefix, which the inner
+      // sh applies when it parses and execs the command line
+      let pre = "";
+      if (opts.argv0) pre += "exec -a " + sh_quote(opts.argv0) + " ";
+      if (pre) line = pre + line;
       const id = process.pid + "-" + err_seq++;
       const f = {
         script: path.join(SPAWN_TMP, `opal-spawn-${id}.sh`),
@@ -814,16 +983,14 @@ if (Opal.platform.name == "node") {
         link: path.join(SPAWN_TMP, `opal-spawn-${id}.lk`),
         pidfile: path.join(SPAWN_TMP, `opal-spawn-${id}.pid`),
       };
-      let errfile = null,
-        errfd = null;
-      if (opts.shell) {
-        // the shell reports exec failures (127/126) on stderr; capture them
-        errfile = path.join(SPAWN_TMP, `opal-spawn-${id}.err`);
-        f.errfile = errfile;
-        errfd = fs.openSync(errfile, "w");
-      }
       const stdio = opts.stdio;
-      const stdio2 = [stdio[0], stdio[1], errfd !== null ? errfd : stdio[2]];
+      // keep every stdio entry (fd keys past 2 included); the child's
+      // stderr stays the parent's - exec failures are caught by the
+      // pre-exec check in the corelib, not by hijacking fd 2. (node skips
+      // the holes of a sparse stdio array, so an fd at index 18 never
+      // arrives unless the gaps carry explicit undefined entries)
+      const stdio2 = stdio.slice ? stdio.slice() : [stdio[0], stdio[1], stdio[2]];
+      for (let i = 0; i < stdio2.length; i++) if (!(i in stdio2)) stdio2[i] = undefined;
       let script =
         "#!/bin/sh\n" +
         'trap \'echo $? > "' +
@@ -841,34 +1008,35 @@ if (Opal.platform.name == "node") {
         }
       }
       if (opts.cwd !== undefined && opts.cwd !== null) script += "cd " + sh_quote(opts.cwd) + " || exit 127\n";
-      script += 'sh -c "$1" &\nc=$!\necho $c > "' + f.pidfile + '"\nwait $c\n';
+      // (<&0 keeps stdin: a non-interactive shell sends an async job's
+      // stdin to /dev/null, but the child must inherit the parent's fd 0)
+      script += 'sh -c "$1" <&0 &\nc=$!\necho $c > "' + f.pidfile + '"\nwait $c\n';
       fs.writeFileSync(f.script, script);
       const sres = child_process.spawn("/bin/sh", [f.script, line], {
         stdio: stdio2,
+        detached: !!opts.detached,
         // an explicit environment is exported by the script (the sentinel
         // starts empty so the inherited one cannot leak through); with no
         // explicit environment the sentinel just inherits node's
         env: opts.env && opts.env !== process.env ? {} : process.env,
       });
-      if (errfd !== null) {
-        try {
-          fs.closeSync(errfd); // the child holds its own dup
-        } catch {
-          /* already */
-        }
-      }
       if (sres.error) {
         spawn_cleanup(f);
         return { status: 127, pid: null, error: sres.error.code || "EINVAL", exec_subject: line, stdout: "", stderr: "" };
       }
       spawn_managed[sres.pid] = f;
+      // the sentinel's own pid: its EXIT trap writes the status file, so its
+      // being gone (not the command's) settles a status-file-less reap
+      f.sentinel = sres.pid;
+      // (a pgroup: true/0 child left the calling process group via node's
+      // detached mode; Process.wait(0) - the calling group - must skip it)
+      if (opts.detached) f.detached_group = true;
       // probe for exec failures (CRuby answers them before spawn returns).
       // Peek only: a fast clean exit stays managed so Process.wait can reap
       // it; only an exec failure is consumed here, because CRuby reaps the
       // child it raises for (its wait answers ECHILD afterwards). The entry
       // is re-keyed to the real command's pid first (the sentinel is an
       // invisible wrapper: pgrep -P and Process.kill target the command).
-      const cmdtok = (String(line).trim().split(/\s+/)[0] || "") ;
       let status = null,
         errcode = null,
         subject = null,
@@ -890,17 +1058,9 @@ if (Opal.platform.name == "node") {
         }
         const st = spawn_read_status(f.status);
         if (st !== null) {
-          if (st === 127 || st === 126) {
-            const se = sh_exec_error(errfile, cmdtok);
-            if (se) {
-              status = st;
-              errcode = se.code;
-              subject = se.subject;
-              spawn_claim_status(f);
-              delete spawn_managed[real_pid || sres.pid];
-              spawn_cleanup(f);
-            }
-          }
+          // a fast exit: the entry stays managed (Process.wait reaps it).
+          // Exec failures (127/126) are answered synchronously by the
+          // corelib's pre-exec check, so nothing is consumed here.
           break;
         }
         if (Date.now() >= deadline) break;
@@ -908,14 +1068,49 @@ if (Opal.platform.name == "node") {
       }
       return { status, pid: real_pid || sres.pid, error: errcode, exec_subject: subject, stdout: "", stderr: "" };
     };
-    platform.waitpid = (pid, flags) => spawn_waitpid(pid, flags);    platform.process_trap = (signal, _command, block) => {
+    platform.waitpid = (pid, flags) => spawn_waitpid(pid, flags);
+    // Signal.trap keeps the handler AND the disposition mode, the way
+    // CRuby's trap does: a block handler, IGNORE/SIG_IGN, or
+    // DEFAULT/SYSTEM/SIG_DFL (back to the OS disposition). trap answers
+    // the previous one - the Proc, "IGNORE"/"DEFAULT", or nil.
+    const trap_mode = (command) => {
+      if (command == null || command === Opal.nil) return null;
+      const name = typeof command === "string" ? command : command.$$is_string ? String(command) : null;
+      if (name === "IGNORE" || name === "SIG_IGN") return "ignore";
+      if (name === "DEFAULT" || name === "SYSTEM" || name === "SIG_DFL") return "default";
+      return null;
+    };
+    platform.process_trap = (signal, command, block) => {
       if (block == Opal.nil) block = null;
       signal = "SIG" + signal;
       let last = traps[signal];
-      if (last) process.off(signal, last);
-      traps[signal] = block;
-      if (block && block != Opal.nil) process.on(signal, traps[signal]);
-      return last;
+      if (last && last.fn) process.off(signal, last.fn);
+      let entry = null;
+      if (block) entry = { mode: "block", fn: block };
+      else {
+        const mode = trap_mode(command);
+        if (mode) entry = { mode };
+        else if (command != null && command !== Opal.nil) {
+          // a callable object (Method or a #call responder) - CRuby wraps it
+          const obj = command;
+          entry = { mode: "block", fn: (s) => (typeof obj === "function" ? obj(s) : obj.$call(s)) };
+        }
+      }
+      traps[signal] = entry;
+      if (entry && entry.fn) process.on(signal, entry.fn);
+      if (!last) return null;
+      return last.fn ? last.fn : last.mode === "ignore" ? "IGNORE" : "DEFAULT";
+    };
+    // Process.kill on our own pid runs the installed trap handler in the
+    // caller's frame (CRuby's synchronous self-signal dispatch); the seam
+    // reads what Kernel#trap installed - the handler, and its mode.
+    platform.process_trap_get = (signal) => {
+      const e = traps["SIG" + signal];
+      return e && e.fn ? e.fn : null;
+    };
+    platform.process_trap_disposition = (signal) => {
+      const e = traps["SIG" + signal];
+      return e ? e.mode : null;
     };
 
     // IO.pipe
@@ -1209,12 +1404,15 @@ if (Opal.platform.name == "node") {
           fs.closeSync(this.pfd);
         } catch {}
         fs.rmSync(this.ptd, { recursive: true });
-        if (!this.chpr) return 0;
-        // (a signal death - the run timeout's SIGTERM among them - carries
-        // a null status: hand that through, CRuby's $? answers a Status with
-        // a nil exitstatus for a killed child, and exitCode only exists on
-        // the async spawn object)
-        return this.chpr.status ?? this.chpr.exitCode ?? null;
+        if (!this.chpr) return null;
+        // A Process::Status-shaped answer for IO#close to drop into $?:
+        // the exit code under the EXITED flag, or the terminating signal
+        // under SIGNALED (a signal death - the run timeout's SIGTERM among
+        // them - carries a null status on node's result object).
+        const code = this.chpr.status ?? this.chpr.exitCode;
+        if (code != null) return { status: code, flags: 4, signal: null };
+        const sig = this.chpr.signal ? os.constants.signals[this.chpr.signal] || null : null;
+        return { status: null, flags: sig === null ? 4 : 8, signal: sig };
       }
     }
 
@@ -1371,11 +1569,26 @@ if (Opal.platform.name == "node") {
       }
     };
 
+    platform.std_writable = {};
     platform.io_write = (fd, io_buffer, buffer_offset, pos, count) => {
       let data = io_buffer.data_view;
       // Also in theory its possible to use fs.writeSync for std*, but in reality that works only half the time and
       // causes problems.
       if (0 < fd && fd < 3) {
+        // (an out/err: :close child carries a descriptor that refuses the
+        // write; process.stderr would swallow the error, while fs.writeSync
+        // answers the EBADF the Ruby layer turns into the IOError CRuby's
+        // child raises. The writability probe is a 0-byte write.)
+        if (platform.std_writable[fd] === undefined) {
+          try {
+            fs.writeSync(fd, Buffer.alloc(0));
+            platform.std_writable[fd] = true;
+          } catch {
+            platform.std_writable[fd] = false;
+          }
+        }
+        if (!platform.std_writable[fd])
+          return action(fs.writeSync, fd, data, buffer_offset, count, pos);
         if (buffer_offset > 0 || data.byteLength > count) data = new DataView(data.buffer, buffer_offset, count);
         if (fd === 1) process.stdout.write(data, "utf8", () => {});
         else if (fd === 2) process.stderr.write(data, "utf8", () => {});
