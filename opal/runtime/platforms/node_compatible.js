@@ -887,6 +887,19 @@ if (Opal.platform.name == "node") {
         spawn_poll_ms(3);
       }
     }
+    // Child output decoded without losing bytes: strict UTF-8 when the
+    // bytes all read that way, else one character per byte (the shape
+    // io/buffer.rb's decode_buffer hands to IO), the raw flag telling the
+    // Ruby layer to keep those characters rather than re-encode them.
+    function decode_child_output(buf) {
+      if (!buf) return { text: null, raw: false };
+      try {
+        return { text: new TextDecoder("utf-8", { fatal: true }).decode(buf), raw: false };
+      } catch {
+        return { text: buf.toString("latin1"), raw: true };
+      }
+    }
+
     platform.process_spawn = function () {
       let res,
         opts = arguments[arguments.length - 1],
@@ -939,22 +952,28 @@ if (Opal.platform.name == "node") {
             let [c, a] = shell_join_call(arguments[0], arguments[1]);
             res = child_process.spawnSync(c, a, opts);
           } else {
+            const o1 = decode_child_output(res.stdout), e1 = decode_child_output(res.stderr);
             return {
               status: code === "EACCES" || code === "EPERM" ? 126 : 127,
               pid: res.pid,
               error: code,
-              stdout: res.stdout ? res.stdout.toString() : null,
-              stderr: res.stderr ? res.stderr.toString() : null,
+              stdout: o1.text,
+              stderr: e1.text,
+              stdout_raw: o1.raw,
+              stderr_raw: e1.raw,
             };
           }
         }
+        const out = decode_child_output(res.stdout), err = decode_child_output(res.stderr);
         return {
           status: res.status,
           signal: res.signal ?? null,
           pid: res.pid,
           error: res.error,
-          stdout: res.stdout ? res.stdout.toString() : null,
-          stderr: res.stderr ? res.stderr.toString() : null,
+          stdout: out.text,
+          stderr: err.text,
+          stdout_raw: out.raw,
+          stderr_raw: err.raw,
         };
       } else if (platform.windows) {
         res = child_process.spawn.apply(null, arguments);
