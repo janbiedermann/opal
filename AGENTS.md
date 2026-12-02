@@ -2081,6 +2081,34 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   nil because String has no `to_path` — a chdir-style coercion chain must fall
   back to `#to_str` on the original object. Dir restore through an unlinked
   directory (CRuby fchdir's a saved DIR*) is unfixable on node path-chdir.
+- CRuby's `rb_spawner(..., doRaise)` split lives in the seam: `Kernel#system`
+  answers nil (with `$?` at exit 127) for EVERY pre-exec failure (missing
+  command, empty command, chdir miss, non-executable file), while
+  spawn/backticks/popen raise the Errno — the seam's `no_raise:` opts flag
+  makes `process_spawn_opts_and_execute` hand back a synthetic
+  `{status: 127, error: null}` instead of raising. `system`'s signature must
+  also hand every non-`exception:` keyword back to the seam as the trailing
+  options Hash (`**rest` + `argv.push(rest)` — a bare kwarg slot silently
+  swallows chdir:/out:/... options). POSIX shell builtins (`POSIX_SH_CMDS`,
+  process.c's table) skip `precheck_exec`, and must skip the shell-less
+  spawnSync wait path too (`spawn_shell_needed` answers true for them) or
+  `system("exit 0")` execs a binary named `exit` and answers 127.
+- `Process.kill(sig, own_pid)` models CRuby's Init_signal handlers, not the
+  OS: with no `Signal.trap` handler, INT raises Interrupt and
+  HUP/QUIT/TERM/ALRM/USR1/USR2 raise SignalException (uncaught they die
+  *by* the signal through `Opal.signal_death`'s re-kill — that is what makes
+  the wait status `signaled?` with `termsig`); PIPE/SYS/CHLD/CLD/CONT/WINCH
+  are dropped, the rest reach the OS. Trap entries carry their DISPOSITION
+  (block/ignore/default): IGNORE drops the signal, DEFAULT hands it to the
+  OS, and trap answers the previous entry as the Proc, "IGNORE"/"DEFAULT"
+  or nil. Handing a no-handler self-SIGTERM straight to node instead
+  SIGTERM-kills the mspec runner mid-file: the leg prints no `N examples`
+  line and its last output is the spawn sentinel's `sh -c ... Killed` lines
+  (`exception/signo_spec.rb` is that spec). `SignalException#signm` is an
+  alias of #message; `SignalException.new` arity splits per arg shape (the
+  name form takes 1 arg, the Integer form 1..2 — the 2nd becomes the message
+  verbatim, nil answers the class name), and `Interrupt.new` never validates
+  its argument (signo stays SIGINT, no arg answers "Interrupt").
 - `stdlib/racc/parser.rb` (the Racc runtime that racc-generated gem parsers
   `require 'racc/parser'` for) was removed from stdlib: such gems must
   `gem install racc` (pure Ruby, found by `find_feature`'s `try_activate`), and
