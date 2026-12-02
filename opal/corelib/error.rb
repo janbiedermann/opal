@@ -501,42 +501,63 @@ class ::SystemExit < ::Exception
 end
 
 class ::SignalException < ::Exception
-  # CRuby 4's shape: one argument - a signal number, or its name as a
-  # String/Symbol ("TERM" or "SIGTERM") - resolved to the #signo number and
-  # the canonical #signm ("SIGTERM"), which is also the message. Interrupt
-  # is the exception: its own default message is free text (CRuby never
-  # validates it) and signo stays SIGINT.
-  attr_reader :signo, :signm
+  # CRuby 4's shape (error.c esignal_init): #signm is an ALIAS of #message,
+  # and the argument split is per receiver class:
+  # - SignalException: exactly 1 argument - a signal number (message defaults
+  #   to the canonical "SIGNAME", unknown numbers answer ArgumentError
+  #   'invalid signal number (N)') or a signal name (unknown names answer
+  #   "unsupported signal 'SIGnope'"). A 2nd argument accompanies the NUMBER
+  #   form only (the name form then answers 'wrong number of arguments
+  #   (given 2, expected 1)'); it becomes the message verbatim, and nil
+  #   leaves Exception's class-name default in place.
+  # - Interrupt: 0..1 free-form arguments, signo pinned to SIGINT, message
+  #   verbatim (nil/absent answers "Interrupt", never validated).
+  # The arity errors are raised by hand (a *args signature, so both the -A
+  # and plain call conventions answer the same text).
+  attr_reader :signo
 
-  def initialize(message)
-    if self.class == ::Interrupt
+  def initialize(*args)
+    if self.is_a?(::Interrupt)
+      unless args.length <= 1
+        raise(::ArgumentError, "wrong number of arguments (given #{args.length}, expected 0..1)")
+      end
       @signo = ::Signal.list['INT'] || 2
       # (the $raise bridge pads with JS undefined, not Opal nil)
-      @signm = `message == null` ? 'Interrupt' : message
-    elsif message.is_a?(::Integer)
-      nm = ::Signal.list.key(message)
+      super(`args.length < 1 || args[0] == null || args[0] === nil ? 'Interrupt' : args[0]`)
+      return
+    end
+    raise(::ArgumentError, 'wrong number of arguments (given 0, expected 1)') if `args.length < 1`
+    sign = args[0]
+    if sign.is_a?(::Integer)
+      nm = ::Signal.list.key(sign)
       unless nm
-        raise(::ArgumentError, "invalid signal number (#{message})")
+        raise(::ArgumentError, "invalid signal number (#{sign})")
       end
-      @signo = message
-      @signm = 'SIG' + nm
+      @signo = sign
+      if args.length > 1
+        # the 2nd argument is the message verbatim; nil leaves the Exception
+        # default (the class name) standing
+        super(args[1])
+        return
+      end
+      super('SIG' + nm)
     else
-      name = message.to_s
+      unless args.length <= 1
+        raise(::ArgumentError, 'wrong number of arguments (given 2, expected 1)')
+      end
+      name = sign.to_s
       bare = name.start_with?('SIG') ? name[3..] : name
       unless (@signo = ::Signal.list[bare])
         raise(::ArgumentError, "unsupported signal 'SIG#{name}'")
       end
-      @signm = 'SIG' + bare
+      super('SIG' + bare)
     end
-    super(@signm)
   end
+
+  alias signm message
 end
 
 class ::Interrupt < ::SignalException
-  # CRuby's Interrupt.new takes no signal argument at all.
-  def initialize(message = nil)
-    super(message)
-  end
 end
 
 class ::FrozenError < ::RuntimeError
