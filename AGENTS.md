@@ -2771,7 +2771,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    (tmp/csize.mjs), swapping the changed nodes files with
    `git show HEAD:<file>`.
 - The BigDecimal family (stdlib/bigdecimal.rb over the vendored bignumber.js
-  2.1.4, closed b13e798ef): an interpolated constructor inside an x-string,
+  2.1.4): an interpolated constructor inside an x-string,
   `new #{BigNumber}(x)`, compiles to `new $$('BigNumber')(x)` and JS takes
   the first parens as the `new` arguments — the class is then called as a
   plain function ("BigNumber() constructor call without new"); bind it
@@ -2780,16 +2780,35 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   significant-digit string from `toFixed()` and take `sd()` digits, and
   remember `bn.e` is already the first significant digit's exponent.
   CRuby 4's BigDecimal#sign range: 0 NaN, ±1 signed zero, ±2 finite,
-  ±3 infinite (the SIGN_* constants already matched); Float compare goes
-  through the shortest round-trip decimal TRUNCATED (round DOWN) at 16
-  significant digits; `BigDecimal.new` is really gone (undef_method on the
-  singleton). Model gap pins stay filtered: Opal float primitives report
-  class Number and whole-valued floats report Integer, so the
-  `coerce`-produces-Float class pins fail, and Rational#coerce's
-  "given a Float" vs "given an Integer" arms cannot both be satisfied
-  (1.0 IS 1 as a JS number). BigMath.log rides the atanh series with
+  ±3 infinite (the SIGN_* constants already matched); every Double
+  operand (constructor, arithmetic, comparison) converts through the
+  shortest round-trip decimal TRUNCATED (round DOWN) at 16 significant
+  digits (BDH floatBn is the one bridge); `BigDecimal.new` is really
+  gone (undef_method on the singleton). Model gap pins stay filtered:
+  Opal float primitives report class Number and whole-valued floats
+  report Integer, so the `coerce`-produces-Float class pins fail,
+  Rational#coerce's "given a Float" vs "given an Integer" arms cannot both
+  be satisfied (1.0 IS 1 as a JS number), and bignumber's RANGE caps
+  exponents at 1e9, so `BigDecimal('1e2000000000').exponent` answers 0
+  where MRI says 2000000001. BigMath.log rides the atanh series with
   square-root argument reduction under a raised DECIMAL_PLACES config
-  (v2.1.4 has no ln; div honors it globally).
+  (v2.1.4 has no ln; div honors it globally; bound the squarings and the
+  exp() exponent horizon FIRST or `BigDecimal('2')**BigDecimal('1e30')`
+  squares into millions of digits). MRI division precision is
+  max(MRI-prec(x), MRI-prec(y), 16)+16 with prec = max(sd, e+1)
+  (prec("2E55") is 56) — divide_spec's 34-digit answer pins it, and the
+  +16 guard is what keeps `divmod == (a/b).floor`; answer that quotient
+  with ONE BigInt divmod of the mantissa digits at three guard digits
+  (a zero remainder settles the exact short return) — bignumber's decimal
+  long division costs ~4x the whole `a/b` call at these precisions. The
+  Kernel#BigDecimal scanner keeps a fast path (one plain-decimal regex
+  straight into new BigNumber) and reads NaN/Infinity namedness from a
+  `$BDH.scan_named` scratch flag, not a second regex; MRI quirk: one
+  trailing underscore parses on a plain integer mantissa only ("12_" is
+  12, "1.2_"/"1e2_" raise). bignumber `cmp()` answers JS null for NaN
+  pairs — guard `r === null` at Ruby level, and remember a bare value at
+  a mid-method `if`-branch tail is not a return: the fall-through re-cmp
+  with a null operand died inside the vendored core.
 - Module visibility reporting (the module_function family): `Opal.defn`
   reads body-scope state on the defining module (`$$private_toggle`,
   `$$protected_toggle`, `$$module_function`) and marks names into per-module
