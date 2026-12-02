@@ -813,6 +813,15 @@ if (Opal.platform.name == "node") {
         return e.code === "ESRCH";
       }
     }
+    // A sentinel answers its status file from its EXIT trap, which runs after
+    // the command's death - so a dead command (the pidfile pid) with no status
+    // file yet says nothing: only the sentinel being gone (or a zombie, whose
+    // traps already ran) without a status file means it never wrote one.
+    function spawn_sentinel_gone(f) {
+      if (!f.sentinel) return spawn_child_dead(f);
+      const stt = proc_state(f.sentinel);
+      return stt === null || stt === "Z";
+    }
     // sh's own exec failures, reported on the captured stderr. bash writes
     // "sh: line N: SUBJECT: MESSAGE", dash writes "sh: SUBJECT: MESSAGE".
     // token is the command word from the spawn line: a word with no slash
@@ -834,7 +843,11 @@ if (Opal.platform.name == "node") {
     });
     function spawn_waitpid(pid, flags) {
       const nohang = (flags & 1) === 1;
-      const keys = pid === -1 ? Object.keys(spawn_managed) : spawn_managed[pid] ? [String(pid)] : [];
+      // pid 0 means "any child in the calling process group": every
+      // sentinel but a pgroup: true/0 one shares the group of its parent.
+      const keys = pid === -1 ? Object.keys(spawn_managed)
+        : pid === 0 ? Object.keys(spawn_managed).filter((k) => !spawn_managed[k] || !spawn_managed[k].detached_group)
+        : spawn_managed[pid] ? [String(pid)] : [];
       if (keys.length === 0) {
         if (pid > 0 && popen_pids[pid]) {
           // an IO.popen child: no sentinel status file for it, its exit
@@ -859,7 +872,7 @@ if (Opal.platform.name == "node") {
           const f = spawn_managed[k];
           if (!f) continue;
           const st = spawn_claim_status(f);
-          if (st !== null || (spawn_child_dead(f) && !fs.existsSync(f.status))) {
+          if (st !== null || (spawn_sentinel_gone(f) && !fs.existsSync(f.status))) {
             delete spawn_managed[k];
             spawn_cleanup(f);
             // a sentinel reports a signaled child as 128 + signum (its own
@@ -1012,6 +1025,12 @@ if (Opal.platform.name == "node") {
         return { status: 127, pid: null, error: sres.error.code || "EINVAL", exec_subject: line, stdout: "", stderr: "" };
       }
       spawn_managed[sres.pid] = f;
+      // the sentinel's own pid: its EXIT trap writes the status file, so its
+      // being gone (not the command's) settles a status-file-less reap
+      f.sentinel = sres.pid;
+      // (a pgroup: true/0 child left the calling process group via node's
+      // detached mode; Process.wait(0) - the calling group - must skip it)
+      if (opts.detached) f.detached_group = true;
       // probe for exec failures (CRuby answers them before spawn returns).
       // Peek only: a fast clean exit stays managed so Process.wait can reap
       // it; only an exec failure is consumed here, because CRuby reaps the
