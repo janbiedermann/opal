@@ -176,34 +176,35 @@ module ::Process
       alias euid= __not_implemented__
     end
 
-    if `$platform.process_exec`
+    if `$platform.process_spawn`
       def exec(*args)
-        # Replaces the current process by doing one of the following:
-        env = {}
-        env = argv.shift if argv.first.is_a? ::Hash
-        env = ::ENV.to_h.merge!(env)
-        js_env = `{}`
-        env.each { |k, v| `js_env[k] = v.toString()` }
-        `delete js_env["SHELL"]`
-        js_opts = `{ stdio: 'pipe', env: js_env }`
-
-        cmdname = argv.shift
-        if Array === cmdname
-          `js_opts.argv0 = #{cmdname[1]}`
-          cmdname = cmdname[0]
+        # CRuby replaces this process image with the command. We run the
+        # command on this process's own stdio, then exit with its status:
+        # the difference from exit is that no at_exit block runs, exactly
+        # what exit!-style $platform.exit gives. A failed exec raises the
+        # Errno with the bare subject and leaves $? untouched (CRuby's
+        # answer, unlike spawn's 127).
+        `Opal.io_flush_at_queue_tail()` # CRuby flushes the stdio buffers on exec
+        cmdname, out = ::Opal.process_spawn_opts_and_execute(
+          args,
+          `{ stdio: [#{$stdin.fileno}, #{$stdout.fileno}, #{$stderr.fileno}], wait: true, exec: true }`
+        )
+        errcode = `out.error && (typeof out.error === 'string' ? out.error : String(out.error.code || 'EINVAL'))`
+        if `!!errcode`
+          klass = (Errno.const_get(errcode) rescue Errno::ENOENT)
+          raise(klass, `out.exec_subject || cmdname.toString()`)
         end
-
-        opts = argv.shift
-
-        if opts.is_a?(::Hash)
-          `js_opts.cwd = #{opts[:chdir]}` if opts.key?(:chdir)
-          so = opts[:out]
-          se = opts[:err]
+        st = `out.status`
+        if st.nil?
+          # signal death: the wait status CRuby would carry
+          sig = `out.signal`
+          if `sig != null`
+            st = 128 + (::Signal.list[`String(out.signal).replace(/^SIG/, '')`] || 9)
+          else
+            st = 1
+          end
         end
-
-        `js_opts.shell = true` unless ::File.absolute_path?(cmdname)
-
-        `$platform.process_exec(#{cmdname}, #{argv}, js_opts)`
+        `$platform.exit(#{st})`
       end
     else
       alias exec __not_implemented__

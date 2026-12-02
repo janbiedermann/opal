@@ -183,6 +183,49 @@ if (Opal.platform.name == "node") {
     platform.getgroups = typeof process.getgroups === "function" ? process.getgroups : () => [];
     platform.getpid = () => process.pid;
     platform.getppid = () => process.ppid;
+    // CRuby checks the command's executability before the spawn returns
+    // (when the command line reaches exec directly, not through shell
+    // metacharacters): a missing file answers ENOENT, an unexecutable one
+    // EACCES, both naming the bare subject. Answers null when the command
+    // can exec, [code, subject] when it cannot.
+    platform.precheck_exec = (cmd, pathOverride) => {
+      const check = (p) => {
+        let st;
+        try {
+          st = fs.statSync(p);
+        } catch (e) {
+          return e.code === "ENOENT" ? ["ENOENT", cmd] : ["EACCES", cmd];
+        }
+        if (st.isDirectory()) return ["EACCES", cmd]; // the shell's EACCES too
+        try {
+          fs.accessSync(p, fs.constants.X_OK);
+        } catch {
+          return ["EACCES", cmd];
+        }
+        return null;
+      };
+      if (cmd.includes("/")) return check(cmd);
+      const search = (pathOverride != null ? pathOverride : process.env.PATH) || "";
+      let enoent = false;
+      for (const dir of search.split(path.delimiter)) {
+        if (!dir) continue;
+        const r = check(path.join(dir, cmd));
+        if (r === null) return null;
+        if (r[0] === "ENOENT") enoent = true;
+      }
+      return enoent ? ["ENOENT", cmd] : ["EACCES", cmd];
+    };
+    // CRuby's spawn child fails chdir before exec: a missing directory
+    // answers ENOENT, a non-directory ENOTDIR, both naming the bare path.
+    platform.precheck_chdir = (dir) => {
+      let st;
+      try {
+        st = fs.statSync(dir);
+      } catch (e) {
+        return [e.code === "ENOTDIR" ? "ENOTDIR" : "ENOENT", dir];
+      }
+      return st.isDirectory() ? null : ["ENOTDIR", dir];
+    };
     // Process.getpgid: node has no getpgid(2); /proc/<pid>/stat answers the
     // same field POSIX does. "0" means this process, and a dead pid answers
     // ESRCH like the syscall. The comm field can hold spaces and parens, so
@@ -760,66 +803,6 @@ if (Opal.platform.name == "node") {
     // token is the command word from the spawn line: a word with no slash
     // was found through a PATH search, and CRuby reports those failures as
     // ENOENT (the file is not executable *through PATH*), not EACCES.
-    function sh_exec_error(errfile, token) {
-      let text = "";
-      try {
-        text = fs.readFileSync(errfile, "utf8");
-      } catch {
-        return null;
-      }
-      const MESSAGES = [
-        "command not found",
-        "not found",
-        "Permission denied",
-        "Is a directory",
-        "Not a directory",
-        "No such file or directory",
-        "no such file or directory",
-        "not a directory",
-        "cannot execute existing file",
-        "cannot execute",
-        "Text file busy",
-        "Argument list too long",
-      ];
-      for (const line of text.split("\n")) {
-        const trimmed = line.trimEnd();
-        let msg = null;
-        for (const m of MESSAGES) {
-          if (trimmed.endsWith(": " + m)) {
-            msg = m;
-            break;
-          }
-        }
-        if (!msg) continue;
-        let subject = trimmed.slice(0, trimmed.lastIndexOf(": " + msg));
-        let is_cd = false;
-        const cut2 = subject.lastIndexOf(": ");
-        if (cut2 > 0) {
-          const tail = subject.slice(cut2 + 2);
-          if (tail.startsWith("cd: ")) {
-            is_cd = true;
-            subject = tail.slice(4);
-          } else subject = tail;
-        }
-        let code;
-        if (is_cd) {
-          if (msg.toLowerCase() === "not a directory") code = "ENOTDIR";
-          else if (msg.toLowerCase().startsWith("no such file")) code = "ENOENT";
-          else code = "EACCES";
-          return { code, subject };
-        }
-        const via_path = !String(token).includes("/");
-        if (msg === "command not found" || msg === "not found") code = "ENOENT";
-        else if (msg.toLowerCase().startsWith("no such file")) code = "ENOENT";
-        else if (msg.toLowerCase() === "not a directory") code = "ENOTDIR";
-        else if (msg === "Text file busy") code = "EBUSY";
-        else if (msg === "Argument list too long") code = "E2BIG";
-        else code = via_path ? "ENOENT" : "EACCES";
-        if (via_path && (msg === "Permission denied" || msg === "Is a directory")) subject = token;
-        return { code, subject };
-      }
-      return null;
-    }
     function spawn_claim_status(f) {
       // exactly one waiter reaps the sentinel's status (link() is atomic)
       try {
@@ -881,6 +864,15 @@ if (Opal.platform.name == "node") {
         opts = arguments[arguments.length - 1],
         wait = opts.wait;
       delete opts.wait;
+      // node walks the stdio array positionally and skips the holes of a
+      // sparse one, so an fd mapped to index 18 by an Integer option key
+      // never reaches the child unless the gaps are real entries. 'ignore'
+      // keeps the gap from inheriting the parent's own descriptor there
+      // (CRuby's CLOEXEC default closes those; node's inherit clears it).
+      if (opts.stdio && typeof opts.stdio === "object" && opts.stdio.length) {
+        const s = opts.stdio;
+        for (let i = 0; i < s.length; i++) if (!(i in s)) s[i] = "ignore";
+      }
       if (!opts.env) opts.env = process.env;
       if (node_modules_path) {
         if (!opts.env.NODE_PATH) opts.env.NODE_PATH = "";
@@ -930,6 +922,7 @@ if (Opal.platform.name == "node") {
         }
         return {
           status: res.status,
+          signal: res.signal ?? null,
           pid: res.pid,
           error: res.error,
           stdout: res.stdout ? res.stdout.toString() : null,
@@ -950,6 +943,11 @@ if (Opal.platform.name == "node") {
         children[res.pid] = res;
         return { status: null, pid: res.pid, error: null, stdout: "", stderr: "" };
       }
+      // a command-array argv[0] rides an `exec -a` prefix, which the inner
+      // sh applies when it parses and execs the command line
+      let pre = "";
+      if (opts.argv0) pre += "exec -a " + sh_quote(opts.argv0) + " ";
+      if (pre) line = pre + line;
       const id = process.pid + "-" + err_seq++;
       const f = {
         script: path.join(SPAWN_TMP, `opal-spawn-${id}.sh`),
@@ -957,16 +955,14 @@ if (Opal.platform.name == "node") {
         link: path.join(SPAWN_TMP, `opal-spawn-${id}.lk`),
         pidfile: path.join(SPAWN_TMP, `opal-spawn-${id}.pid`),
       };
-      let errfile = null,
-        errfd = null;
-      if (opts.shell) {
-        // the shell reports exec failures (127/126) on stderr; capture them
-        errfile = path.join(SPAWN_TMP, `opal-spawn-${id}.err`);
-        f.errfile = errfile;
-        errfd = fs.openSync(errfile, "w");
-      }
       const stdio = opts.stdio;
-      const stdio2 = [stdio[0], stdio[1], errfd !== null ? errfd : stdio[2]];
+      // keep every stdio entry (fd keys past 2 included); the child's
+      // stderr stays the parent's - exec failures are caught by the
+      // pre-exec check in the corelib, not by hijacking fd 2. (node skips
+      // the holes of a sparse stdio array, so an fd at index 18 never
+      // arrives unless the gaps carry explicit undefined entries)
+      const stdio2 = stdio.slice ? stdio.slice() : [stdio[0], stdio[1], stdio[2]];
+      for (let i = 0; i < stdio2.length; i++) if (!(i in stdio2)) stdio2[i] = undefined;
       let script =
         "#!/bin/sh\n" +
         'trap \'echo $? > "' +
@@ -984,22 +980,18 @@ if (Opal.platform.name == "node") {
         }
       }
       if (opts.cwd !== undefined && opts.cwd !== null) script += "cd " + sh_quote(opts.cwd) + " || exit 127\n";
-      script += 'sh -c "$1" &\nc=$!\necho $c > "' + f.pidfile + '"\nwait $c\n';
+      // (<&0 keeps stdin: a non-interactive shell sends an async job's
+      // stdin to /dev/null, but the child must inherit the parent's fd 0)
+      script += 'sh -c "$1" <&0 &\nc=$!\necho $c > "' + f.pidfile + '"\nwait $c\n';
       fs.writeFileSync(f.script, script);
       const sres = child_process.spawn("/bin/sh", [f.script, line], {
         stdio: stdio2,
+        detached: !!opts.detached,
         // an explicit environment is exported by the script (the sentinel
         // starts empty so the inherited one cannot leak through); with no
         // explicit environment the sentinel just inherits node's
         env: opts.env && opts.env !== process.env ? {} : process.env,
       });
-      if (errfd !== null) {
-        try {
-          fs.closeSync(errfd); // the child holds its own dup
-        } catch {
-          /* already */
-        }
-      }
       if (sres.error) {
         spawn_cleanup(f);
         return { status: 127, pid: null, error: sres.error.code || "EINVAL", exec_subject: line, stdout: "", stderr: "" };
@@ -1011,7 +1003,6 @@ if (Opal.platform.name == "node") {
       // child it raises for (its wait answers ECHILD afterwards). The entry
       // is re-keyed to the real command's pid first (the sentinel is an
       // invisible wrapper: pgrep -P and Process.kill target the command).
-      const cmdtok = (String(line).trim().split(/\s+/)[0] || "") ;
       let status = null,
         errcode = null,
         subject = null,
@@ -1033,17 +1024,9 @@ if (Opal.platform.name == "node") {
         }
         const st = spawn_read_status(f.status);
         if (st !== null) {
-          if (st === 127 || st === 126) {
-            const se = sh_exec_error(errfile, cmdtok);
-            if (se) {
-              status = st;
-              errcode = se.code;
-              subject = se.subject;
-              spawn_claim_status(f);
-              delete spawn_managed[real_pid || sres.pid];
-              spawn_cleanup(f);
-            }
-          }
+          // a fast exit: the entry stays managed (Process.wait reaps it).
+          // Exec failures (127/126) are answered synchronously by the
+          // corelib's pre-exec check, so nothing is consumed here.
           break;
         }
         if (Date.now() >= deadline) break;
@@ -1521,11 +1504,26 @@ if (Opal.platform.name == "node") {
       }
     };
 
+    platform.std_writable = {};
     platform.io_write = (fd, io_buffer, buffer_offset, pos, count) => {
       let data = io_buffer.data_view;
       // Also in theory its possible to use fs.writeSync for std*, but in reality that works only half the time and
       // causes problems.
       if (0 < fd && fd < 3) {
+        // (an out/err: :close child carries a descriptor that refuses the
+        // write; process.stderr would swallow the error, while fs.writeSync
+        // answers the EBADF the Ruby layer turns into the IOError CRuby's
+        // child raises. The writability probe is a 0-byte write.)
+        if (platform.std_writable[fd] === undefined) {
+          try {
+            fs.writeSync(fd, Buffer.alloc(0));
+            platform.std_writable[fd] = true;
+          } catch {
+            platform.std_writable[fd] = false;
+          }
+        }
+        if (!platform.std_writable[fd])
+          return action(fs.writeSync, fd, data, buffer_offset, count, pos);
         if (buffer_offset > 0 || data.byteLength > count) data = new DataView(data.buffer, buffer_offset, count);
         if (fd === 1) process.stdout.write(data, "utf8", () => {});
         else if (fd === 2) process.stderr.write(data, "utf8", () => {});

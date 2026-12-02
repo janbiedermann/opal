@@ -170,13 +170,27 @@ module ::Opal
 
     opened_files = []
     merge_env = true
+    close_others = nil
+    spawn_umask = nil
     coe_arg = `$coerce_to_or_nil(#{args.last}, Opal.Hash, "to_hash")`
     if coe_arg
       args.pop
       opts = coe_arg
 
       handle_value = ->(v, i, m) do
-        if v.is_a?(::IO)
+        if v == :close
+          # CRuby closes the fd in the child. node, bash and every other
+          # launcher reopen a missing std descriptor at boot, so the
+          # descriptor cannot stay absent - the faithful emulation is a
+          # descriptor that refuses the direction the program uses it in:
+          # reads/writes answer EBADF through the io_write/io_read seams.
+          # (This test must stay first: Symbol is String, so the String
+          # branch below would otherwise open a file named "close".)
+          f = File.open(File::NULL, i == 0 ? 'w' : 'r')
+          opened_files.push(f)
+          `js_opts.stdio[i] = #{f.fileno}`
+          `if (i === 2) js_opts.err_redirected = true`
+        elsif v.is_a?(::IO)
           `js_opts.stdio[i] = #{v.fileno}`
         elsif v.is_a?(::Integer)
           `js_opts.stdio[i] = #{v}`
@@ -184,13 +198,17 @@ module ::Opal
           f = File.open(v, m)
           opened_files.push(f)
           `js_opts.stdio[i] = #{f.fileno}`
-        elsif v == :close
-          `js_opts.stdio[i] = 'ignore'`
+        elsif v.is_a?(::Array) && v.length == 2 && v[1].is_a?(::String) && v[0].is_a?(::String)
+          # the [name, mode] form: open the file ourselves in that mode
+          f = File.open(v[0], v[1])
+          opened_files.push(f)
+          `js_opts.stdio[i] = #{f.fileno}`
         elsif (f = `$coerce_to_or_nil(v, #{::IO}, "to_io")`)
           `js_opts.stdio[i] = #{f.fileno}`
         else
           raise(::ArgumentError, "cannot handle #{v.inspect}")
         end
+        `if (i === 2) js_opts.err_redirected = true`
       end
 
       opts.each do |k, v|
@@ -202,24 +220,78 @@ module ::Opal
           arg = coerce_to_or_raise(d, ::String, 'to_str') unless `$truthy(arg)`
           raise(::ArgumentError, 'chdir contains null byte') if `arg.includes("\x00")`
           `js_opts.cwd = #{arg}.toString()`
+          # CRuby fails the spawn when the directory cannot be entered; the
+          # sentinel's cd failure would only surface as a 127, so answer the
+          # Errno synchronously, naming the bare path like CRuby does.
+          bad = `$platform.precheck_chdir && $platform.precheck_chdir(#{arg}.toString())`
+          if `bad != null`
+            klass = (Errno.const_get(`bad[0]`) rescue Errno::ENOENT)
+            raise(klass, `bad[1]`)
+          end
         when :close_others
-          # node's spawn never inherits fds beyond stdio to the child, the
-          # close_others: true behaviour; close_others: false cannot ask
-          # for inheritance, but no spec observes that difference here
+          # node's spawn only passes the stdio entries to the child, which
+          # is the close_others: true behaviour; close_others: false (the
+          # CRuby default) additionally carries the fds the program marked
+          # close_on_exec=false - see the io_keep_on_exec registry below
           ::Opal.check_spawn_bool_opt('close_others', v)
+          close_others = v
         when :in
           handle_value.call(v, 0, 'r')
         when :out
-          handle_value.call(v, 1, 'w')
+          if v.is_a?(::Array) && v[0] == :child
+            # CRuby's [:child, :x] form wires the fd to the child's own
+            # other stream; out: [:child, :out] is the cyclic answer
+            raise(::ArgumentError, 'cyclic child fd redirection from 1') if v[1] == :out
+            `js_opts.stdio[1] = js_opts.stdio[2]`
+          else
+            handle_value.call(v, 1, 'w')
+          end
         when :err
-          handle_value.call(v, 2, 'w')
+          if v.is_a?(::Array) && v[0] == :child
+            raise(::ArgumentError, 'cyclic child fd redirection from 2') if v[1] == :err
+            # err: [:child, :out] merges at the fd level: fd 2 gets the
+            # same description as fd 1, so the write order survives
+            `js_opts.stdio[2] = js_opts.stdio[1]`
+            `js_opts.err_redirected = true`
+          else
+            handle_value.call(v, 2, 'w')
+          end
         when :pgroup
-          raise(::ArgumentError) if v.is_a?(::Integer) && v < 0
-          raise ::NotImplementedError, ':pgroup option is not available'
+          # nil/false = stay in the calling process group (node's default);
+          # 0/true = the child becomes a group leader (node detached: true);
+          # a given pgid cannot be joined without a setpgid seam, but the
+          # child already sits in the parent's group, which is the only
+          # value the specs ask for.
+          if v.nil? || v == false
+            # default
+          elsif v == true || v == 0
+            `js_opts.detached = true`
+          else
+            v = `$coerce_to_or_raise(v, Opal.Integer, "to_int")`
+            raise(::ArgumentError, 'negative process group') if v < 0
+          end
         when :new_group
           raise ::NotImplementedError, ':new_group option is not available'
         when :umask
-          raise ::NotImplementedError, ':umask option is not available'
+          # CRuby's rbConvertUmask: the argument goes through NUM2LONG -
+          # non-numbers via #to_int (TypeError), NaN/Infinity as a Float and
+          # values past the signed-long range answer RangeError.
+          if `typeof v === 'number' && !Number.isInteger(v)`
+            if `isNaN(v)`
+              raise(::RangeError, 'float NaN out of range of integer')
+            elsif `v === Infinity || v === -Infinity`
+              raise(::RangeError, "float #{`v < 0 ? '-Infinity' : 'Infinity'`} out of range of integer")
+            end
+            v = v.to_i
+          else
+            v = `$coerce_to_or_raise(v, Opal.Integer, "to_int")`
+          end
+          if v >= 2**32
+            raise(::RangeError, "integer #{v} too big to convert to 'unsigned int'")
+          elsif v <= -(2**32)
+            raise(::RangeError, "integer #{v} too small to convert to 'unsigned int'")
+          end
+          spawn_umask = v
         when :unsetenv_others
           ::Opal.check_spawn_bool_opt('unsetenv_others', v)
           merge_env = false if v
@@ -227,15 +299,15 @@ module ::Opal
           if k.to_s.start_with?('rlimit_')
             raise ::NotImplementedError, ':rlimit_* options are not available'
           elsif k.is_a?(::Integer)
-            if 0 <= k && k <= 2
-              if v.is_a?(::Integer)
-                `js_opts.stdio[k] = v`
-              else
-                handle_value.call(v, k, k == 0 ? 'r' : 'w')
-              end
+            # any fd key maps to a child descriptor: node duplicates a
+            # stdio array entry into the child at its array index
+            raise(::ArgumentError, 'negative fd') if k < 0
+            if v.is_a?(::Integer)
+              `js_opts.stdio[k] = v`
             else
-              raise ::NotImplementedError, 'only limited redirection possible for fd 0, 1, 2'
+              handle_value.call(v, k, k == 0 ? 'r' : 'w')
             end
+            `if (k === 2) js_opts.err_redirected = true`
           elsif k.is_a?(::Array)
             k.each { |ky| raise(::ArgumentError, 'invalid stdio key') unless ky == :err || ky == :out }
             handle_value.call(v, 1, 'w')
@@ -245,6 +317,22 @@ module ::Opal
           end
         end
       end
+    end
+
+    unless close_others == true
+      %x{
+        // CRuby's close_others default (false): the fds the program asked
+        // to keep across exec reach the child. Opal's fds all carry
+        // CLOEXEC at the OS level (node's default), so the spawn side
+        // cannot read the flag - it reads the registry IO#close_on_exec=
+        // maintains instead, and node duplicates a stdio entry into the
+        // child clearing CLOEXEC itself.
+        if (Opal.io_keep_on_exec && js_opts.stdio && typeof js_opts.stdio === 'object') {
+          for (const fd of Opal.io_keep_on_exec) {
+            if (fd > 2) js_opts.stdio[fd] = fd;
+          }
+        }
+      }
     end
 
     args.map! do |ag|
@@ -266,8 +354,40 @@ module ::Opal
       `js_opts.shell = true`
     end
 
+    # CRuby checks the command's executability before the spawn returns,
+    # when the command line reaches exec directly (no shell pattern in
+    # the single-string form); a missing command answers ENOENT naming
+    # the bare token - and leaves $? at 127 - before spawn ever returns.
+    if `$platform.precheck_exec` && !cmdname.match?(/[<>|&;*?\\$(){}\[\]!~\x60'"=]/)
+      cmdtok = cmdname.split(/\s+/).first
+      # the search honours a PATH the program passed in the env Hash
+      bad = `$platform.precheck_exec(#{cmdtok}.toString(), js_env["PATH"] != null ? String(js_env["PATH"]) : null)`
+      if `bad != null`
+        # spawn leaves the reaped child's 127 in $?; exec leaves $? alone
+        unless `js_opts.exec === true`
+          `Opal.gvar_set_child_status(#{::Process::Status.new(`{ status: 127, flags: 4 }`, nil)})`
+        end
+        errcode = `bad[0]`
+        klass = (Errno.const_get(errcode) rescue Errno::ENOENT)
+        raise(klass, `bad[1]`)
+      end
+    end
+
     # without out raises error 'Unsupported xstr part: js_return (RuntimeError)', so we need to set out
-    out = `$platform.process_spawn(#{cmdname}.toString(), #{args}, js_opts)`
+    # (both seam modes create the child synchronously (uv_spawn), so the
+    # umask swap around the call is exactly what the child inherits)
+    out = if spawn_umask
+            # node's process.umask takes the mode_t as an unsigned word -
+            # CRuby's C cast gives the same for negatives
+            old_umask = `process.umask(#{spawn_umask & 0xffffffff})`
+            begin
+              `$platform.process_spawn(#{cmdname}.toString(), #{args}, js_opts)`
+            ensure
+              `process.umask(#{old_umask})`
+            end
+          else
+            `$platform.process_spawn(#{cmdname}.toString(), #{args}, js_opts)`
+          end
     [cmdname, out]
   ensure
     opened_files&.each(&:close)
