@@ -1,5 +1,9 @@
 # NOTE: run npm run format-filters after changing this file
 opal_filter "Exception" do
+  fails "Exception#== returns false if the two exceptions differ only in their backtrace" # ruby_exe is not available in browsers
+  fails "Exception#== returns false if the two exceptions differ only in their message" # ruby_exe is not available in browsers
+  fails "Exception#== returns false if the two exceptions inherit from Exception but have different classes" # ruby_exe is not available in browsers
+  fails "Exception#== returns true if both exceptions have the same class, the same message, and the same backtrace" # ruby_exe is not available in browsers
   fails "Interrupt.new returns an instance of interrupt with no message given" # NoMethodError: undefined method `[]' for nil
   fails "Interrupt.new takes an optional message argument" # NoMethodError: undefined method `[]' for nil
   fails "SignalException can be rescued" # NotImplementedError: NotImplementedError
