@@ -28,6 +28,10 @@ if (navigator.userAgent.includes("Windows")) {
 
 // Some platform info
 platform.sysname = ()=>platform.name;
+// Browsers have no fds and no fcntl: the three standard descriptors are
+// the console, with CRuby's usual directions (the mode-less IO.new(fd)
+// default and the mode refusal in io_open both consult this).
+platform.fd_flags = (fd) => (fd === 0 ? 0 : fd === 1 || fd === 2 ? 1 : null);
 
 if (navigator.userAgent.includes("Linux")) {
   // sys/resource.h; RLIM_INFINITY rounds to the even double 2**64, past JS
