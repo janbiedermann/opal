@@ -772,6 +772,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   any: corelib methods on raise/rescue/constructor paths must carry the
   splat/optional shapes CRuby's C versions have, and drill probes cannot
   see arity bugs - reproduce them with `node exe/drill -A file.rb`.
+- The `rubyspec_specials` compile-time guards (lib/opal/compiler/nodes/rubyspec.mjs)
+  make ONE static decision - a literal `:opal` argument, whose
+  `platform_is_not`/`not_supported_on` blocks are dropped; every other
+  platform guard stays a runtime call. The old xstring check also dropped
+  blocks whose *body* merely contained a backtick, so
+  `platform_is_not :windows do; @gid = \`id -g\`; end` (ruby/spec's
+  getgrgid family, kernel/backtick_spec) silently registered ZERO
+  examples - a PATTERN leg reporting "0 examples, 0 failures" for a file
+  that clearly has specs is this bug. The rubyspec/filters.rb fixture
+  plus spec/lib/compiler/rubyspec_specials.test.mjs pin the semantics; a
+  change here reshuffles the whole mspec matrix (it had been hiding ~40
+  examples), and guard *lambdas* (`guard -> { IO.popen ... }`) then run
+  at file-load time - on browser runners only the spec/selection
+  exclusions keep such files from spawning.
 - Kernel#raise follows CRuby's raise.c: the `#exception` protocol is
   called with all remaining args through `$send(first, 'exception', rest)`
   - the BARE name, because '$exception' gets jsid'd to '$$exception',
