@@ -151,10 +151,14 @@
 
   // $=: no longer effective, warns on both sides; keeps the assigned value.
   function $gvar_ignore_effect(name) {
+    // One warning per Ruby call site. The site is the caller-frame window
+    // of the stack: engines number frames differently (V8's caller line is
+    // not SpiderMonkey's), so a single fixed index collides different call
+    // sites on Firefox - the joined window keys them apart on every engine.
     var site = '<gvar>';
     try {
       var st = new Error().stack.split('\n');
-      if (st.length > 3) site = st[3].trim();
+      if (st.length > 3) site = st.slice(2, 6).map(function (l) { return l.trim(); }).join('|');
     } catch { /* keep the generic key */ }
     var key = name + '@' + site;
     if ($gvar_warn_once.has(key)) return;

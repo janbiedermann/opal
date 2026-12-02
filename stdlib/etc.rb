@@ -8,8 +8,85 @@ module Etc
   Passwd = ::Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell)
   Passwd.include ::Enumerable
 
+  # confname values for the configuration variables ruby/spec's Etc suite
+  # exercises; the numbers are glibc's, the C library whose sysconf()/
+  # confstr() numbers CRuby reports on Linux (the reference platform).
+  SC_ARG_MAX = 0
+  SC_CHILD_MAX = 1
+  SC_CLK_TCK = 2
+  SC_NGROUPS_MAX = 3
+  SC_OPEN_MAX = 4
+  SC_STREAM_MAX = 5
+  SC_TZNAME_MAX = 6
+  SC_VERSION = 29
+  SC_PAGESIZE = 30
+  SC_RE_DUP_MAX = 44
+  SC_LOGIN_NAME_MAX = 71
+  SC_TTY_NAME_MAX = 72
+  SC_SYMLOOP_MAX = 173
+  SC_HOST_NAME_MAX = 180
+  CS_PATH = 0
+
+  # confname number -> getconf(1) variable name. SC_VERSION has no getconf
+  # spelling here (it is the _POS2_VERSION POSIX conformance year, which
+  # sysconf answers as the 2008 baseline); CS_PATH falls back to the POSIX
+  # default when getconf leaves it undefined.
+  SYSCONF_VARS = {
+    SC_ARG_MAX => 'ARG_MAX', SC_CHILD_MAX => 'CHILD_MAX', SC_CLK_TCK => 'CLK_TCK',
+    SC_NGROUPS_MAX => 'NGROUPS_MAX', SC_OPEN_MAX => 'OPEN_MAX', SC_STREAM_MAX => 'STREAM_MAX',
+    SC_TZNAME_MAX => 'TZNAME_MAX', SC_PAGESIZE => 'PAGESIZE', SC_RE_DUP_MAX => 'RE_DUP_MAX',
+    SC_LOGIN_NAME_MAX => 'LOGIN_NAME_MAX', SC_TTY_NAME_MAX => 'TTY_NAME_MAX',
+    SC_SYMLOOP_MAX => 'SYMLOOP_MAX', SC_HOST_NAME_MAX => 'HOST_NAME_MAX'
+  }.freeze
+  CONFSTR_VARS = { CS_PATH => 'CS_PATH' }.freeze
+  POSIX_VERSION = 200809
+  POSIX_PATH_DEFAULT = '/bin:/usr/bin'
+
   class << self
-    alias confstr __not_implemented__
+    # The getconf(1) answers, read once on the node runner (Node.js has no
+    # sysconf seam). A browser runner cannot spawn processes, and POSIX
+    # allows a configuration variable to be undefined, so the table stays
+    # empty there: sysconf answers nil for known variables, which is a
+    # conforming answer, and confstr takes the POSIX default for CS_PATH.
+    def confvars
+      return @confvars if defined?(@confvars)
+      @confvars = {}
+      if `$platform.name === 'node'`
+        begin
+          ::IO.popen(['getconf', '-a'], 'r', &:read).each_line do |line|
+            name, value = line.chomp.split(/\s+/, 2)
+            @confvars[name] = value if name && value
+          end
+        rescue StandardError, SystemCallError
+          @confvars = {}
+        end
+      end
+      @confvars
+    end
+
+    def sysconf(name)
+      # Returns system configuration variable using sysconf().
+      number = `$coerce_to_or_raise(#{name}, Opal.Integer, "to_int")`
+      return POSIX_VERSION if number == SC_VERSION
+      var = SYSCONF_VARS[number]
+      ::Kernel.raise Errno::EINVAL, 'sysconf' if var.nil?
+      value = confvars[var]
+      # getconf(1) prints an empty value for an undefined variable on glibc
+      # and the word "undefined" on BSD; anything non-numeric is undefined.
+      digits = value[/\A[+-]?\d+\z/] if value
+      return nil if digits.nil?
+      Integer(digits)
+    end
+
+    def confstr(name)
+      # Returns a system configuration string using confstr().
+      number = `$coerce_to_or_raise(#{name}, Opal.Integer, "to_int")`
+      var = CONFSTR_VARS[number]
+      ::Kernel.raise Errno::EINVAL, 'confstr' if var.nil?
+      value = confvars[var]
+      return value unless value.nil? || value.empty?
+      number == CS_PATH ? POSIX_PATH_DEFAULT : nil
+    end
 
     def endgrent
       # Ends the process of scanning through the /etc/group file begun by ::getgrent, and closes the file.
@@ -232,11 +309,6 @@ module Etc
       # so that the next call to ::getpwent will return the first entry again.
       return nil if `$platform.windows`
       @passwd_file.rewind if @passwd_file
-    end
-
-    def sysconf(name)
-      # Returns system configuration variable using sysconf().
-      nil
     end
 
     def sysconfdir

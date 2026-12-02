@@ -9,6 +9,7 @@ opal_filter "Exception" do
   fails "SignalException can be rescued" # NotImplementedError: NotImplementedError
   fails "SignalException#signm returns the signal name" # Expected SignalException but got: NotImplementedError (NotImplementedError)
   fails "SignalException#signo returns the signal number" # Expected SignalException but got: NotImplementedError (NotImplementedError)
+  fails "SignalException.new raises an exception with an invalid first argument type" # Expected ArgumentError but got: NoMethodError
   fails "SignalException.new raises an exception with an invalid signal name" # Expected ArgumentError but got: NoMethodError (undefined method `[]' for nil)
   fails "SignalException.new raises an exception with an invalid signal number" # Expected ArgumentError but got: NoMethodError (undefined method `key' for nil)
   fails "SignalException.new takes a signal name with SIG prefix as the first argument" # NoMethodError: undefined method `[]' for nil

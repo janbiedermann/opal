@@ -280,7 +280,7 @@ if (Opal.platform.name == "node") {
       let table;
       try {
         table = fs.readFileSync("/proc/self/limits", "utf8");
-      } catch (e) {
+      } catch {
         return null;
       }
       // the label holds single spaces and the columns are padded: the two
@@ -1070,11 +1070,14 @@ if (Opal.platform.name == "node") {
     };
     platform.waitpid = (pid, flags) => spawn_waitpid(pid, flags);
     // Signal.trap keeps the handler AND the disposition mode, the way
-    // CRuby's trap does: a block handler, IGNORE/SIG_IGN, or
-    // DEFAULT/SYSTEM/SIG_DFL (back to the OS disposition). trap answers
-    // the previous one - the Proc, "IGNORE"/"DEFAULT", or nil.
+    // CRuby's trap does: a block handler, IGNORE/SIG_IGN (dropped),
+    // DEFAULT/SYSTEM/SIG_DFL (back to the startup/OS disposition) and
+    // nil (CRuby 4 installs a DO-NOTHING handler - a self-signal survives
+    // but trap answers nil afterwards). trap answers the previous entry:
+    // the Proc, "IGNORE"/"DEFAULT", nil, or "DEFAULT" when nothing was
+    // trapped (CRuby's own handler sits there from Init_signal).
     const trap_mode = (command) => {
-      if (command == null || command === Opal.nil) return null;
+      if (command == null || command === Opal.nil) return "ignore-nil";
       const name = typeof command === "string" ? command : command.$$is_string ? String(command) : null;
       if (name === "IGNORE" || name === "SIG_IGN") return "ignore";
       if (name === "DEFAULT" || name === "SYSTEM" || name === "SIG_DFL") return "default";
@@ -1086,20 +1089,22 @@ if (Opal.platform.name == "node") {
       let last = traps[signal];
       if (last && last.fn) process.off(signal, last.fn);
       let entry = null;
-      if (block) entry = { mode: "block", fn: block };
+      if (block) entry = { mode: "block", answer: block, fn: block };
       else {
         const mode = trap_mode(command);
-        if (mode) entry = { mode };
+        if (mode === "ignore") entry = { mode, answer: "IGNORE" };
+        else if (mode === "ignore-nil") entry = { mode: "ignore", answer: null };
+        else if (mode) entry = { mode, answer: "DEFAULT" };
         else if (command != null && command !== Opal.nil) {
           // a callable object (Method or a #call responder) - CRuby wraps it
           const obj = command;
-          entry = { mode: "block", fn: (s) => (typeof obj === "function" ? obj(s) : obj.$call(s)) };
+          entry = { mode: "block", answer: block, fn: (s) => (typeof obj === "function" ? obj(s) : obj.$call(s)) };
         }
       }
       traps[signal] = entry;
       if (entry && entry.fn) process.on(signal, entry.fn);
-      if (!last) return null;
-      return last.fn ? last.fn : last.mode === "ignore" ? "IGNORE" : "DEFAULT";
+      if (!last) return "DEFAULT";
+      return last.fn ? last.fn : last.answer ?? null;
     };
     // Process.kill on our own pid runs the installed trap handler in the
     // caller's frame (CRuby's synchronous self-signal dispatch); the seam

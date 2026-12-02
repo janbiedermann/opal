@@ -190,7 +190,7 @@ module ::Process
           `{ stdio: [#{$stdin.fileno}, #{$stdout.fileno}, #{$stderr.fileno}], wait: true, exec: true }`
         )
         errcode = `out.error && (typeof out.error === 'string' ? out.error : String(out.error.code || 'EINVAL'))`
-        if `!!errcode`
+        if `errcode`
           klass = (Errno.const_get(errcode) rescue Errno::ENOENT)
           raise(klass, `out.exec_subject || cmdname.toString()`)
         end
@@ -429,27 +429,27 @@ module ::Process
               next
             end
             # trap(sig, :IGNORE) installs SIG_IGN: the signal is dropped.
-            # trap(sig, :DEFAULT) restores SIG_DFL, which rb_f_kill's self
-            # branch hands straight to the OS.
+            # trap(sig, nil) installs a DO-NOTHING handler (same effect for
+            # a self-signal). trap(sig, :DEFAULT) restores CRuby's OWN
+            # startup handler - the same disposition as never trapping.
             disp = `$platform.process_trap_disposition ? $platform.process_trap_disposition(#{signame}.toString()) : null`
             if `disp === 'ignore'`
               count += 1
               next
-            elsif `disp !== 'default'`
-              # No Ruby-level trap: CRuby's own startup handler decides
-              # (Init_signal). It installs its raising handler for INT/HUP/
-              # QUIT/TERM/ALRM/USR1/USR2 - Interrupt for SIGINT, SignalException
-              # for the others - treats SIGPIPE/SIGSYS as no-ops, never raises
-              # for SIGCHLD, and leaves the rest at SIG_DFL for the OS.
-              case signame
-              when 'INT'
-                raise(::Interrupt)
-              when 'HUP', 'QUIT', 'TERM', 'ALRM', 'USR1', 'USR2'
-                raise(::SignalException, signame)
-              when 'PIPE', 'SYS', 'CHLD', 'CLD', 'CONT', 'WINCH', 'EXIT'
-                count += 1
-                next
-              end
+            end
+            # CRuby's own startup handler (Init_signal) decides: it installs
+            # its raising handler for INT/HUP/QUIT/TERM/ALRM/USR1/USR2 -
+            # Interrupt for SIGINT, SignalException for the others - treats
+            # SIGPIPE/SIGSYS as no-ops, never raises for SIGCHLD, and leaves
+            # the rest at SIG_DFL for the OS.
+            case signame
+            when 'INT'
+              raise(::Interrupt)
+            when 'HUP', 'QUIT', 'TERM', 'ALRM', 'USR1', 'USR2'
+              raise(::SignalException, signame)
+            when 'PIPE', 'SYS', 'CHLD', 'CLD', 'CONT', 'WINCH', 'EXIT'
+              count += 1
+              next
             end
             raise(::Errno::ESRCH) if `$platform.kill(pd, #{signame}.toString()) === 'ESRCH'`
             count += 1
