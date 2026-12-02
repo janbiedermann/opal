@@ -1068,19 +1068,50 @@ if (Opal.platform.name == "node") {
       }
       return { status, pid: real_pid || sres.pid, error: errcode, exec_subject: subject, stdout: "", stderr: "" };
     };
-    platform.waitpid = (pid, flags) => spawn_waitpid(pid, flags);    platform.process_trap = (signal, _command, block) => {
+    platform.waitpid = (pid, flags) => spawn_waitpid(pid, flags);
+    // Signal.trap keeps the handler AND the disposition mode, the way
+    // CRuby's trap does: a block handler, IGNORE/SIG_IGN, or
+    // DEFAULT/SYSTEM/SIG_DFL (back to the OS disposition). trap answers
+    // the previous one - the Proc, "IGNORE"/"DEFAULT", or nil.
+    const trap_mode = (command) => {
+      if (command == null || command === Opal.nil) return null;
+      const name = typeof command === "string" ? command : command.$$is_string ? String(command) : null;
+      if (name === "IGNORE" || name === "SIG_IGN") return "ignore";
+      if (name === "DEFAULT" || name === "SYSTEM" || name === "SIG_DFL") return "default";
+      return null;
+    };
+    platform.process_trap = (signal, command, block) => {
       if (block == Opal.nil) block = null;
       signal = "SIG" + signal;
       let last = traps[signal];
-      if (last) process.off(signal, last);
-      traps[signal] = block;
-      if (block && block != Opal.nil) process.on(signal, traps[signal]);
-      return last;
+      if (last && last.fn) process.off(signal, last.fn);
+      let entry = null;
+      if (block) entry = { mode: "block", fn: block };
+      else {
+        const mode = trap_mode(command);
+        if (mode) entry = { mode };
+        else if (command != null && command !== Opal.nil) {
+          // a callable object (Method or a #call responder) - CRuby wraps it
+          const obj = command;
+          entry = { mode: "block", fn: (s) => (typeof obj === "function" ? obj(s) : obj.$call(s)) };
+        }
+      }
+      traps[signal] = entry;
+      if (entry && entry.fn) process.on(signal, entry.fn);
+      if (!last) return null;
+      return last.fn ? last.fn : last.mode === "ignore" ? "IGNORE" : "DEFAULT";
     };
     // Process.kill on our own pid runs the installed trap handler in the
     // caller's frame (CRuby's synchronous self-signal dispatch); the seam
-    // reads what Kernel#trap installed.
-    platform.process_trap_get = (signal) => traps["SIG" + signal] ?? null;
+    // reads what Kernel#trap installed - the handler, and its mode.
+    platform.process_trap_get = (signal) => {
+      const e = traps["SIG" + signal];
+      return e && e.fn ? e.fn : null;
+    };
+    platform.process_trap_disposition = (signal) => {
+      const e = traps["SIG" + signal];
+      return e ? e.mode : null;
+    };
 
     // IO.pipe
     // In process pipe, because Nodejs does not support real pipes synchonously, so lets emulate them.

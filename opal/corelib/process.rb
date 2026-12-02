@@ -421,18 +421,36 @@ module ::Process
         ids.each do |pd|
           if pd == own_pid
             # CRuby runs a registered Signal.trap handler synchronously at
-            # the kill call - the handler's #caller shows this frame; only
-            # the INT/TERM *default* handlers raise (as SignalException).
-            handler = `$platform.process_trap_get ? $platform.process_trap_get(#{signame}.toString()) : undefined`
+            # the kill call - the handler's #caller shows this frame.
+            handler = `$platform.process_trap_get ? $platform.process_trap_get(#{signame}.toString()) : null`
             if `handler != null && handler !== nil`
               handler.call(signame)
               count += 1
               next
             end
-            # With no registered handler CRuby takes the signal's default
-            # disposition: the process dies by the signal itself (the wait
-            # status is signaled, not exit 1), so hand the signal to the OS
-            # rather than raising a Ruby exception.
+            # trap(sig, :IGNORE) installs SIG_IGN: the signal is dropped.
+            # trap(sig, :DEFAULT) restores SIG_DFL, which rb_f_kill's self
+            # branch hands straight to the OS.
+            disp = `$platform.process_trap_disposition ? $platform.process_trap_disposition(#{signame}.toString()) : null`
+            if `disp === 'ignore'`
+              count += 1
+              next
+            elsif `disp !== 'default'`
+              # No Ruby-level trap: CRuby's own startup handler decides
+              # (Init_signal). It installs its raising handler for INT/HUP/
+              # QUIT/TERM/ALRM/USR1/USR2 - Interrupt for SIGINT, SignalException
+              # for the others - treats SIGPIPE/SIGSYS as no-ops, never raises
+              # for SIGCHLD, and leaves the rest at SIG_DFL for the OS.
+              case signame
+              when 'INT'
+                raise(::Interrupt)
+              when 'HUP', 'QUIT', 'TERM', 'ALRM', 'USR1', 'USR2'
+                raise(::SignalException, signame)
+              when 'PIPE', 'SYS', 'CHLD', 'CLD', 'CONT', 'WINCH', 'EXIT'
+                count += 1
+                next
+              end
+            end
             raise(::Errno::ESRCH) if `$platform.kill(pd, #{signame}.toString()) === 'ESRCH'`
             count += 1
             next
