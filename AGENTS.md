@@ -674,6 +674,24 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   lingering `firefox` processes. On a minimal EL10 system the browsers need
   `dnf install atk at-spi2-atk at-spi2-core libXcomposite libXdamage
   libXfixes libXrandr mesa-libgbm libxkbcommon alsa-lib gtk3 libXcursor`.
+ - Browser legs (`node tasks/test.mjs mspec_ruby -R chrome|firefox`) break when a
+   corelib seam exists on node only: the STD streams are modeless
+   `IO.new(1, path: '<STDOUT>')`, and `io_open`'s mode default and mode refusal
+   consult `platform.fd_flags` (node reads `/proc/self/fdinfo`; browsers.js must
+   answer the console directions 0-read/1-2-write) — without the seam `$stdout`
+   opens read-only and the whole bundle dies at boot with "not opened for
+   writing (IOError)". Browsers have no locale env: `Encoding.locale_charmap`
+   answers ANSI_X3.4-1968, so `find('locale')` is US-ASCII — ENV strings must be
+   tagged with `Encoding.find('locale')`, not their literal tag (node's UTF-8
+   locale hides that). And the once-per-site dedup of the `$=` gvar warning must
+   not key one fixed `stack.split('\n')[N]` index: SpiderMonkey counts frames
+   differently from V8, so two different spec lambdas share a key (the joined
+   caller-frame window keys them apart). Judge a browser run by its failure-name
+   SET diffed against a stored baseline log, not by counts — the unfiltered
+   "An exception occurred during: before/after :each" contamination names
+   multiply whenever filters activate new examples. Filter browser-infeasible
+   names into `spec/filters/platform/<runner>/*.rb` (per runner) and re-run
+   `npm run format-filters` — an unindented filter line is silently dropped.
 - When porting Ruby bodies to `%x{}` JS: a raw `catch` that swallows an exception must call
   `$pop_exception(e)` (helper `pop_exception`) or `$!` leaks and later `raise`s get a wrong
   `cause`; JS regexes have no `\A`/`\Z` (use `^`/`$`); Opal `nil` is truthy in JS, so test
