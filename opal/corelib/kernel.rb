@@ -286,10 +286,6 @@ module ::Kernel
         value = str;
       }
 
-      if (value === "0") {
-        return 0;
-      }
-
       if (base === undefined) {
         base = 0;
       } else {
@@ -301,6 +297,13 @@ module ::Kernel
             return nil;
           }
         }
+      }
+
+      // CRuby's "0" (with any surrounding whitespace or sign) answers 0;
+      // the octal-flag rewrite below would strip the lone digit and leave
+      // an unparseable string
+      if (/^\s*[+-]?0\s*$/.test(value)) {
+        return 0;
       }
 
       str = value.toLowerCase();
