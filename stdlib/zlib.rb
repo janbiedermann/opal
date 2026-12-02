@@ -61,6 +61,10 @@ module Zlib
     // A Ruby String to a Buffer, through #bytes so the encoding is respected:
     // a binary String holds one byte per character, text holds its own bytes.
     function $buffer(str) {
+      // (the platform check runs first: a browser has no Buffer global, so
+      // the call must answer the zlib guard's NotImplementedError, not a JS
+      // ReferenceError that escapes every Ruby rescue)
+      $zlib();
       return Buffer.from(str.$bytes());
     }
 
