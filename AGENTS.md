@@ -2099,12 +2099,16 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   *by* the signal through `Opal.signal_death`'s re-kill — that is what makes
   the wait status `signaled?` with `termsig`); PIPE/SYS/CHLD/CLD/CONT/WINCH
   are dropped, the rest reach the OS. Trap entries carry their DISPOSITION
-  (block/ignore/default): IGNORE drops the signal, DEFAULT hands it to the
-  OS, and trap answers the previous entry as the Proc, "IGNORE"/"DEFAULT"
-  or nil. Handing a no-handler self-SIGTERM straight to node instead
+  (block/ignore/default): IGNORE *and trap(sig, nil)* drop the signal (nil
+  installs CRuby 4's do-nothing handler); DEFAULT restores CRuby's OWN
+  startup handler — the same path as a fresh state (raise-set etc), NOT the
+  OS; and trap answers the previous entry as the Proc, "IGNORE"/"DEFAULT",
+  nil (after a nil trap) or "DEFAULT" when nothing was Ruby-trapped. Handing a no-handler self-SIGTERM straight to node instead
   SIGTERM-kills the mspec runner mid-file: the leg prints no `N examples`
   line and its last output is the spawn sentinel's `sh -c ... Killed` lines
-  (`exception/signo_spec.rb` is that spec). `SignalException#signm` is an
+  (`exception/signo_spec.rb` is that spec — and the trap(:SIGTERM, "DEFAULT")
+  that kill_spec's ensure restores from a fresh trap's answer re-arms it, so
+  a wrong DEFAULT disposition kills the runner again from file #1535 on). `SignalException#signm` is an
   alias of #message; `SignalException.new` arity splits per arg shape (the
   name form takes 1 arg, the Integer form 1..2 — the 2nd becomes the message
   verbatim, nil answers the class name), and `Interrupt.new` never validates
