@@ -190,7 +190,7 @@ module ::Process
           `{ stdio: [#{$stdin.fileno}, #{$stdout.fileno}, #{$stderr.fileno}], wait: true, exec: true }`
         )
         errcode = `out.error && (typeof out.error === 'string' ? out.error : String(out.error.code || 'EINVAL'))`
-        if `!!errcode`
+        if `errcode`
           klass = (Errno.const_get(errcode) rescue Errno::ENOENT)
           raise(klass, `out.exec_subject || cmdname.toString()`)
         end

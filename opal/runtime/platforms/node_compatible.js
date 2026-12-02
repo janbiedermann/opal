@@ -280,7 +280,7 @@ if (Opal.platform.name == "node") {
       let table;
       try {
         table = fs.readFileSync("/proc/self/limits", "utf8");
-      } catch (e) {
+      } catch {
         return null;
       }
       // the label holds single spaces and the columns are padded: the two
