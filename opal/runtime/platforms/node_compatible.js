@@ -157,6 +157,12 @@ if (Opal.platform.name == "node") {
       platform.RLIMIT_NOFILE = 7;
       platform.RLIMIT_MEMLOCK = 8;
       platform.RLIMIT_AS = 9;
+      platform.RLIMIT_LOCKS = 10;
+      platform.RLIMIT_SIGPENDING = 11;
+      platform.RLIMIT_MSGQUEUE = 12;
+      platform.RLIMIT_NICE = 13;
+      platform.RLIMIT_RTPRIO = 14;
+      platform.RLIMIT_RTTIME = 15;
     }
 
     // Syscalls
@@ -177,6 +183,132 @@ if (Opal.platform.name == "node") {
     platform.getgroups = typeof process.getgroups === "function" ? process.getgroups : () => [];
     platform.getpid = () => process.pid;
     platform.getppid = () => process.ppid;
+    // Process.getpgid: node has no getpgid(2); /proc/<pid>/stat answers the
+    // same field POSIX does. "0" means this process, and a dead pid answers
+    // ESRCH like the syscall. The comm field can hold spaces and parens, so
+    // the numeric tail is read after the last ")".
+    platform.getpgid = (pid) => {
+      const target = pid === 0 ? process.pid : pid;
+      let stat;
+      try {
+        stat = fs.readFileSync("/proc/" + target + "/stat", "utf8");
+      } catch (e) {
+        if (e.code === "ENOENT") Opal.Kernel.$raise(Opal.Errno.ESRCH.$new());
+        return null;
+      }
+      const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      const pgid = parseInt(rest[2], 10);
+      return Number.isNaN(pgid) ? null : pgid;
+    };
+    // Process.getrlimit: /proc/self/limits carries the same table the
+    // syscall reads; "unlimited" answers null and the corelib substitutes
+    // RLIM_INFINITY.
+    platform.getrlimit = (resource) => {
+      const RLIMIT_NAMES = [
+        "cpu time",
+        "file size",
+        "data size",
+        "stack size",
+        "core file size",
+        "resident set",
+        "processes",
+        "open files",
+        "locked memory",
+        "address space",
+        "file locks",
+        "pending signals",
+        "msgqueue size",
+        "nice priority",
+        "realtime priority",
+        "realtime timeout",
+      ];
+      const name = RLIMIT_NAMES[resource];
+      if (name === undefined) return null;
+      let table;
+      try {
+        table = fs.readFileSync("/proc/self/limits", "utf8");
+      } catch (e) {
+        return null;
+      }
+      // the label holds single spaces and the columns are padded: the two
+      // value fields are the first numeric/"unlimited" word run, the units
+      // word follows them (and "Max nice priority" has no units word)
+      const isValue = (w) => w === "unlimited" || /^\d+$/.test(w);
+      for (const line of table.split("\n")) {
+        const fields = line.trim().split(/\s+/);
+        if (fields[0] !== "Max" || fields.length < 4) continue;
+        let i = 1;
+        while (i < fields.length && !isValue(fields[i])) i++;
+        if (fields.length - i < 2) continue;
+        const label = fields.slice(1, i).join(" ");
+        if (label === name) {
+          // "unlimited" answers null here: 2**64-1 does not survive JS
+          // numbers, and the corelib substitutes RLIM_INFINITY as a Ruby
+          // Integer
+          const val = (s) => (s === "unlimited" ? null : parseInt(s, 10));
+          return { cur: val(fields[i]), max: val(fields[i + 1]) };
+        }
+      }
+      return null;
+    };
+    // Process.setrlimit: prlimit(1) with no command is the syscall; it
+    // runs synchronously, so the transient change is invisible.
+    platform.setrlimit = (resource, cur, max) => {
+      const RLIMIT_OPTS = [
+        "--cpu",
+        "--fsize",
+        "--data",
+        "--stack",
+        "--core",
+        "--rss",
+        "--nproc",
+        "--nofile",
+        "--memlock",
+        "--as",
+        "--locks",
+        "--sigpending",
+        "--msgqueue",
+        "--nice",
+        "--rtprio",
+        "--rttime",
+      ];
+      const opt = RLIMIT_OPTS[resource];
+      if (opt === undefined) return false;
+      const fmt = (v) => (v >= 2 ** 64 - 1 || v < 0 ? "unlimited" : String(v));
+      try {
+        child_process.execFileSync(
+          "/usr/bin/prlimit",
+          [opt + "=" + fmt(cur) + ":" + fmt(max), "--pid=" + process.pid],
+          { stdio: "ignore" },
+        );
+      } catch (e) {
+        Opal.Kernel.$raise(Opal.SystemCallError, "prlimit failed: " + (e.message || e));
+      }
+      return true; // success: the corelib answers nil
+    };
+    // Process.sysconf: the handful of names reachable without a libc call.
+    platform.SC_NGROUPS_MAX = "NGROUPS_MAX";
+    platform.SC_PAGE_SIZE = "PAGE_SIZE";
+    platform.SC_NPROCESSORS_ONLN = "NPROCESSORS_ONLN";
+    platform.SC_CLK_TCK = "CLK_TCK";
+    platform.sysconf = (name) => {
+      switch (name) {
+        case "NGROUPS_MAX":
+          try {
+            return parseInt(fs.readFileSync("/proc/sys/kernel/ngroups_max", "utf8"), 10);
+          } catch {
+            return 65536;
+          }
+        case "PAGE_SIZE":
+          return (os.pageSizes && os.pageSizes[0]) || 4096;
+        case "NPROCESSORS_ONLN":
+          return os.cpus().length;
+        case "CLK_TCK":
+          return 100;
+        default:
+          return null;
+      }
+    };
     // CLOCK_PROCESS_CPUTIME_ID / CLOCK_THREAD_CPUTIME_ID: process.cpuUsage
     // counts from process boot, as CRuby's getrusage(2)-based clocks do;
     // microseconds -> the millisecond unit the clock table uses. Opal runs
@@ -185,7 +317,7 @@ if (Opal.platform.name == "node") {
       const u = process.cpuUsage();
       return (u.user + u.system) / 1000;
     };
-    platform.getpriority = (_kind, pid) => os.getPriority(pid);
+    platform.getpriority = (kind, pid) => os.getPriority(pid === 0 || pid === process.pid ? process.pid : pid);
     platform.getuid = typeof process.getuid === "function" ? process.getuid : () => -1;
     platform.initgroups =
       typeof process.initgroups === "function" ? (user, gid) => action(process.initgroups, user, gid) : () => [];
@@ -236,7 +368,8 @@ if (Opal.platform.name == "node") {
       if (typeof process.setgroups === "function") return action(process.setgroups, grps);
       return [];
     };
-    platform.setpriority = (_kind, pid, prio) => action(os.setPriority, pid, prio);
+    platform.setpriority = (_kind, pid, prio) =>
+      action((p) => (os.setPriority(pid === 0 ? process.pid : pid, p), 0), prio);
     platform.setproctitle = (title) => {
       process.title = title;
     };

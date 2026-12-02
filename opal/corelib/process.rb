@@ -262,7 +262,7 @@ module ::Process
       def getpgid(pid)
         # Returns the process group ID for the given process ID pid
         pid = `$coerce_to_or_raise(pid, Opal.Integer, "to_int")`
-        `$platform.getpgid(pid)`
+        Integer(`$platform.getpgid(pid)`)
       end
 
       def getpgrp
@@ -279,29 +279,52 @@ module ::Process
         # Returns the scheduling priority for specified process, process group, or user.
         kind = `$coerce_to_or_raise(kind, Opal.Integer, "to_int")`
         id = `$coerce_to_or_raise(id, Opal.Integer, "to_int")`
-        `$platform.getpriority(kind, id)`
+        Integer(`$platform.getpriority(kind, id)`)
       end
     else
       alias getpriority __not_implemented__
     end
 
+    %x{
+      // (an Opal x-string temp read of a JS null compiles to `v ??= nil`
+      // first, so the null check has to stay inside the JavaScript)
+      function $rlimit_or_inf(v, inf) { return v == null ? inf : v; }
+    }
+
+    def rlimit_resource(resource)
+      # CRuby's rlimit id argument: an Integer, a String/Symbol name (the
+      # RLIMIT_ prefix is implicit), or an object going through #to_str
+      # first and #to_int only when that misses.
+      return resource if resource.is_a?(::Integer)
+      name = nil
+      %x{
+        if (resource.$$is_string) {
+          name = resource;
+        } else {
+          var s = $coerce_to_or_nil(resource, Opal.String, 'to_str');
+          if (s != null && s !== nil) name = s;
+        }
+      }
+      unless name
+        return `$coerce_to_or_raise(resource, Opal.Integer, "to_int")`
+      end
+      id = `Opal.Process["RLIMIT_" + name.toString()]`
+      raise(::ArgumentError, "invalid resource name: #{name}") if `id === undefined`
+      id
+    end
+
     if `$platform.getrlimit`
       def getrlimit(resource)
         # Returns a 2-element array of the current (soft) limit and
-        # maximum (hard) limit for the given resource.
-        rsrc = if resource.is_a?(::Integer)
-                 resource
-               elsif resource.is_a?(::String) || resource.is_a?(::Symbol)
-                 resource = resource.to_s
-                 `$platform["RLIMIT_" + resource.toString()]`
-               else
-                 `$coerce_to_or_nil(resource, Opal.String, "to_str")` || `$coerce_to_or_raise(resource, Opal.Integer, "to_int")`
-               end
-        raise(::ArgumentError, 'unknown resource') unless rsrc
+        # maximum (hard) limit for the given resource. CRuby's message
+        # for an unknown name is 'invalid resource name: NAME'.
+        rsrc = rlimit_resource(resource)
         result = `$platform.getrlimit(rsrc)`
-        # TODO: remove the Number() below when BigInt support has been merged
-        # The Number() causes rounding errors
-        [`Number(result.cur)`, `Number(result.max)`]
+        raise(::Errno::EINVAL, 'invalid resource') if `result == null`
+        inf = (1 << 64) - 1
+        # the seam answers null for "unlimited"; RLIM_INFINITY as a Ruby
+        # Integer (the JS number would round to 2**64)
+        [`$rlimit_or_inf(result.cur, inf)`, `$rlimit_or_inf(result.max, inf)`]
       end
     else
       alias getrlimit __not_implemented__
@@ -513,18 +536,11 @@ module ::Process
       def setrlimit(resource, cur, max = nil)
         # Sets limits for the current process for the given resource
         # to cur_limit (soft limit) and max_limit (hard limit); returns nil.
-        rsrc = if resource.is_a?(::Integer)
-                 resource
-               elsif resource.is_a?(::String) || resource.is_a?(::Symbol)
-                 resource = resource.to_s
-                 `$platform["RLIMIT_" + resource.toString()]`
-               else
-                 `$coerce_to_or_nil(resource, Opal.String, "to_str")` || `$coerce_to_or_raise(resource, Opal.Integer, "to_int")`
-               end
-        raise(::ArgumentError, 'unknown resource') unless rsrc
+        rsrc = rlimit_resource(resource)
         cur = `$coerce_to_or_raise(cur, Opal.Integer, "to_int")`
-        max = max ? `$coerce_to_or_raise(max, Opal.Integer, "to_int")` : cur
-        `$platform.setrlimit(rsrc, BigInt(cur), BigInt(max))`
+        max = max.nil? ? cur : `$coerce_to_or_raise(max, Opal.Integer, "to_int")`
+        res = `$platform.setrlimit(rsrc, cur, max)`
+        raise(::Errno::EINVAL, 'invalid resource') if `res === false`
         nil
       end
     else
