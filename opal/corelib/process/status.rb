@@ -1,3 +1,6 @@
+# backtick_javascript: true
+# helpers: platform, coerce_to_or_raise
+
 module ::Process
   class Status
     # status interpretation flags:
@@ -8,9 +11,20 @@ module ::Process
     # PROCESS_STOPPED   16
 
     def self.wait(pid = -1, flags = 0)
-      # Like Process.wait, but returns a Process::Status object (instead of an integer pid or nil)
-      _pid, status = ::Process.wait2(pid, flag)
-      status
+      # Like Process.wait, but returns a Process::Status object (instead of
+      # an integer pid or nil); unlike Process.wait it never touches $?.
+      # With no child to wait for CRuby wraps the failed waitpid(2) into a
+      # Status answering pid -1 and the exit-0 shape, not an ECHILD raise.
+      pid = `$coerce_to_or_raise(pid, Opal.Integer, "to_int")`
+      result = `$platform.waitpid(pid, flags)`
+      return nil if `result.pid === null` # WNOHANG: the child is still running
+      if `result.pid === -1`
+        return new(`{ status: 0, flags: 4, signal: null }`, -1)
+      end
+      new(
+        `{ status: result.status, flags: result.exited ? 4 : (result.signal == null ? 0 : 8), signal: result.signal }`,
+        `result.pid`
+      )
     end
 
     def initialize(status, pid)
@@ -40,12 +54,11 @@ module ::Process
 
     def exitstatus
       # Returns the least significant eight bits of the return code of the process if it has exited
-      @status.JS[:status] || nil
+      `#{@status.JS[:status]} ?? nil` if exited?
     end
 
     def inspect
-      # Returns a string representation of self
-      "#<Process::Status: pid #{@pid} exit #{exitstatus}>"
+      "#<Process::Status: #{to_s}>"
     end
 
     attr_reader :pid # Returns the process ID of the process
@@ -83,7 +96,7 @@ module ::Process
     def to_i
       # The wait status word, as waitpid() reports it: the exit status in the
       # high byte and the signal that ended the process in the low one.
-      ((@status.JS[:status] || 0) << 8) | (termsig || 0)
+      ((exitstatus || 0) << 8) | (termsig || 0)
     end
 
     def >>(digits)
@@ -93,7 +106,11 @@ module ::Process
     end
 
     def to_s
-      "pid #{@pid} exit #{exitstatus}"
+      if signaled?
+        "pid #{@pid} #{::Signal.signame(termsig)} (signal #{termsig})"
+      else
+        "pid #{@pid} exit #{exitstatus}"
+      end
     end
   end
 end

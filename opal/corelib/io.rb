@@ -1192,9 +1192,10 @@ class ::IO
       // a closed pipe reading end answers EPIPE here, as its write(2) does)
       close_finalize(self);
       let status = (self.fd && truthy(self.autoclose)) ? $platform.io_close(self.fd) : nil;
-      if (status !== nil && status !== undefined) {
-        // must have been a #popen
-        Opal.gvar_set_child_status(#{::Process::Status}.$new({ status: status, flags: 4 }, self.pid ?? nil));
+      if (status !== null && status !== nil && status !== undefined) {
+        // must have been a #popen: the seam answers a Status-shaped object
+        // (exit code + EXITED flag, or signal + SIGNALED)
+        Opal.gvar_set_child_status(#{::Process::Status}.$new(status, self.pid ?? nil));
       }
       self.closed = 'both';
       self.pid = nil;

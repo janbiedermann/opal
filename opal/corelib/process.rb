@@ -405,19 +405,19 @@ module ::Process
               count += 1
               next
             end
-            raise(::SignalException, 'TERM') if signame == 'TERM'
-            raise(::Interrupt) if signame == 'INT'
-            next if signame == 'EXIT'
+            # With no registered handler CRuby takes the signal's default
+            # disposition: the process dies by the signal itself (the wait
+            # status is signaled, not exit 1), so hand the signal to the OS
+            # rather than raising a Ruby exception.
+            raise(::Errno::ESRCH) if `$platform.kill(pd, #{signame}.toString()) === 'ESRCH'`
+            count += 1
+            next
           end
           # ESRCH must reach the caller: ruby/spec uses kill(0, pid) as the
           # "process is gone" probe after waiting for it
           raise(::Errno::ESRCH) if `$platform.kill(pd, #{signame}.toString()) === 'ESRCH'`
           count += 1
         end
-        # emulation for other specs to pass
-        ps = Process::Status.new(`{ status: 0, flags: 4 }`, ids[ids.size - 1])
-        `ps.signaled = true`
-        `Opal.gvar_set_child_status(ps)`
         count
       end
     else

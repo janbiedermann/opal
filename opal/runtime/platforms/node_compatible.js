@@ -193,13 +193,15 @@ if (Opal.platform.name == "node") {
       // signal is a bare signal name ("TERM"), or "0" for the liveness
       // probe; answers "ESRCH" when the process is gone so the corelib can
       // raise the Ruby errno itself (a thrown node error would only reach a
-      // bare rescue and vanish)
+      // bare rescue and vanish). The Signal.list map is keyed by those bare
+      // names, so look the name up as it stands (an "SIG"+name key never hit
+      // it and node silently fell back to its SIGTERM default).
       if (signal !== "0" && children[pid]) {
-        children[pid].kill(platform.process_sig_list.get("SIG" + signal));
+        children[pid].kill(platform.process_sig_list.get(signal));
         delete children[pid];
         return null;
       }
-      const sig = signal === "0" ? 0 : platform.process_sig_list.get("SIG" + signal);
+      const sig = signal === "0" ? 0 : platform.process_sig_list.get(signal);
       try {
         process.kill(pid, sig);
       } catch (e) {
@@ -1221,12 +1223,15 @@ if (Opal.platform.name == "node") {
           fs.closeSync(this.pfd);
         } catch {}
         fs.rmSync(this.ptd, { recursive: true });
-        if (!this.chpr) return 0;
-        // (a signal death - the run timeout's SIGTERM among them - carries
-        // a null status: hand that through, CRuby's $? answers a Status with
-        // a nil exitstatus for a killed child, and exitCode only exists on
-        // the async spawn object)
-        return this.chpr.status ?? this.chpr.exitCode ?? null;
+        if (!this.chpr) return null;
+        // A Process::Status-shaped answer for IO#close to drop into $?:
+        // the exit code under the EXITED flag, or the terminating signal
+        // under SIGNALED (a signal death - the run timeout's SIGTERM among
+        // them - carries a null status on node's result object).
+        const code = this.chpr.status ?? this.chpr.exitCode;
+        if (code != null) return { status: code, flags: 4, signal: null };
+        const sig = this.chpr.signal ? os.constants.signals[this.chpr.signal] || null : null;
+        return { status: null, flags: sig === null ? 4 : 8, signal: sig };
       }
     }
 
