@@ -1185,6 +1185,24 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   loses the write ORDER, and mspec's `ruby_exe(..., args: "2>&1")` turns
   into exactly that popen option (the at_exit/END stderr specs read the
   merged stream).
+- Child-output byte fidelity (the popen read seam): `process_spawn`'s wait
+  path must not answer `res.stdout.toString()` (a lossy UTF-8 decode turns
+  an invalid byte into U+FFFD) - it decodes through a fatal TextDecoder
+  try with a latin1 fallback and returns `stdout_raw`/`stderr_raw`, and
+  `Kernel#\`` tags a raw answer like io/buffer.rb's decode_buffer (boxed
+  String, `binary_encoding = BINARY`, then set_encoding(default_external)
+  as a label only; the label is NEVER BINARY - CRuby probes show the
+  default_external tag even for broken bytes). The COMMAND side of a
+  backtick never transports raw bytes (node spawn strings are UTF-8); the
+  `\xC2`-in-a-command-literal spec passes anyway because `String#==`
+  compares characters and the U+00C2 char's `.b` answers byte 194.
+  Compile side, shell xstrings build their parts through
+  `stringPieces`/`OpalStrPiece` (the parser's `unescaped` replaces broken
+  \xHH escapes with U+FFFD, so a literal with a broken escape must come
+  from the raw source as a `$str(...,"BINARY")` piece). Debug trap:
+  probing whether an edit reached the live bundle with
+  `fn.toString().includes(marker)` LIES when the edited code landed in a
+  separate helper function - probe behavior instead.
 - Kernel functional odds (c43707592): CRuby 4 has NO Object#=~ (the
   Kernel stub is gone, `x =~ y` on a bare object is the NoMethodError,
   `nil =~ x` answers nil through NilClass's own =~, `Kernel#!~` stays and
