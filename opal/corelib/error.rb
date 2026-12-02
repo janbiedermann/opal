@@ -501,30 +501,41 @@ class ::SystemExit < ::Exception
 end
 
 class ::SignalException < ::Exception
+  # CRuby 4's shape: one argument - a signal number, or its name as a
+  # String/Symbol ("TERM" or "SIGTERM") - resolved to the #signo number and
+  # the canonical #signm ("SIGTERM"), which is also the message. Interrupt
+  # is the exception: its own default message is free text (CRuby never
+  # validates it) and signo stays SIGINT.
   attr_reader :signo, :signm
 
-  def initialize(signal, name = nil)
-    if signal.is_a?(::Integer)
-      nm = Signal.list.key(signal)
-      raise(ArgumentError, 'unknown signal') unless nm
-      @signo = signal
-    elsif signal.is_a?(::String) || signal.is_a?(::Symbol)
-      raise(ArgumentError, 'signal given as name and name arg given') if name
-      nm = signal.to_s
-      nm = nm[3..] if nm.start_with?('SIG')
-      @signo = Signal.list[nm]
-      raise(ArgumentError, 'unknown signal') unless @signo
+  def initialize(message)
+    if self.class == ::Interrupt
+      @signo = ::Signal.list['INT'] || 2
+      # (the $raise bridge pads with JS undefined, not Opal nil)
+      @signm = `message == null` ? 'Interrupt' : message
+    elsif message.is_a?(::Integer)
+      nm = ::Signal.list.key(message)
+      unless nm
+        raise(::ArgumentError, "invalid signal number (#{message})")
+      end
+      @signo = message
+      @signm = 'SIG' + nm
     else
-      raise(ArgumentError, 'signal must be Integer, String or Symbol')
+      name = message.to_s
+      bare = name.start_with?('SIG') ? name[3..] : name
+      unless (@signo = ::Signal.list[bare])
+        raise(::ArgumentError, "unsupported signal 'SIG#{name}'")
+      end
+      @signm = 'SIG' + bare
     end
-    @signm = name || 'SIG' + nm
-    super(@signm) if @signm
+    super(@signm)
   end
 end
 
 class ::Interrupt < ::SignalException
+  # CRuby's Interrupt.new takes no signal argument at all.
   def initialize(message = nil)
-    super(Signal.list['INT'] || 2, message || 'Interrupt')
+    super(message)
   end
 end
 

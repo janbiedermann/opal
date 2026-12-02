@@ -101,10 +101,19 @@ module ::Opal
     # The uncaught exception's report goes out after the handlers ran (the
     # $uncaught_exception caller passed it in; its own printing moved here).
     unless uncaught.nil?
-      `Opal.print_uncaught_exception(uncaught)`
+      `Opal.print_uncaught_exception(uncaught)` unless `Opal.signal_death_quiet === true`
     end
 
     `delete Opal.recorded_exit_status`
+    # An uncaught SignalException (marked by $uncaught_exception): after the
+    # at_exit blocks CRuby dies by the signal itself, so re-send it to this
+    # process instead of taking an exit status. A platform without the kill
+    # seam falls through to the exit below.
+    %x{
+      if (Opal.signal_death && $platform.kill) {
+        try { $platform.kill($platform.getpid(), Opal.signal_death); } catch {}
+      }
+    }
     `$platform.exit(status)`
   end
 
