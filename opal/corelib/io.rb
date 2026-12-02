@@ -169,7 +169,7 @@ class ::IO
       io.write_pending = nil;
       io.pending_queued_healthy = nil;
       io.pending_bytes = 0;
-      let pp = $platform.pipes[io.fd];
+      let pp = $platform.pipes && $platform.pipes[io.fd];
       if (pp) pp.had_data = false;
     }
 
@@ -182,7 +182,7 @@ class ::IO
     function close_finalize(io) {
       let p = io.write_pending;
       let pending = p !== undefined && p !== nil && p !== null && p.length > 0;
-      let pp = $platform.pipes[io.fd];
+      let pp = $platform.pipes && $platform.pipes[io.fd];
       if (pending && truthy(io.pipe) && $platform.pipe_end_closed(io.fd) &&
           (io.pending_queued_healthy === true || (pp && pp.had_data === true)))
         $raise(#{::Errno::EPIPE});
@@ -1122,7 +1122,7 @@ class ::IO
           self.nonblock = true;
           // (the platform's pipe emulation carries the same flag: only an
           // O_NONBLOCK fd answers the short write(2), as io_write reads it)
-          let pp = $platform.pipes[self.fd];
+          let pp = $platform.pipes && $platform.pipes[self.fd];
           if (pp) pp.nonblock = true;
         }
         // (an IO.popen stream: close_write half-closes its write end)
@@ -2725,7 +2725,7 @@ class ::IO
       }
       if (total_wsize > 0) {
         // (delivered content: the pipe's buffered state goes live from here)
-        let pp = $platform.pipes[self.fd];
+        let pp = $platform.pipes && $platform.pipes[self.fd];
         if (pp) pp.had_data = true;
       }
       if (!wrote_all) return total_wsize;
