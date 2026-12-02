@@ -396,6 +396,15 @@ module ::Process
         count = 0
         ids.each do |pd|
           if pd == own_pid
+            # CRuby runs a registered Signal.trap handler synchronously at
+            # the kill call - the handler's #caller shows this frame; only
+            # the INT/TERM *default* handlers raise (as SignalException).
+            handler = `$platform.process_trap_get ? $platform.process_trap_get(#{signame}.toString()) : undefined`
+            if `handler != null && handler !== nil`
+              handler.call(signame)
+              count += 1
+              next
+            end
             raise(::SignalException, 'TERM') if signame == 'TERM'
             raise(::Interrupt) if signame == 'INT'
             next if signame == 'EXIT'

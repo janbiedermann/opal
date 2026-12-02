@@ -925,6 +925,10 @@ if (Opal.platform.name == "node") {
       if (block && block != Opal.nil) process.on(signal, traps[signal]);
       return last;
     };
+    // Process.kill on our own pid runs the installed trap handler in the
+    // caller's frame (CRuby's synchronous self-signal dispatch); the seam
+    // reads what Kernel#trap installed.
+    platform.process_trap_get = (signal) => traps["SIG" + signal] ?? null;
 
     // IO.pipe
     // In process pipe, because Nodejs does not support real pipes synchonously, so lets emulate them.
