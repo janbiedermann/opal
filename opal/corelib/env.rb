@@ -8,7 +8,9 @@
     name = `$coerce_to_or_raise(#{name}, Opal.String, "to_str")`
     val = `$platform.env_get(name.toString())`
     if val
-      val = ::Opal.str(val, ::Encoding.default_internal) if ::Encoding.default_internal
+      # (CRuby tags ENV strings with the LOCALE encoding - not the string's
+      # literal tag - and applies default_internal only when one is set.)
+      val = ::Opal.str(val, ::Encoding.default_internal || ::Encoding.find('locale'))
       val.freeze
     end
   end
@@ -189,8 +191,8 @@
   def keys
     # Returns a new array containing all keys in self
     ks = `$platform.env_keys()`
-    return ks unless ::Encoding.default_internal
-    ks.map { |k| ::Opal.str(k, ::Encoding.default_internal) }
+    enc = ::Encoding.default_internal || ::Encoding.find('locale')
+    ks.map { |k| ::Opal.str(k, enc) }
   end
 
   def length
