@@ -177,6 +177,14 @@ if (Opal.platform.name == "node") {
     platform.getgroups = typeof process.getgroups === "function" ? process.getgroups : () => [];
     platform.getpid = () => process.pid;
     platform.getppid = () => process.ppid;
+    // CLOCK_PROCESS_CPUTIME_ID / CLOCK_THREAD_CPUTIME_ID: process.cpuUsage
+    // counts from process boot, as CRuby's getrusage(2)-based clocks do;
+    // microseconds -> the millisecond unit the clock table uses. Opal runs
+    // one thread, so the thread clock is the process clock.
+    platform.clock_cputime = () => {
+      const u = process.cpuUsage();
+      return (u.user + u.system) / 1000;
+    };
     platform.getpriority = (_kind, pid) => os.getPriority(pid);
     platform.getuid = typeof process.getuid === "function" ? process.getuid : () => -1;
     platform.initgroups =

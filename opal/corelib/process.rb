@@ -44,9 +44,10 @@ module ::Process
   @__clocks__ = []
 
   class << self
-    def __register_clock__(name, func)
-      const_set name, @__clocks__.size
-      @__clocks__ << func
+    def __register_clock__(name, func, id = @__clocks__.size)
+      # ids follow the Linux clock_gettime(2) numbering when given
+      const_set name, id
+      @__clocks__[id] = func
     end
 
     # _fork - not supported, An internal API for fork. Do not call this method directly. But specs test it anyway ...
@@ -69,10 +70,12 @@ module ::Process
           case 'float_second':      return  (ms / 1000);         // number of seconds as a float (default)
           case 'float_millisecond': return  (ms / 1);            // number of milliseconds as a float
           case 'float_microsecond': return  (ms * 1000);         // number of microseconds as a float
-          case 'second':            return ((ms / 1000)    | 0); // number of seconds as an integer
-          case 'millisecond':       return ((ms / 1)       | 0); // number of milliseconds as an integer
-          case 'microsecond':       return ((ms * 1000)    | 0); // number of microseconds as an integer
-          case 'nanosecond':        return ((ms * 1000000) | 0); // number of nanoseconds as an integer
+          // (Math.trunc, not |0: the realtime clock's ms count passes 2^31,
+          // and its nanoseconds pass 2^53 - the bitmask read garbage)
+          case 'second':            return  Math.trunc(ms / 1000);    // number of seconds as an integer
+          case 'millisecond':       return  Math.trunc(ms / 1);       // number of milliseconds as an integer
+          case 'microsecond':       return  Math.trunc(ms * 1000);    // number of microseconds as an integer
+          case 'nanosecond':        return  Math.trunc(ms * 1000000); // number of nanoseconds as an integer
           default: #{::Kernel.raise ::ArgumentError, "unexpected unit: #{`unit`}"}
         }
       }
@@ -80,11 +83,22 @@ module ::Process
 
     def clock_getres(clock_id, unit = :float_second)
       # Returns a clock resolution as determined by POSIX function clock_getres():
+      # the documented symbolic base clocks answer their own granularity;
+      # the registered numeric ids all run on nanosecond-grade sources.
       ms = case clock_id
-           when :CLOCK_REALTIME then 1
-           when :CLOCK_MONOTONIC then 1
+           when :GETTIMEOFDAY_BASED_CLOCK_REALTIME,
+                :GETRUSAGE_BASED_CLOCK_PROCESS_CPUTIME_ID,
+                :GETTIMEOFDAY_BASED_CLOCK_MONOTONIC then 0.001 # 1 microsecond
+           when :TIME_BASED_CLOCK_REALTIME,
+                :TIME_BASED_CLOCK_MONOTONIC then 1000 # 1 second
            else
-             raise ::Errno::EINVAL, 'unknown clock_id'
+             id = if clock_id.is_a?(::Symbol)
+                    const_get(clock_id) rescue nil
+                  else
+                    clock_id
+                  end
+             raise ::Errno::EINVAL, 'unknown clock_id' unless id && @__clocks__[id]
+             0.000001 # 1 nanosecond
            end
       `clock_unit_ms(unit, ms)`
     end
@@ -632,6 +646,19 @@ module ::Process
     end
   end
 
-  __register_clock__(:CLOCK_REALTIME, `$platform.clock_realtime`)
-  __register_clock__(:CLOCK_MONOTONIC, `$platform.clock_monotonic`) if `$platform.clock_monotonic`
+  # The Linux clock_gettime(2) ids; the coarse/raw/boottime variants ride
+  # the same node sources (performance.now / Date.now), and the CPU clocks
+  # exist only where the platform reports process CPU time.
+  __register_clock__(:CLOCK_REALTIME, `$platform.clock_realtime`, 0)
+  __register_clock__(:CLOCK_REALTIME_COARSE, `$platform.clock_realtime`, 5)
+  if `$platform.clock_monotonic`
+    __register_clock__(:CLOCK_MONOTONIC, `$platform.clock_monotonic`, 1)
+    __register_clock__(:CLOCK_MONOTONIC_RAW, `$platform.clock_monotonic`, 4)
+    __register_clock__(:CLOCK_MONOTONIC_COARSE, `$platform.clock_monotonic`, 6)
+    __register_clock__(:CLOCK_BOOTTIME, `$platform.clock_monotonic`, 7)
+  end
+  if `$platform.clock_cputime`
+    __register_clock__(:CLOCK_PROCESS_CPUTIME_ID, `$platform.clock_cputime`, 2)
+    __register_clock__(:CLOCK_THREAD_CPUTIME_ID, `$platform.clock_cputime`, 3)
+  end
 end
