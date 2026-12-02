@@ -28,7 +28,11 @@ class ::Encoding
 
       register = `Opal.encodings`
       names.each do |encoding_name|
-        const_set encoding_name.tr('-', '_'), encoding
+        # (CRuby stamps a constant for every registered name spelled as a
+        # valid constant, dots included - 'ANSI_X3.4-1968' lands as
+        # ANSI_X3_4_1968, while the numeric '646' alias names no constant)
+        const_name = encoding_name.tr('.-', '__')
+        const_set const_name, encoding if /\A[A-Z]\w*\z/.match?(const_name)
         register.JS[encoding_name] = encoding
       end
     end
@@ -48,6 +52,9 @@ class ::Encoding
         # object; only a real Encoding instance can carry the alias name
         if `enc.$$class != null`
           enc.names << 'locale' unless enc.names.include?('locale')
+          # CRuby's 'locale' key spells the canonical name, not the raw
+          # charmap ("US-ASCII", not "ANSI_X3.4-1968")
+          @aliases['locale'] = enc.name
         end
       rescue ::ArgumentError
       end
@@ -171,7 +178,10 @@ class ::Encoding
       if `enc != null && enc !== nil` && !enc.ascii_compatible?
         raise ::ArgumentError, 'invalid encoding name (non ASCII)'
       end
-      return default_external if %w[external filesystem locale].include?(name.downcase)
+      return default_external if %w[external filesystem].include?(name.downcase)
+      # 'locale' names the LOCALE encoding (the charmap's one), which is not
+      # the same object as default_external when one is overridden
+      return find(locale_charmap) if name.downcase == 'locale'
       return default_internal if name.downcase == 'internal'
       `Opal.find_encoding(name)`
     end
@@ -1593,7 +1603,7 @@ end
 
 ::Encoding.register 'ISO-8859-1', aliases: ['ISO8859-1'], ascii: true, inherits: ::Encoding::ASCII_8BIT
 
-::Encoding.register 'US-ASCII', aliases: ['ASCII'], ascii: true, inherits: ::Encoding::ASCII_8BIT do
+::Encoding.register 'US-ASCII', aliases: ['ASCII', 'ANSI_X3.4-1968', '646'], ascii: true, inherits: ::Encoding::ASCII_8BIT do
   def scrub(str, replacement, &block)
     %x{
       const string = str.valueOf();
