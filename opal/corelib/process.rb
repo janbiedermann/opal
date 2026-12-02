@@ -60,8 +60,10 @@ module ::Process
     end
 
     def argv0
-      # Returns the name of the script being executed.
-      `$platform.argv[0]`.freeze if `$platform.argv[0]`
+      # Returns the path given for the main script - the same string as $0,
+      # which the runners stamp from the program's argv/OPAL_PROGRAM_NAME
+      # and hand out frozen (so the same object answers every call).
+      $0
     end
 
     %x{
