@@ -358,6 +358,9 @@ module ::Opal
     # when the command line reaches exec directly (no shell pattern in
     # the single-string form); a missing command answers ENOENT naming
     # the bare token - and leaves $? at 127 - before spawn ever returns.
+    # (The seam skips the check for a command line starting with a POSIX
+    # shell builtin word, which takes the shell path like a metacharacter
+    # line does - spawn("exit 0") runs.)
     if `$platform.precheck_exec` && !cmdname.match?(/[<>|&;*?\\$(){}\[\]!~\x60'"=]/)
       cmdtok = cmdname.split(/\s+/).first
       # the search honours a PATH the program passed in the env Hash

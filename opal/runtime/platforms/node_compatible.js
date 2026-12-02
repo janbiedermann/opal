@@ -183,12 +183,22 @@ if (Opal.platform.name == "node") {
     platform.getgroups = typeof process.getgroups === "function" ? process.getgroups : () => [];
     platform.getpid = () => process.pid;
     platform.getppid = () => process.ppid;
+    // process.c's posix_sh_cmds table: a single-string command reaches
+    // /bin/sh unless it holds a shell metacharacter AND its first word is
+    // none of these POSIX builtins/reserved words. Only the direct-exec form
+    // gets CRuby's executability check, so a builtin word (spawn("exit 0"))
+    // answers "no problem" here - the shell runs it.
+    const POSIX_SH_CMDS = new Set(["!", ".", ":", "break", "case", "continue",
+      "do", "done", "elif", "else", "esac", "eval", "exec", "exit", "export",
+      "fi", "for", "if", "in", "readonly", "return", "set", "shift", "then",
+      "times", "trap", "unset", "until", "while"]);
     // CRuby checks the command's executability before the spawn returns
     // (when the command line reaches exec directly, not through shell
     // metacharacters): a missing file answers ENOENT, an unexecutable one
     // EACCES, both naming the bare subject. Answers null when the command
     // can exec, [code, subject] when it cannot.
     platform.precheck_exec = (cmd, pathOverride) => {
+      if (POSIX_SH_CMDS.has(cmd)) return null;
       const check = (p) => {
         let st;
         try {
@@ -711,7 +721,12 @@ if (Opal.platform.name == "node") {
       }
       if (first >= 0) {
         if (!firstLen) firstLen = prog.length - first;
-        if (sh_cmds.includes(prog.slice(first, first + firstLen))) return true;
+        const word = prog.slice(first, first + firstLen);
+        if (sh_cmds.includes(word)) return true;
+        // the same builtin exemption as precheck_exec: a builtin word has
+        // no file to exec, so the direct (shell-less) spawnSync path would
+        // only answer ENOENT for it - and CRuby lets it reach the shell.
+        if (POSIX_SH_CMDS.has(word)) return true;
       }
       return false;
     }
