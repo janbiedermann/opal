@@ -2422,7 +2422,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
 - MSpec in `spec/opal`: expect `-> { }.should raise_error(X)` (space, not
   `.should.raise`); `start_with` and `be_truthy` matchers do not exist there;
   a predicate that answers an object (`Gem::SourceList#include?` finds and
-  returns) needs a `.nil?` assertion.
+  returns) needs a `.nil?` assertion; a `def` written directly inside a
+  `describe` block lands on the per-example receiver's SINGLETON (the bare
+  call works but `self.class.instance_method` raises NameError) - specs that
+  reflect on methods (`instance_method`, `#parameters`) need an explicit
+  class at the file top instead.
 - Opal has `Symbol = String` (`opal/corelib/string.rb`, at the end), so
   `Symbol === x` and `x.is_a?(Symbol)` are true of *every* String and a Symbol
   cannot be told from one at run time. Upstream Ruby that branches on a Symbol
