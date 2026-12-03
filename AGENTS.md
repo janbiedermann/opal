@@ -2391,7 +2391,12 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   implementations only report `invalid_yield` at top level when NO scope
   was pushed, so generator and specs pin every case with `scopes: [[]]`;
   and the prism.js lint bundle embeds the parser, so it lives in the
-  eslint override alongside opal-parser/opal-builder.
+  eslint override alongside opal-parser/opal-builder. The WASM is the
+  *released* 2.1.0 while preview1's vendored prism is unreleased work
+  past that tag: when an AST mismatch vs the WASM is one preview1's
+  source clearly intends (extra recovery nodes, void-value warnings),
+  it is reference skew to pin with a comment, not a port gap - the
+  C-harness below settles which side is right.
 - To probe preview1's (or 4.0.9's) real C parser directly - the ground
   truth the port must match - link a tiny `ptest.c` against the vendored
   `.o` files: `gcc ptest.c shims.c -I<RUBY>/gems/src/prism/include
@@ -2403,7 +2408,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `pm_parser_t`/`pm_diagnostic_t` structs live in the *internal* headers
   (`prism/internal/parser.h`, `.../diagnostic.h`), not the public ones, and
   there is no `pm_node_destroy` in the arena build - just leak the arena in
-  a throwaway probe (freeing it aborts). The preview1 tree is labeled 1.9.0
+  a throwaway probe (freeing it aborts). For a full AST dump (to compare
+  preview1 against the WASM reference on any snippet) also call
+  `pm_prettyprint(pm_buffer_new(), &parser, node)` - `pm_buffer_t` is
+  internal in 2.x (`prism/internal/buffer.h`), use `pm_buffer_new`, skip
+  the free. The preview1 tree is labeled 1.9.0
   (`prism/version.h`, gemspec) but carries the 2.x line: ErrorRecoveryNode,
   arena API, new `regexp.c` - trust the diff, not the version number.
 - `spec/opal/gems/support/http_fixture.rb` restarts its Worker when a call adds
