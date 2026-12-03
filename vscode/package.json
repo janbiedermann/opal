@@ -1,0 +1,568 @@
+{
+  "name": "opal",
+  "displayName": "Opal",
+  "description": "Opal for VS Code: Ruby analysis with Opal's own semantics (diagnostics, quickfixes, completion), running programs, compiling to JavaScript and building executables - with the Opal toolchain bundled.",
+  "version": "4.1.0",
+  "publisher": "opal",
+  "private": true,
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#6b5d10",
+    "theme": "dark"
+  },
+  "markdown": "gfm",
+  "homepage": "https://opalrb.com",
+  "bugs": {
+    "url": "https://github.com/opal/opal/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/opal/opal.git",
+    "directory": "vscode"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "opal",
+    "ruby",
+    "language server",
+    "compile",
+    "javascript"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onLanguage:ruby"
+  ],
+  "main": "./client/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "ruby",
+        "extensions": [
+          ".opal"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "opal.enableWorkspace",
+        "title": "Opal: Enable for this workspace"
+      },
+      {
+        "command": "opal.disable",
+        "title": "Opal: Disable"
+      },
+      {
+        "command": "opal.menu",
+        "title": "Opal: Menu",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "opal.restart",
+        "title": "Opal: Restart Language Server"
+      },
+      {
+        "command": "opal.showOutput",
+        "title": "Opal: Show Language Server Output"
+      },
+      {
+        "command": "opal.syntaxTree",
+        "title": "Opal: Show Syntax Tree"
+      },
+      {
+        "command": "opal.compileToJs",
+        "title": "Opal: Compile to JavaScript"
+      },
+      {
+        "command": "opal.lintWorkspace",
+        "title": "Opal: Lint Workspace"
+      },
+      {
+        "command": "opal.runFile",
+        "title": "Opal: Run File"
+      },
+      {
+        "command": "opal.runSelection",
+        "title": "Opal: Run Selection"
+      },
+      {
+        "command": "opal.runAgain",
+        "title": "Opal: Run Again"
+      },
+      {
+        "command": "opal.runChrome",
+        "title": "Opal: Run in Chrome"
+      },
+      {
+        "command": "opal.runFirefox",
+        "title": "Opal: Run in Firefox"
+      },
+      {
+        "command": "opal.debugFile",
+        "title": "Opal: Debug File",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "opal.debugFileRuby",
+        "title": "Opal: Debug File (Ruby Adapter)",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "opal.debugAgain",
+        "title": "Opal: Debug Again",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "opal.compileFile",
+        "title": "Opal: Compile File"
+      },
+      {
+        "command": "opal.compileApp",
+        "title": "Opal: Compile App"
+      },
+      {
+        "command": "opal.watchFile",
+        "title": "Opal: Watch File"
+      },
+      {
+        "command": "opal.showSexp",
+        "title": "Opal: Show Compiler S-Expression"
+      },
+      {
+        "command": "opal.buildExe",
+        "title": "Opal: Build Executable"
+      },
+      {
+        "command": "opal.gemCommand",
+        "title": "Opal: Gem Command"
+      },
+      {
+        "command": "opal.bundlerCommand",
+        "title": "Opal: Bundle Command"
+      },
+      {
+        "command": "opal.openConsole",
+        "title": "Opal: Open IRB Console"
+      },
+      {
+        "command": "opal.serve",
+        "title": "Opal: Serve"
+      },
+      {
+        "command": "opal.openPreview",
+        "title": "Opal: Open Preview"
+      },
+      {
+        "command": "opal.coverageSummary",
+        "title": "Opal: Show Coverage Summary"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "opal.syntaxTree",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.compileToJs",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.runFile",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.runSelection",
+          "when": "editorLangId == ruby && editorHasSelection"
+        },
+        {
+          "command": "opal.runChrome",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.runFirefox",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.debugFile",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.debugFileRuby",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.debugAgain"
+        },
+        {
+          "command": "opal.compileFile",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.compileApp",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.watchFile",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.showSexp",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.buildExe",
+          "when": "editorLangId == ruby"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "opal.syntaxTree",
+          "when": "editorLangId == ruby",
+          "group": "opal@1"
+        },
+        {
+          "command": "opal.compileToJs",
+          "when": "editorLangId == ruby",
+          "group": "opal@2"
+        },
+        {
+          "command": "opal.runFile",
+          "when": "editorLangId == ruby",
+          "group": "opal@3"
+        },
+        {
+          "command": "opal.debugFile",
+          "when": "editorLangId == ruby",
+          "group": "opal@4"
+        },
+        {
+          "command": "opal.debugFileRuby",
+          "when": "editorLangId == ruby",
+          "group": "opal@41"
+        },
+        {
+          "command": "opal.runSelection",
+          "when": "editorLangId == ruby && editorHasSelection",
+          "group": "opal@5"
+        },
+        {
+          "command": "opal.buildExe",
+          "when": "editorLangId == ruby",
+          "group": "opal@6"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Opal",
+      "properties": {
+        "opal.server.enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null,
+          "description": "Start the Opal language server and its diagnostics. Opal answers a different Ruby than CRuby: set this in a workspace that builds with Opal, or leave it disabled elsewhere. The first Ruby file opened offers the choice."
+        },
+        "opal.server.opalHome": {
+          "type": "string",
+          "default": "",
+          "description": "Optional Opal checkout path: navigation into corelib/stdlib then lands in the checkout instead of copies of the baked sources. Detected automatically when the workspace is an Opal checkout."
+        },
+        "opal.server.formatter": {
+          "type": "string",
+          "default": "",
+          "description": "Formatter: \"builtin\" runs the server's whitespace-only formatter (indent + spacing, never changes tokens); or an external command (e.g. \"st --baseline\") the server pipes the document to and applies its stdout. Leave empty to advertise no formatter."
+        },
+        "opal.server.formatterWidth": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "markdownDescription": "Line width for the builtin formatter's line-breaking rules (over-long bracket groups and message chains). The editor `tabSize`/`insertSpaces` of the file decide the indent step and whether indents use tabs. Leave `0` for the default `120`."
+        },
+        "opal.server.trace": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Log the JSON-RPC traffic in the \"Opal\" output channel: messages lists the requests, verbose includes the full payloads."
+        },
+        "opal.node.path": {
+          "type": "string",
+          "default": "",
+          "description": "Node.js executable used for the Opal toolchain. Empty uses the editor's own Node.js, then the node on PATH; the download offer appears when neither serves."
+        },
+        "opal.node.download": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "always",
+            "never"
+          ],
+          "default": "ask",
+          "description": "Offer to download an official Node.js build (from nodejs.org, checksum-verified) when building a single-file executable needs one and no SEA-capable Node.js is installed."
+        },
+        "opal.node.seaPath": {
+          "type": "string",
+          "default": "",
+          "description": "Node.js binary to build single-file executables with (Opal: Build Executable). Empty searches the editor's Node, OPAL_SEA_NODE, the nvm installs and the download cache."
+        },
+        "opal.gemPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Gem directories the toolchain searches (GEM_PATH). Empty uses Opal's own gem directory; the Ruby gem directories of the machine are never inherited."
+        },
+        "opal.compiler.arityCheck": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compile with -A (method arity checks)."
+        },
+        "opal.compiler.await": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compile with --await (async/await support)."
+        },
+        "opal.compiler.sourceLocation": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compile with --enable-source-location (Method#source_location for defs)."
+        },
+        "opal.compiler.dynamicRequire": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "ignore"
+          ],
+          "default": "error",
+          "description": "Severity for dynamic requires (-D)."
+        },
+        "opal.compiler.missingRequire": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "ignore"
+          ],
+          "default": "error",
+          "description": "Severity for missing requires (--missing-require)."
+        },
+        "opal.compiler.gems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Gems to activate when running or compiling (-g per name)."
+        },
+        "opal.compile.minify": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compress the compiled JavaScript (--minify; source maps are dropped)."
+        },
+        "opal.compile.mangle": {
+          "type": "boolean",
+          "default": false,
+          "description": "Mangle names in the compiled JavaScript (--mangle; source maps are dropped)."
+        },
+        "opal.compile.dce": {
+          "type": "boolean",
+          "default": false,
+          "description": "Dead code elimination (--dce, experimental)."
+        },
+        "opal.compile.esm": {
+          "type": "boolean",
+          "default": false,
+          "description": "Wrap the compiled bundle as an ES module (--esm)."
+        },
+        "opal.compile.library": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compile only the required libraries, no program boot (-L; Compile App shape)."
+        },
+        "opal.compile.noOpal": {
+          "type": "boolean",
+          "default": false,
+          "description": "Skip the implicit require \"opal\" (-O)."
+        },
+        "opal.compile.outputDirectory": {
+          "type": "string",
+          "default": "build",
+          "description": "Where Compile App writes (relative to the workspace folder, or absolute)."
+        },
+        "opal.run.arguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "ARGV for Run File (passed after -- so flags survive)."
+        },
+        "opal.serve.port": {
+          "type": "number",
+          "default": 3000,
+          "description": "TCP port for Opal: Serve (exe/up -p)."
+        },
+        "opal.serve.configPath": {
+          "type": "string",
+          "default": "config.ru",
+          "description": "The rackup file for Opal: Serve (relative to the first workspace folder, or absolute)."
+        },
+        "opal.test.include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/*_test.rb",
+            "**/test_*.rb",
+            "spec/opal/**/*_spec.rb"
+          ],
+          "description": "Globs the Test Explorer scans for minitest and MSpec files."
+        },
+        "opal.test.exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/node_modules/**",
+            "**/vendor/**",
+            "spec/ruby/**",
+            "spec/mspec/**",
+            "vendored-minitest/**"
+          ],
+          "description": "Globs the Test Explorer skips."
+        },
+        "opal.browser.chrome": {
+          "type": "string",
+          "default": "",
+          "description": "Chrome binary for Opal: Run in Chrome (GOOGLE_CHROME_BINARY). Empty searches google-chrome-stable, chromium, chromium-freeworld, chromium-browser."
+        },
+        "opal.browser.firefox": {
+          "type": "string",
+          "default": "",
+          "description": "Firefox binary for Opal: Run in Firefox (MOZILLA_FIREFOX_BINARY). Empty searches firefox and firefox-esr."
+        },
+        "opal.debug.stopOnEntry": {
+          "type": "boolean",
+          "default": true,
+          "description": "Pause at the artifact entry line when a debug session starts, so breakpoints bind while the source maps parse. Turn it off for programs you only resume and inspect."
+        },
+        "opal.debug.xstringSourceMaps": {
+          "type": "boolean",
+          "default": true,
+          "description": "Build debug artifacts with x-string mirror sources: the JavaScript inside `x-strings` breaks and steps at its own lines, in the same session as the Ruby. Costs map size on big builds."
+        },
+        "opal.debug.skipCorelib": {
+          "type": "boolean",
+          "default": true,
+          "description": "Step over corelib/runtime frames by default; the call stack can still click into them."
+        },
+        "opal.debug.outputDir": {
+          "type": "string",
+          "default": ".opal-debug",
+          "description": "Where Opal: Debug File writes its artifacts (relative to the file's workspace folder, or absolute). Disposable output - gitignore it."
+        }
+      }
+    },
+    "debuggers": [
+      {
+        "type": "opal",
+        "label": "Opal debugger",
+        "program": "./vendor/opal-dap.mjs",
+        "runtime": "node",
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The Opal debug artifact: the .opal-debug/<name> directory (or its index.js) built by Opal: Debug File."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Defaults to the artifact directory."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": true,
+                "description": "Pause at the artifact entry so breakpoints bind while the source maps parse."
+              },
+              "skipFiles": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Frames from these paths are deemphasized (js-debug dialect). Defaults to the artifact's corelib/runtime machinery."
+              },
+              "debugPort": {
+                "type": "number",
+                "default": 9229,
+                "description": "The --inspect-brk port the adapter and the debuggee share."
+              },
+              "runtimeExecutable": {
+                "type": "string",
+                "description": "Node.js binary to run the artifact with; defaults to the one running the adapter."
+              }
+            }
+          }
+        },
+        "configurationSnippets": [
+          {
+            "label": "Opal: Ruby debugger on a directory build",
+            "description": "Debug the .opal-debug directory build with the opal adapter: Ruby breakpoints, mapped frames and x-string mirrors through the artifact's own source maps.",
+            "body": {
+              "type": "opal",
+              "request": "launch",
+              "name": "Opal Ruby: ${1:app}",
+              "program": "^\"\\${workspaceFolder}/.opal-debug/${1:app}\"",
+              "stopOnEntry": true
+            }
+          }
+        ]
+      },
+      {
+        "type": "node",
+        "configurationSnippets": [
+          {
+            "label": "Opal: Debug directory build",
+            "description": "Debug the .opal-debug directory build of an Opal program: Ruby sources and x-string mirror sources, via the artifact's source maps.",
+            "body": {
+              "type": "node",
+              "request": "launch",
+              "name": "Opal: ${1:app}",
+              "program": "^\"\\${workspaceFolder}/.opal-debug/${1:app}/index.js\"",
+              "cwd": "^\"\\${workspaceFolder}/.opal-debug/${1:app}\"",
+              "console": "integratedTerminal",
+              "stopOnEntry": true,
+              "skipFiles": [
+                "**/opal/*/corelib/**",
+                "**/opal/*/runtime/**",
+                "**/opal/*/opal.js"
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "^3.1.0"
+  }
+}
