@@ -93,7 +93,10 @@ module ::Opal
 
         // Create the class object (instance of Class)
         klass = $allocate_class(name, superclass);
-        $const_set(scope, name, klass, loc == null ? null : loc[0], loc == null ? null : loc[1]);
+        // no_warn: CRuby's class keyword never warns over an existing
+        // (wrong-kind) constant, it raises with a "previous definition"
+        // note instead.
+        $const_set(scope, name, klass, loc == null ? null : loc[0], loc == null ? null : loc[1], true);
 
         // Call .inherited() hook with new class on the superclass
         if (superclass.$inherited) {
