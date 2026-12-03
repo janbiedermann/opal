@@ -1,7 +1,6 @@
 # backtick_javascript: true
 # helpers: str
 
-require 'base64'
 require 'corelib/pack_unpack/format_string_parser'
 
 class ::String
@@ -290,11 +289,36 @@ class ::String
         var source = callback(data);
         if (count === 0) {
           // m0 is the strict form: four-character groups of the base64
-          // alphabet, at most two '=' at the tail, and no whitespace.
-          if (!/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$/.test(source))
+          // alphabet, at most two '=' at the tail, no whitespace, and
+          // (like pack.c) no padding over bits a final data character
+          // failed to zero out ('+/==' raises, 'MQ==' answers a byte).
+          if (!/^([A-Za-z0-9+/]{4})*(([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)?)$/.test(source))
             #{::Kernel.raise ::ArgumentError, 'invalid base64'};
+          if (source.length > 0 && source.charCodeAt(source.length - 1) === 0x3D) {
+            var dual = source.charCodeAt(source.length - 2) === 0x3D,
+                lastv = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(source.charAt(source.length - (dual ? 3 : 2)));
+            if ((lastv & (dual ? 15 : 3)) !== 0)
+              #{::Kernel.raise ::ArgumentError, 'invalid base64'};
+          }
         }
-        return $str(#{Base64.decode64(`source`)}, 'BINARY');
+        // The raw-form decoder: characters outside the alphabet are
+        // ignored, groups pack into bytes left to right and a final 2
+        // or 4 bits no byte consumed fall away. One character per byte
+        // answers here - the Base64 library's decoders run the bytes
+        // through the UTF-8 pre-decode first (stdlib/base64.rb), which
+        // is what their UTF-8-sourced specs' byte literals compile to.
+        var out = '', acc = 0, bits = 0;
+        for (var i = 0; i < source.length; i++) {
+          var v = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(source.charAt(i));
+          if (v < 0) continue;
+          acc = (acc << 6) | v;
+          bits += 6;
+          if (bits >= 8) {
+            bits -= 8;
+            out += String.fromCharCode((acc >> bits) & 0xFF);
+          }
+        }
+        return $str(out, 'BINARY');
       }
     }
 
