@@ -2597,6 +2597,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   pack('U') answers CRuby's extended UTF-8 (5/6-byte heads) for 0x110000..0x7FFFFFFF.
   The remaining j/J/q/Q/l/L byte-diff failures are the 2**53 class: spec literals
   past 2**53 round to doubles at parse (the writers are byte-exact - filter them).
+- Base64 has TWO decoder shapes and they must not be unified (source encoding
+  decides): `String#unpack("m"/"m0")` answers RAW one-character-per-byte
+  (corelib/string/unpack.rb carries its own decoder - its spec files are
+  binary-encoded source, where hex-escape literals keep byte values), while
+  the stdlib/base64.rb decoders run the bytes through a well-formed-only
+  UTF-8 pre-decode (overlong, surrogate, past-U+10FFFF and broken sequences
+  leave their bytes as single characters, matching the parser's decoding of
+  UTF-8-sourced literals) before the BINARY tag. m0's validation is the RFC
+  group regex PLUS CRuby's canonical-padding rule - the bits of the final
+  data character no output byte consumed must be zero ('+/==' raises,
+  'MQ==' answers). `Base64.urlsafe_encode64` takes `padding:` as a keyword;
+  a positional pass-through there silently did nothing (Random#urlsafe_base64
+  shipped that bug), and corelib files using `::Base64` must `require 'base64'`
+  themselves - unpack.rb no longer does.
 - `Integer#<<`/`#>>` must not splice JS `<<`/`>>`: JS takes the shift width
   modulo 32, so `1 << 31` answered -2147483648 (and poisoned String#[] length
   guards). Multiply / `Math.floor(n / 2**k)` instead; ruby/spec's contract for
