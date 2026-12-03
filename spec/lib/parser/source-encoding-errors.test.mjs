@@ -1,4 +1,4 @@
-// Errors about source encodings, as Prism 1.9 reports them (checked with
+// Errors about source encodings, as Prism 2.1 reports them (checked with
 // Prism.parse): an unknown encoding in the magic comment, and a `\u`
 // escape mixed with non-ASCII bytes (escaped or not) of a source in
 // another encoding than UTF-8. Sources are given decoded, as parser gets

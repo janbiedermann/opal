@@ -8,8 +8,9 @@
 //
 //   node tasks/parser/gen_field_order.mjs [--config=<path to a prism config.yml>] [--check]
 //
-// Without --config it uses the vendored lib/opal/parser/prism-1.9.0.config.yml
-// (a copy of the prism 1.9.0 gem's config.yml — swap it when Prism moves).
+// Without --config it uses the vendored lib/opal/parser/prism-2.1.0.config.yml
+// (the config.yml of the prism vendored in
+// ruby 4.1.0-preview1, identical to the prism 2.1.0 gem tag — swap it when Prism moves).
 //
 // Only needed when moving parser to a new Prism version; field_order.mjs is
 // committed.
@@ -23,7 +24,7 @@ const target = join(root, "lib", "opal", "parser", "field_order.mjs");
 const configArg = process.argv.find((a) => a.startsWith("--config="));
 const configFile = configArg
     ? configArg.slice("--config=".length)
-    : join(root, "lib", "opal", "parser", "prism-1.9.0.config.yml");
+    : join(root, "lib", "opal", "parser", "prism-2.1.0.config.yml");
 const config = readFileSync(configFile, "utf8");
 
 const entries = [];

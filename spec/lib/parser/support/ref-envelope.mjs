@@ -14,8 +14,24 @@
 // silently drops them; we call each node's public isXxx() flag-check
 // methods instead (these *are* real public methods, generated one per flag
 // bit - see javascript/src/nodes.js), to get real flag coverage.
+//
+// @ruby/prism 2.x takes the source as UTF-8 bytes (its locations are byte
+// offsets into them), which is what target_js_uni's envelope matches after
+// envelopeOffsetsToBytes() - so the encode below is what makes both sides'
+// offsets comparable.
+//
+// Known reference skew (probed against the preview1-vendored prism C, the
+// real target): the published 2.1.0 WASM reports ONE
+// `end pattern with unmatched parenthesis` for `/(abc/ =~ s`, while
+// preview1's C reports it twice - once from pm_regexp_parse's source pass
+// and once from the named-capture pass (the =~ handler is the sole
+// pm_regexp_parse call there; both walks fail at the same offset). The port
+// follows preview1; no corpus fixture carries that shape, so the suites
+// stay green either way.
 
 import { loadPrism } from "@ruby/prism";
+
+const utf8Encoder = new TextEncoder();
 
 let cachedParse = null;
 
@@ -26,11 +42,12 @@ async function getParse() {
 
 // decamelize("isForcedUtf8Encoding".slice(2)) -> "forced_utf8_encoding",
 // matching target_js_uni's own flagDisplayName() (src/index.js) output for
-// the same config.yml-declared flag. Two flag names don't survive this
+// the same config.yml-declared flag. Three flag names don't survive this
 // mechanical decamelization because the generated method name doesn't put a
-// capital after the digit run (isAscii8bit, isWindows31j) - fixed up by hand,
-// verified empirically against the full fixture corpus.
-const FLAG_NAME_FIXUPS = { ascii8bit: "ascii_8bit", windows31j: "windows_31j" };
+// capital after the digit run (isAscii8bit, isWindows31j, isUtf8) - fixed up
+// by hand, verified empirically against the full fixture corpus (which
+// happens to contain no /u regexp, so utf8 only showed up in direct probes).
+const FLAG_NAME_FIXUPS = { ascii8bit: "ascii_8bit", windows31j: "windows_31j", utf8: "utf_8" };
 
 // "arguments" collides with the implicit per-function `arguments` object as
 // a *constructor parameter* name (not as a plain property key, where it
@@ -128,7 +145,7 @@ function diagnosticToComparable(diag) {
  */
 export async function refEnvelope(source, options = {}) {
   const parse = await getParse();
-  const result = parse(source, options);
+  const result = parse(utf8Encoder.encode(source), options);
   return {
     ast: toComparable(result.value),
     errors: result.errors.map(diagnosticToComparable),

@@ -81,29 +81,30 @@ function lineOfFirstError(source) {
   return lineForOffset(offsets, startLine, errors[0].start);
 }
 
-// StringNode#closing_loc is never nil here, even when unterminated - Prism
-// synthesizes a zero-length location at EOF (mirrors Ruby's
-// `closing_loc&.slice` being "", not raising on nil).
-function isEmptyLocation(loc) {
-  return loc != null && loc.start === loc.end;
+// An optional location the parser never got a token for is *absent*: Prism
+// 2.x serializes a `location?` field with zero length as null (its
+// serializer's `if (cast->field.length == 0)`, matching the NULL token the
+// parser passes), where 1.x synthesized a zero-length location at EOF.
+function assertNoLocation(node, field) {
+  assert.equal(node[field], null, `${field} should be absent`);
 }
 
-test("unterminated single-quoted string closes with an empty closing", () => {
+test("unterminated single-quoted string has no closing", () => {
   const node = firstStatement("'hello");
   assert.equal(node.unescaped, "hello");
-  assert.ok(isEmptyLocation(node.closing_loc));
+  assertNoLocation(node, "closing_loc");
 });
 
-test("unterminated interpolated string closes with an empty closing", () => {
+test("unterminated interpolated string has no closing", () => {
   const node = firstStatement('"hello');
   assert.equal(node.unescaped, "hello");
-  assert.ok(isEmptyLocation(node.closing_loc));
+  assertNoLocation(node, "closing_loc");
 });
 
-test("unterminated empty string closes with empty unescaped and closing", () => {
+test("unterminated empty string has empty unescaped and no closing", () => {
   const node = firstStatement('"');
   assert.equal(node.unescaped, "");
-  assert.ok(isEmptyLocation(node.closing_loc));
+  assertNoLocation(node, "closing_loc");
 });
 
 test("an invalid message name writes an empty symbol", () => {
@@ -125,9 +126,9 @@ test("regexp encoding option mismatch is reported, matching encoding is not", ()
   assert.deepStrictEqual(uniEnvelope("/\u0202/u").errors, []);
 });
 
-test("an incomplete def has an empty end_keyword_loc", () => {
+test("an incomplete def has no end_keyword_loc", () => {
   const node = firstStatement("def f; 123");
-  assert.ok(isEmptyLocation(node.end_keyword_loc));
+  assertNoLocation(node, "end_keyword_loc");
 });
 
 function firstStatement(source) {

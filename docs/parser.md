@@ -4,7 +4,8 @@ Opal's built-in Ruby parser lives in `lib/opal/parser/` and is maintained as
 part of Opal.
 
 It is a JS port of the [Prism](https://github.com/ruby/prism) Ruby parser, at
-version 1.9.0 - the version that ships with Ruby 4.0.
+version 2.1.0 - the version that ships with Ruby 4.1 (its `config.yml` is
+byte-identical to the copy vendored in ruby 4.1.0-preview1).
 
 It targets consumption as an **in-process JavaScript library** rather than a
 serialization format: `code` is a plain JS string, and every
@@ -207,8 +208,8 @@ e.g. `npm run build-parser -- --check`).
 `lib/opal/parser/field_order.mjs` and `lib/opal/parser/convert.mjs` are
 generated from Prism's `config.yml` by `npm run parser-gen-field-order`
 and `npm run parser-gen-converter`. Both default to the vendored
-`lib/opal/parser/prism-1.9.0.config.yml` - a verbatim copy of the prism
-1.9.0 gem's `config.yml` (MIT, `prism-1.9.0-LICENSE.md` next to it; swap
+`lib/opal/parser/prism-2.1.0.config.yml` - a verbatim copy of the prism
+2.1.0 gem's `config.yml` (MIT, `prism-2.1.0-LICENSE.md` next to it; swap
 both when the parser moves to a new Prism version) - and `--config=<path>`
 overrides that default. `convert.mjs` holds one function
 per node type that turns the parser's node into the plain AST object; the

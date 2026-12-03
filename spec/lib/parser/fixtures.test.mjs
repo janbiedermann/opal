@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { uniEnvelope } from "./support/uni-envelope.mjs";
 import { refEnvelope } from "./support/ref-envelope.mjs";
 
-// @ruby/prism 1.9.0's warning deserialization never sets `type` (always
+// @ruby/prism 2.1.0's warning deserialization never sets `type` (always
 // undefined - verified directly against the WASM build, not a bug in this
 // harness: errors decode `type` correctly, only warnings don't). Can't fix
 // a third-party package from here, so drop `type` from both sides' warnings
@@ -69,7 +69,7 @@ const EXCEPT = new Set([
   "seattlerb/heredoc_bad_oct_escape.txt", // ditto
   "seattlerb/str_lit_concat_bad_encodings.txt", // ditto
 
-  // @ruby/prism 1.9.0 has a real bignum-deserialization bug: any integer
+  // @ruby/prism 2.1.0 has a real bignum-deserialization bug: any integer
   // literal spanning more than ~2 32-bit words decodes to a wrong (and
   // wrong-signed) value. Verified directly: parse("123456789012345678901234567890")
   // via @ruby/prism gives -4362896299872285998n; target_js_uni gives the
