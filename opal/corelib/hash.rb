@@ -525,6 +525,9 @@ class ::Hash < `Map`
   end
 
   def fetch(key, defaults = undefined, &block)
+    # CRuby warns before the lookup when both the default and a block are
+    # given - the block supersedes the default (as Env#fetch does).
+    warn('block supersedes default value argument') if `defaults !== undefined && typeof defaults !== "undefined"` && block_given?
     %x{
       let value = $hash_get(self, key);
 
