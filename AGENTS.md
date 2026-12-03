@@ -3016,6 +3016,26 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   bare for object singletons / K#m / K.m. Note mspec's spec files execute
   from the build-required Opal.modules (Kernel.load reuses them), so the
   leg's -A flag reaches every spec def.
+- The constant-reassignment warning (family close): `$const_set` warns
+  "already initialized constant OWNER::NAME" (location from its own
+  file/line stamp, "previous definition of NAME was here" from the
+  earlier `$$const_locs` entry) when `$VERBOSE` is NOT nil - false still
+  warns, only nil silences - and skips it when the entry was only an
+  autoload placeholder. The class/module keyword paths pass a 6th
+  `no_warn` arg (klass_def/module_def): CRuby raises "X is not a
+  class/module" there with a *previous-definition note*, never a
+  warning, and a reopen never re-enters $const_set. Module#const_set is
+  compiler-stamped, so `Struct.new('Person')` re-definitions warn from
+  the corelib/struct.rb site (CRuby's wording there is "redefining
+  constant", specs match /constant/). `Module#const_added` fires on
+  EVERY set including re-definitions (CRuby probe) - the `new_const`
+  guard there was wrong. Deprecated-gvar warnings must carry the
+  "warning: " prefix (Warning.warn writes verbatim; Kernel#warn's
+  prefix logic lives in Kernel). Their once-per-call-site dedup key
+  JOINS stack frames 2..5: SpiderMonkey frames lack the corelib file
+  name and a fixed frame index collides call sites, which made the
+  predefined_spec $-0/$/$; warnings shuffle-dependent on the firefox
+  leg only - same reason `$gvar_ignore_effect` keys on a frame window.
 - If an agent discovers information that required significant setup time, condense
   the result into a short bullet in this file so later agents can skip the same
   work.
