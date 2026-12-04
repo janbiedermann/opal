@@ -3108,6 +3108,28 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   bare for object singletons / K#m / K.m. Note mspec's spec files execute
   from the build-required Opal.modules (Kernel.load reuses them), so the
   leg's -A flag reaches every spec def.
+- Ruby 4.1's two `rb_add_alias` deprecations live in `Opal.alias`
+  (opal/runtime/method.rb) — both the `alias` keyword (AliasMethodNode →
+  `$alias`) and `Module#alias_method` reach it. The GATE: both warnings
+  come from `rb_warn_scheduled_deprecation(unconditional, removal, ...)`,
+  which below the `unconditional` version takes the
+  `rb_warn_deprecated_to_remove` arm — gated on `deprecation_warning_enabled()`
+  = `$VERBOSE != nil AND Warning[:deprecated]` — NOT on `$VERBOSE == true`,
+  and mspec's `mspec/utils/warnings.rb` turns the CATEGORY on at startup
+  while the complain matcher only drops `$VERBOSE` to FALSE (not nil), so
+  the two pinned prepend complain examples fire in the matrix. Opal's
+  Kernel#warn keeps the VERBOSE-nil half, so the runtime side checks only
+  `Opal.Warning['$[]']('deprecated') === true` and writes 'warning: ...'
+  through `Opal.Kernel.$warn` (Kernel#warn adds no prefix without uplevel:).
+  The *fallback to Object* warning fires in the module branch when the
+  chain walk misses and Object answers (BasicObject methods like `!` count).
+  The *prepended module* warning needs the OWN prepend segment only: walk
+  the JS proto chain from `obj.$$prototype` — only when it is a `$$dummy`
+  (a non-dummy prototype carries no own prepend entries) — stopping at
+  `$$define_methods_on` (the target's own methods); a module prepended to
+  an ANCESTOR is SILENT (probed, CRuby scans RCLASS_SUPER(target) up to
+  the definition window) and `$$included` iclasses are silent; the holder
+  iclass's `$$module` names the message's module.
 - The constant-reassignment warning (family close): `$const_set` warns
   "already initialized constant OWNER::NAME" (location from its own
   file/line stamp, "previous definition of NAME was here" from the
