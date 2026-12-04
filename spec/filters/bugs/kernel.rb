@@ -6,18 +6,6 @@ opal_filter "Kernel" do
   fails "Kernel#Rational raises a TypeError if the second argument is a Symbol" # Symbol is String: the spec's Symbol argument reaches Complex/Rational as a String, CRuby's TypeError names a Symbol
   fails "Kernel#autoload when called from included module's method setups the autoload on the included module" # order-dependent upstream: when the "autoload relative to the included module works" example runs first the constant is defined and CRuby 4.0.9 fails these same examples under the same shuffle
   fails "Kernel#autoload when called from included module's method the autoload is reachable from the class too" # order-dependent upstream: when the "autoload relative to the included module works" example runs first the constant is defined and CRuby 4.0.9 fails these same examples under the same shuffle
-  fails "Kernel#autoload_relative accepts both string and symbol for constant name" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative can autoload in instance_eval with a file context" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative ignores $LOAD_PATH and uses only relative path resolution" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative is a private method" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative loads the file when the constant is accessed" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative raises LoadError if called from eval without file context" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative registers a file to load relative to the current file" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative resolves nested directory paths correctly" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative resolves paths starting with ./" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative returns nil" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative sets the autoload constant in the constant table" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Kernel#autoload_relative when Object is frozen raises a FrozenError before defining the constant" # B5 pending: Ruby 4.1 autoload_relative
   fails "Kernel#caller does not include core library methods defined in Ruby" # the frame labels are JS dispatch functions (send2/yieldX) and corelib Ruby frames ride above them; CRuby's caller labels need compiled-function naming Opal does not give them
   fails "Kernel#caller returns an Array of caller locations using a custom offset" # the mspec runner frames Opal counts are JS harness frames, not CRuby's interpreter frames the offset indexes
   fails "Kernel#caller returns an Array with the block given to #at_exit at the base of the stack" # the JS stack carries the Opal queue/runner machinery below the at_exit block, so the stack-base index differs
@@ -77,5 +65,4 @@ opal_filter "Kernel" do
   fails "Kernel.autoload after the autoload was satisfied by requiring the file directly defines a regular constant that no longer depends on $LOADED_FEATURES" # the example walks the reload through Thread.new { Marshal.load(...).class }.value; Thread creation is not available
   fails "Kernel.autoload when called from included module's method setups the autoload on the included module" # order-dependent upstream: when the "autoload relative to the included module works" example runs first the constant is defined and CRuby 4.0.9 fails these same examples under the same shuffle
   fails "Kernel.autoload when called from included module's method the autoload is reachable from the class too" # order-dependent upstream: when the "autoload relative to the included module works" example runs first the constant is defined and CRuby 4.0.9 fails these same examples under the same shuffle
-  fails "Kernel.autoload_relative is a public method" # B5 pending: Ruby 4.1 autoload_relative
 end

@@ -9,20 +9,6 @@ opal_filter "Module" do
   fails "Module#attr_accessor on immediates can read through the accessor" # NoMethodError: undefined method `foobar' for 1
   fails "Module#attr_reader applies current visibility to methods created" # Expected NoMethodError but no exception was raised (nil was returned)
   fails "Module#attr_writer applies current visibility to methods created" # Expected NoMethodError but no exception was raised (1 was returned)
-  fails "Module#autoload_relative calls #to_path on non-String filenames" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative calls #to_str on non-String filenames" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative can autoload in instance_eval with a file context" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative can load nested directory paths" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative interoperability with autoload? returns the absolute path with autoload?" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative is a public method" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative loads the registered file when the constant is accessed" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative raises LoadError if called from eval without file context" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative raises a TypeError if the filename argument is not a String or pathname" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative registers a file to load relative to the current file the first time the named constant is accessed" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative registers a file to load the first time the named constant is accessed" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative resolves paths relative to the file where it's called" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative returns nil" # B5 pending: Ruby 4.1 autoload_relative
-  fails "Module#autoload_relative sets the autoload constant in the constants table" # B5 pending: Ruby 4.1 autoload_relative
   fails "Module#class_eval activates refinements from the eval scope" # NoMethodError: undefined method `foo' for #<ModuleSpecs::NamedClass:0x5db0a>
   fails "Module#class_eval converts a non-string filename to a string using to_str" # Mock 'ruby/core/module/shared/class_eval.rb' expected to receive to_str("any_args") exactly 1 times but received it 0 times
   fails "Module#class_eval raises a TypeError when the given eval-string can't be converted to string using to_str" # Expected TypeError (no implicit conversion of MockObject into String) but got: NoMethodError (undefined method `encoding' for #<MockObject:0x5d8a0 @name="x" @null=nil>)

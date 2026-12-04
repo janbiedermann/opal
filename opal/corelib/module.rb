@@ -397,6 +397,80 @@ class ::Module
     }
   end
 
+  # Ruby 4.1: the file argument resolves against the directory of the
+  # file the call is written in. CRuby reads that path from the calling
+  # frame (rb_current_realfilepath); the compiler stamps it as this
+  # method's third positional argument instead (the Builder/loader's
+  # absolute_path where it has one, the requirable name otherwise - and
+  # the "(eval..." name of a file-less string compile, which answers
+  # CRuby's LoadError). The entry stores the RESOLVED absolute path, so
+  # autoload? answers what CRuby does, and the registration itself is
+  # Module#autoload's unchanged body.
+  def autoload_relative(const, path, file = nil)
+    %x{
+      // the same #to_path / #to_str dance as Module#autoload (CRuby's
+      // FilePathValue runs before the basepath check)
+      if (typeof path !== 'string') {
+        var to_path = path['$to_path'], to_str = path['$to_str'], coerced;
+        if (to_path && !to_path.$$stub) {
+          coerced = path['$to_path']();
+          if (typeof coerced === 'string' || coerced.$$is_string) path = coerced;
+          else Opal.type_error(path, 'String', 'to_path', coerced);
+        } else if (to_str && !to_str.$$stub) {
+          coerced = path['$to_str']();
+          if (typeof coerced === 'string' || coerced.$$is_string) path = coerced;
+          else Opal.type_error(path, 'String', 'to_str', coerced);
+        } else {
+          Opal.type_error(path, 'String');
+        }
+      }
+
+      // no frame path for a string eval compiled without a file context
+      // ("(eval)", "(eval at F:L)") - CRuby's rb_loaderror
+      if (typeof file !== 'string' || file.charAt(0) === '(')
+        #{::Kernel.raise ::LoadError, 'cannot infer basepath (autoload_relative called without file context)'};
+
+      // CRuby's frozen check runs in rb_autoload_str, after the basepath
+      // resolution; do it BEFORE resolving: File.expand_path answers a
+      // relative base through Dir.pwd, whose autoload would try to
+      // define Dir on the frozen receiver and die in JS, not FrozenError.
+      $deny_frozen_access(self);
+
+      var src = path;
+      if (src.charAt(0) !== '/') {
+        var d = file.lastIndexOf('/');
+        src = (d === -1 ? '.' : file.slice(0, d)) + '/' + src;
+      }
+      // Cleaning a rooted path needs no Ruby File (and no Dir.pwd);
+      // a relative one (a requirable-name context) goes through File.
+      var resolved;
+      if (src.charAt(0) === '/') {
+        var out = [], parts = src.split('/');
+        for (var i = 0; i < parts.length; i++) {
+          var seg = parts[i];
+          if (seg === '' || seg === '.') continue;
+          if (seg === '..') out.pop();
+          else out.push(seg);
+        }
+        resolved = '/' + out.join('/');
+      } else {
+        // (a JS body-local cannot be named inside #{} - that slot reads
+        // as a Ruby call - so fold Dir.pwd into the path and clean it here)
+        var out2 = [], parts2 = (#{::Dir.pwd} + '/' + src).split('/');
+        for (var j = 0; j < parts2.length; j++) {
+          var seg2 = parts2[j];
+          if (seg2 === '' || seg2 === '.') continue;
+          if (seg2 === '..') out2.pop();
+          else out2.push(seg2);
+        }
+        resolved = '/' + out2.join('/');
+      }
+
+      // (const is a JS reserved word, so the slot is only reachable as #{const})
+      return self['$autoload'](#{const}, resolved, file, Opal.nil);
+    }
+  end
+
   def autoload?(const)
     %x{
       // same toplevel-table redirect as autoload itself
