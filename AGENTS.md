@@ -1132,14 +1132,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   work), and corelib/binding.rb's $kwarg_slot rewrites the eval name.
   Eval'd code still cannot see ANY kwarg - kwargs never enter
   scope_variables (the general eval gap, untouched).
-- ObjectSpace each_object/_id2ref registries (boot.js): `Opal.all_modules`
+- ObjectSpace each_object registries (boot.js): `Opal.all_modules`
   remembers every allocated class/module/singleton in WeakRefs (fed from
   $allocate_class/$allocate_module) and `Class#allocate` keeps per-class
-  `$$live` WeakRef lists (self-cleaned by FinalizationRegistries); `Opal.id`
-  /BasicObject `__id__` register an id -> WeakRef back-ref table
-  (`Opal.id_ref_get`) that `ObjectSpace._id2ref` reads, with number.rb's
-  `number_id_back` for big Integers and nil registered at boot (ids:
-  booleans 0/2, nil 4, small Integers 2n+1, objects even from 6). Three traps
+  `$$live` WeakRef lists (self-cleaned by FinalizationRegistries); ids
+  (booleans 0/2, nil 4, small Integers 2n+1, objects even from 6) are
+  identity-only now - Ruby 4.1 removed `ObjectSpace._id2ref`, so the
+  id -> WeakRef back-ref table (`Opal.id_register`/`id_ref_get`) and
+  number.rb's `number_id_back` are gone (keep them gone unless a
+  compatibility shim is asked for). Three traps
   cost a cycle: every walk must snapshot `all_modules.length` first, because
   an `is_a?` inside the walk's own block materializes virtual metaclasses
   into that very array mid-walk; only METAS BUILT AS MACHINERY are marked

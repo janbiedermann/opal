@@ -102,37 +102,21 @@
     if (obj.$$is_number) return (obj * 2)+1;
     if (obj.$$id == null) {
       $prop(obj, '$$id', $uid());
-      Opal.id_register(obj, obj.$$id);
     }
     return obj.$$id;
   };
 
-  // Object-space tracking tables. object_id records an id -> object back-ref
-  // so ObjectSpace._id2ref can answer the object again; Class#new/allocate
-  // keeps a per-class WeakRef list of live instances for
-  // ObjectSpace.each_object; and every allocated class/module is remembered
-  // weakly for each_object(Class)/each_object(Module). The tables self-clean
-  // through FinalizationRegistry where the engine has one.
+  // Object-space tracking tables. Class#new/allocate keeps a per-class
+  // WeakRef list of live instances for ObjectSpace.each_object; and every
+  // allocated class/module is remembered weakly for
+  // each_object(Class)/each_object(Module). The tables self-clean through
+  // FinalizationRegistry where the engine has one. (Ruby 4.1 removed
+  // ObjectSpace._id2ref, so no id -> object back-reference table is kept.)
   function $make_registry(cb) {
     if (typeof FinalizationRegistry === "function")
       return new FinalizationRegistry(cb);
     return { register: function () {}, unregister: function () {} };
   }
-
-  var id_refs = new Map();
-  var id_ref_registry = $make_registry(function (id) { id_refs.delete(id); });
-  Opal.id_register = function (obj, id) {
-    if (typeof obj !== "object" && typeof obj !== "function") return;
-    id_refs.set(id, new WeakRef(obj));
-    try { id_ref_registry.register(obj, id, obj); } catch {}
-  };
-  Opal.id_ref_get = function (id) {
-    var r = id_refs.get(id);
-    if (r === undefined) return undefined;
-    var o = r.deref();
-    if (o === undefined) { id_refs.delete(id); return undefined; }
-    return o;
-  };
 
   Opal.live_registry = $make_registry(function (entry) {
     var ls = entry.k.$$live;
@@ -892,8 +876,6 @@
   $const_set(_Object, 'NilClass', Opal.NilClass);
   nil = Opal.nil = new Opal.NilClass();
   nil.$$id = nil_id;
-  // (the id -> object back-ref for nil, set before any object_id call runs)
-  Opal.id_register(nil, nil_id);
   nil.call = nil.apply = function() { Opal.raise(Opal.LocalJumpError, 'no block given'); };
   nil.$$frozen = true;
   nil.$$comparable = false;

@@ -21,7 +21,6 @@ class ::BasicObject
         return self.$$id;
       }
       Opal.prop(self, '$$id', Opal.uid());
-      Opal.id_register(self, self.$$id);
       return self.$$id;
     }
   end
