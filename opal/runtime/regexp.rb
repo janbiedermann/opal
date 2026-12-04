@@ -194,7 +194,41 @@ module ::Opal
       var regexp = Opal.build_engine(output[0], fl);
       if (source != output[0]) regexp.$$source = source
       if (flags != output[1]) regexp.$$options = flags;
+      // Ruby 4.1: a regexp literal is frozen, like Regexp.new
+      return Opal.freeze_regexp(regexp);
+    }
+  end
+
+  # Ruby 4.1 freezes every Regexp. The JS engine object must stay writable
+  # (the gsub family drives lastIndex on the pattern it was given), so the
+  # freeze is the $$frozen flag every Ruby guard reads, plus the $$g slot
+  # the match path writes - never a JavaScript seal.
+  def self.freeze_regexp(regexp)
+    %x{
+      if (!regexp.$$frozen) {
+        if (!regexp.hasOwnProperty('$$g')) { Opal.prop(regexp, '$$g', null); }
+        regexp.$$frozen = true;
+      }
       return regexp;
+    }
+  end
+
+  # dup/clone: the pattern slots are JavaScript construction-time internals,
+  # so an allocate'd copy can never carry them - rebuild the engine pattern
+  # in the receiver's class instead (the factory's copy branch, without the
+  # initialize re-entry or the freeze). ivars, singleton methods and the
+  # frozen state ride on at the Ruby level.
+  def self.regexp_copy(regexp)
+    %x{
+      var klass = regexp.$$class;
+      // the engine flags already carry d (the factories add it); copy them
+      // whole, and take the engine pattern from the JS source
+      var eflags = regexp.flags.indexOf('d') >= 0 ? regexp.flags : regexp.flags + 'd';
+      var copy = Opal.build_engine(regexp.source, eflags, klass.$$constructor || klass);
+      if (regexp.hasOwnProperty('$$source')) Opal.prop(copy, '$$source', regexp.$$source);
+      if (regexp.hasOwnProperty('$$options')) Opal.prop(copy, '$$options', regexp.$$options);
+      if (regexp.uninitialized !== undefined) copy.uninitialized = regexp.uninitialized;
+      return copy;
     }
   end
 
@@ -203,7 +237,9 @@ module ::Opal
     %x{
       regexp.$$source = source;
       regexp.$$options = options;
-      return regexp;
+      // the static literals arrive through here, and Ruby 4.1 freezes
+      // them
+      return Opal.freeze_regexp(regexp);
     }
   end
 

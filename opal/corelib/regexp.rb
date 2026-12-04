@@ -265,6 +265,13 @@ class ::Regexp < `RegExp`
           re.$$initializing = undefined;
         }
 
+        // Ruby 4.1: Regexp.new/compile answer a frozen Regexp; a subclass
+        // instance stays unfrozen (CRuby freezes only the exact class, and
+        // its re-entry answer is the 'already initialized regexp' TypeError)
+        if (re.$$class === Opal.Regexp) {
+          Opal.freeze_regexp(re);
+        }
+
         return re;
       }
     end
@@ -337,16 +344,43 @@ class ::Regexp < `RegExp`
   end
 
   def freeze
-    # Specialized version of freeze, because the $$gm and $$g properties need to be set
-    # especially for RegExp.
+    # Specialized freeze: the JS engine object must stay writable (the
+    # gsub family drives lastIndex on the pattern it is given), so the
+    # freeze is the $$frozen flag the Ruby guards read plus the $$g slot
+    # the match path writes - never a JavaScript seal.
 
-    return self if frozen?
+    `Opal.freeze_regexp(self)`
+  end
 
-    %x{
-      if (!self.hasOwnProperty('$$g')) { $prop(self, '$$g', null); }
+  def dup
+    # The Kernel#dup shape with one difference: the pattern slots are JS
+    # construction-time internals, so the copy is built from the receiver's
+    # engine pattern (Opal.regexp_copy) rather than allocated empty. CRuby
+    # 4.1: a dup is never frozen, even from a frozen receiver.
+    copy = `Opal.regexp_copy(self)`
+    copy.copy_instance_variables(self)
+    copy.copy_singleton_methods(self)
+    copy.initialize_dup(self)
+    copy
+  end
 
-      return $freeze(self);
-    }
+  def clone(freeze: nil)
+    # Kernel#clone's shape on the regexp_copy'd copy: the frozen state is
+    # carried (and clone(freeze: false) lifts it), as CRuby's does.
+    unless freeze.nil? || freeze == true || freeze == false
+      raise ArgumentError, "unexpected value for freeze: #{::Opal.class_name_of(freeze)}"
+    end
+
+    copy = `Opal.regexp_copy(self)`
+    copy.copy_instance_variables(self)
+    copy.copy_singleton_methods(self)
+    copy.initialize_clone(self, freeze: freeze)
+
+    if freeze == true || (freeze.nil? && frozen?)
+      copy.freeze
+    end
+
+    copy
   end
 
   def inspect
@@ -585,6 +619,55 @@ class MatchData
   # a MatchData, and the check runs before the class is resolvable at boot).
   %x{ self.$$prototype.$$is_matchdata = true; }
 
+  %x{
+    // the digit value of a character in any radix (36 max), -1 for none
+    function match_digit_value(c) {
+      if (c >= '0' && c <= '9') return c.charCodeAt(0) - 48;
+      if (c >= 'a' && c <= 'z') return c.charCodeAt(0) - 87;
+      if (c >= 'A' && c <= 'Z') return c.charCodeAt(0) - 55;
+      return -1;
+    }
+
+    // CRuby's strtold-shaped scan behind MatchData#integer_at: the number
+    // must open with a decimal digit, digits stop at the first character
+    // outside the radix, an '_' counts only between digits, and base 0
+    // reads the 0x/0b/0o/0d prefixes or the octal leading zero
+    function match_integer_at(s, base) {
+      var n = s.length, i = 0, sign = 1, rad = base, digits = '', v, k, acc = 0;
+      if (s[i] === '+' || s[i] === '-') {
+        sign = s[i] === '-' ? -1 : 1;
+        i++;
+      }
+      v = match_digit_value(s[i]);
+      if (!(v >= 0 && v <= 9)) return Opal.nil;
+      if (base === 0) {
+        rad = 10;
+        if (s[i] === '0') {
+          var p = i + 1 < n ? s[i + 1].toLowerCase() : null;
+          if (p === 'x') { rad = 16; i += 2; }
+          else if (p === 'b') { rad = 2; i += 2; }
+          else if (p === 'o') { rad = 8; i += 2; }
+          else if (p === 'd') { rad = 10; i += 2; }
+          else rad = 8;
+        }
+      }
+      while (i < n) {
+        v = match_digit_value(s[i]);
+        if (v >= 0 && v < rad) { digits += s[i++]; continue; }
+        if (s[i] === '_' && i + 1 < n) {
+          var nv = match_digit_value(s[i + 1]);
+          if (nv >= 0 && nv < rad) { i++; continue; }
+        }
+        break;
+      }
+      if (digits === '') return Opal.nil;
+      for (k = 0; k < digits.length; k++) {
+        acc = acc * rad + match_digit_value(digits[k]);
+      }
+      return sign * acc;
+    }
+  }
+
   attr_reader :post_match, :pre_match, :regexp, :string
 
   def initialize(regexp, match_groups, no_matchdata: false)
@@ -644,6 +727,23 @@ class MatchData
 
   def match_length(idx)
     match(idx)&.length
+  end
+
+  # Ruby 4.1 MatchData#integer_at: the group's leading number as an Integer,
+  # nil when the group did not participate, is out of matches, or opens with
+  # no digit ("THX" answers nil, "0c" answers 0). The radix goes through
+  # #to_int, 0 reads the prefixes, and anything outside 0 and 2..36 raises
+  # ArgumentError 'invalid radix N' before the group is even looked up.
+  def integer_at(idx, base = 10)
+    base = `$coerce_to_or_raise(#{base}, Opal.Integer, "to_int")`
+    if base != 0 && (base < 2 || base > 36)
+      raise ::ArgumentError, "invalid radix #{base}"
+    end
+    value = self[idx]
+    # an out-of-range or non-participating group reads nil (an out-of-range
+    # index arrives as a hole in the matches array, so test nullish, not nil)
+    return nil if `value == null || value === nil`
+    `match_integer_at(String(#{value}), #{base})`
   end
 
   def [](*args)
