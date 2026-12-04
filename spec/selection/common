@@ -122,6 +122,7 @@ ruby/core/string/unpack/a_spec
 !ruby/core/string/unpack/at_spec
 ruby/core/string/unpack/b_spec
 ruby/core/string/unpack/c_spec
+ruby/core/string/unpack/carret_spec
 ruby/core/string/unpack/comment_spec
 ruby/core/string/unpack/d_spec
 ruby/core/string/unpack/e_spec
@@ -136,6 +137,7 @@ ruby/core/string/unpack/n_spec
 !ruby/core/string/unpack/p_spec
 !ruby/core/string/unpack/percent_spec
 ruby/core/string/unpack/q_spec
+ruby/core/string/unpack/r_spec
 ruby/core/string/unpack/s_spec
 ruby/core/string/unpack/u_spec
 ruby/core/string/unpack/v_spec

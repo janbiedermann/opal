@@ -21,38 +21,8 @@ opal_filter "Array" do
   fails "Array#intersect? tries to convert the passed argument to an Array using #to_ary" # Expected false == true to be truthy but was false
   fails "Array#none? ignores the block if there is an argument" # Expected warning to match: /given block not used/ but got: ""
   fails "Array#one? ignores the block if there is an argument" # Expected warning to match: /given block not used/ but got: ""
-  fails "Array#pack with format 'R' calls #to_str to coerce the directives string" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' encodes a ULEB128 integer" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' encodes multiple values with '*' modifier" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' ignores comments in the format string" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' ignores whitespace in the format string" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' raises a TypeError when passed a String" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' raises a TypeError when passed false" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' raises a TypeError when passed nil" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' raises a TypeError when passed true" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' raises a TypeError when the object does not respond to #to_int" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' returns a binary string" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' returns an empty String if count is zero" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'R' round-trips values through pack and unpack" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' calls #to_str to coerce the directives string" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' encodes a SLEB128 integer" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' encodes larger negative numbers" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' encodes larger positive numbers" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' encodes multiple values with '*' modifier" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' encodes very large numbers" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' ignores comments in the format string" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' ignores whitespace in the format string" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' raises a TypeError when passed a String" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' raises a TypeError when passed false" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' raises a TypeError when passed nil" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' raises a TypeError when passed true" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' raises a TypeError when the object does not respond to #to_int" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' returns a binary string" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' returns an empty String if count is zero" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'r' round-trips values through pack and unpack" # B3 pending: Ruby 4.1 LEB128 pack directives R and r
-  fails "Array#pack with format 'x' aligns from the beginning of the output with '@!'" # B3 pending: Ruby 4.1 pack '!' alignment modifiers
-  fails "Array#pack with format 'x' aligns to a directive's alignment with the '!' modifier" # B3 pending: Ruby 4.1 pack '!' alignment modifiers
-  fails "Array#pack with format 'x' aligns to the given byte boundary with the '!' modifier" # B3 pending: Ruby 4.1 pack '!' alignment modifiers
+  fails "Array#pack with format 'R' encodes a ULEB128 integer" # the 0xffff_ffff_ffff_ffff literal rounds to a double at parse (2**53 class, like the j/J/q/Q lines)
+  fails "Array#pack with format 'r' encodes very large numbers" # the 2**96 literals round to doubles at parse (2**53 class)
   fails "Array#partition returns in the left array values for which the block evaluates to true" # Expected [[0], [1, 2, 3, 4, 5]] == [[0, 1, 2], [3, 4, 5]] to be truthy but was false
   fails "Array#product returns converted arguments using :method_missing" # TypeError: no implicit conversion of ArraySpecs::ArrayMethodMissing into Array
   fails "Array#rassoc calls elem == obj on the second element of each contained array" # Expected [1, "foobar"] == [2, #<MockObject:0x4a6b4 @name="foobar", @null=nil>] to be truthy but was false

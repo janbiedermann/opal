@@ -489,6 +489,45 @@ class ::Array
         return out;
       },
 
+      // Ruby 4.1's LEB128 family. Values beyond 2**53 keep their exact
+      // double bits through BigInt (Opal's Integers are doubles, and the
+      // spec's oversized literals round the same way at parse).
+      'R': function(data) {
+        var out = '';
+        for (var j = 0; j < data.length; j++) {
+          var item = $coerce_to(data[j], #{::Integer}, 'to_int');
+          if (item < 0)
+            #{::Kernel.raise ::ArgumentError, "can't encode negative numbers in ULEB128"};
+          var value = BigInt(item), groups = [];
+          do {
+            groups.push(Number(value % BigInt(128)) | 0x80);
+            value = value / BigInt(128);
+          } while (value > BigInt(0));
+          groups[groups.length - 1] &= 127;
+          out += asciiBytesToUtf16LEString(groups);
+        }
+        return out;
+      },
+
+      'r': function(data) {
+        var out = '';
+        for (var j = 0; j < data.length; j++) {
+          var item = $coerce_to(data[j], #{::Integer}, 'to_int');
+          var value = BigInt(item), groups = [];
+          for (;;) {
+            // BigInt's >> is the arithmetic shift SLEB128 needs
+            var b = Number(value & BigInt(127));
+            value >>= BigInt(7);
+            var done = (value === BigInt(0) && (b & 0x40) === 0) ||
+                       (value === BigInt(-1) && (b & 0x40) !== 0);
+            groups.push(done ? b : b | 0x80);
+            if (done) break;
+          }
+          out += asciiBytesToUtf16LEString(groups);
+        }
+        return out;
+      },
+
       'x': function(chunk) {
         return asciiBytesToUtf16LEString(chunk);
       },
@@ -655,6 +694,9 @@ class ::Array
       'v': null,
       'V': null,
 
+      'R': readNTimesFromBufferAndMerge(readItem),
+      'r': readNTimesFromBufferAndMerge(readItem),
+
       'U': readNTimesFromBufferAndMerge(readItem),
       'w': readNTimesFromBufferAndMerge(readItem),
       'x': function(buffer, count) {
@@ -718,6 +760,9 @@ class ::Array
       'N': null,
       'v': null,
       'V': null,
+
+      'R': false,
+      'r': false,
 
       'U': false,
       'w': false,
@@ -815,13 +860,27 @@ class ::Array
         return handler(chunk, count);
       }
 
-      eachDirectiveAndCount(format, 'pack', function(directive, count) {
+      eachDirectiveAndCount(format, 'pack', function(directive, count, align) {
         if (directive === '@') {
           // '@*' cuts to the start of the output (CRuby's UNLIMITED count
-          // lands the cursor at zero)
+          // lands the cursor at zero); '@!N' (Ruby 4.1) seeks to the next
+          // byte boundary multiple of N at or after the cursor.
           var target = count === Infinity ? 0 : count;
+          if (align != null) target = pos % align === 0 ? pos : pos + (align - (pos % align));
           while (output.length < target) output += '\x00';
           pos = target;
+          return;
+        }
+
+        if (directive === 'x' && align != null) {
+          // 'x!N' pads with NULs until the cursor sits on an N-byte
+          // boundary (Ruby 4.1); it carries no count.
+          textOnly = false;
+          if (pos % align !== 0) {
+            var pad = align - (pos % align);
+            output = output.slice(0, pos) + '\x00'.repeat(pad);
+            pos += pad;
+          }
           return;
         }
 
@@ -852,7 +911,12 @@ class ::Array
       output = output.slice(0, pos);
 
       if (buffer !== nil && buffer !== undefined) {
-        return Opal.str(output, buffer.encoding || 'binary');
+        // CRuby rewrites the buffer String in place and answers that very
+        // object; a legal buffer is always a boxed String here (literals
+        // are frozen and hit the FrozenError guard above), so the write
+        // goes through the same $$chars seam as IO#read's out_string.
+        Opal.set_string_data(buffer, output);
+        return buffer;
       }
 
       if (textOnly) {
