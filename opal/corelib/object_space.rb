@@ -102,24 +102,6 @@ module ::ObjectSpace
     }
   end
 
-  # CRuby 4.0 deprecated _id2ref; it answers the object the id was read from
-  # (object_id registers an id -> object back-reference, see boot.js) and
-  # raises RangeError for an id that names no live object. Booleans and small
-  # Integers carry formula ids, so they invert without the table.
-  def _id2ref(object_id)
-    warn 'warning: ObjectSpace._id2ref is deprecated; use ObjectSpace::WeakMap or WeakRef instead'
-    object_id = `$coerce_to_or_raise(object_id, Opal.Integer, "to_int")`
-    obj = `Opal.id_ref_get(object_id)`
-    return obj if `obj !== undefined`
-    return false if object_id == 0
-    return true if object_id == 2
-    n = (object_id - 1) / 2
-    return n if `Number.isInteger(n) && (n | 0) === n`
-    bn = `Opal.number_id_back === undefined ? undefined : Opal.number_id_back.get(object_id)`
-    return bn if `bn !== undefined`
-    raise RangeError, 'could not find an object by object id'
-  end
-
   # CRuby's garbage_collect starts a GC and answers nil; the keywords and the
   # block are accepted and otherwise ignored (node offers no GC handle).
   def garbage_collect(full_marking: false, **kwargs, &block)

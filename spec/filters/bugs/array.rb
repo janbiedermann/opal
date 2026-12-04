@@ -21,6 +21,8 @@ opal_filter "Array" do
   fails "Array#intersect? tries to convert the passed argument to an Array using #to_ary" # Expected false == true to be truthy but was false
   fails "Array#none? ignores the block if there is an argument" # Expected warning to match: /given block not used/ but got: ""
   fails "Array#one? ignores the block if there is an argument" # Expected warning to match: /given block not used/ but got: ""
+  fails "Array#pack with format 'R' encodes a ULEB128 integer" # the 0xffff_ffff_ffff_ffff literal rounds to a double at parse (2**53 class, like the j/J/q/Q lines)
+  fails "Array#pack with format 'r' encodes very large numbers" # the 2**96 literals round to doubles at parse (2**53 class)
   fails "Array#partition returns in the left array values for which the block evaluates to true" # Expected [[0], [1, 2, 3, 4, 5]] == [[0, 1, 2], [3, 4, 5]] to be truthy but was false
   fails "Array#product returns converted arguments using :method_missing" # TypeError: no implicit conversion of ArraySpecs::ArrayMethodMissing into Array
   fails "Array#rassoc calls elem == obj on the second element of each contained array" # Expected [1, "foobar"] == [2, #<MockObject:0x4a6b4 @name="foobar", @null=nil>] to be truthy but was false

@@ -41,6 +41,12 @@ module ::Kernel
     ::Object.autoload?(const)
   end
 
+  # Ruby 4.1; the compiler stamps the call-site file, the same shape the
+  # Module method takes (see corelib/module.rb).
+  def autoload_relative(const, path, file = nil)
+    ::Object.autoload_relative(const, path, file)
+  end
+
   # CRuby's Kernel.singleton_methods(false) names autoload/autoload? in the
   # module's own singleton table; Module's inherited entry would run
   # against Kernel's own table, so these redirect to Object as the
@@ -51,5 +57,9 @@ module ::Kernel
 
   def self.autoload?(const)
     ::Object.autoload?(const)
+  end
+
+  def self.autoload_relative(const, path, file = nil)
+    ::Object.autoload_relative(const, path, file)
   end
 end

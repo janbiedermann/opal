@@ -17,7 +17,6 @@ opal_filter "regular_expressions" do
   fails "Regexp#fixed_encoding? returns true if the Regexp was created with the Regexp::FIXEDENCODING option" # NameError: uninitialized constant Regexp::FIXEDENCODING
   fails "Regexp#hash is based on the text and options of Regexp" # Expected false == true to be truthy but was false
   fails "Regexp#hash returns the same value for two Regexps differing only in the /n option" # Expected false == true to be truthy but was false
-  fails "Regexp#initialize raises a FrozenError on a Regexp literal" # TypeError: already initialized regexp - Opal's compiled regexp literals are not frozen
   fails "Regexp#inspect returns options in the order 'mixn'" # Expected "/(?:)/" == "//mixn" to be truthy but was false
   fails "Regexp#to_s deals properly with the two types of lookahead groups" # Expected "(?=5)" == "(?-mix:(?=5))" to be truthy but was false
   fails "Regexp#to_s returns a string in (?xxx:yyy) notation" # Expected "(?:.)" == "(?-mix:.)" to be truthy but was false

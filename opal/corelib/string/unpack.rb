@@ -397,6 +397,10 @@ class ::String
       'M': asBinary(qpdecode(joinChars(bytesToAsciiChars(identityFunction)))),
       'm': base64Decode(joinChars(bytesToAsciiChars(identityFunction))),
 
+      // LEB128: the chunk reader already decoded the values
+      'R': identityFunction,
+      'r': identityFunction,
+
       'P': null,
       'p': null
     };
@@ -552,30 +556,66 @@ class ::String
       return { chunk: result, rest: buffer.slice(result.length, buffer.length) };
     }
 
-    function readTillNullCharacter(buffer, count) {
-      var result = [];
+    // Ruby 4.1's LEB128 family: the chunk reader decodes while it
+    // consumes. An incomplete value (continuation byte running out of
+    // bytes) answers nil for a fixed count and is skipped with '*'. The
+    // digits combine in BigInt and land on a Number at the end, so an
+    // oversized decoded value rounds exactly like the spec's oversized
+    // Integer literal.
+    function readLEB128(buffer, count, signed) {
+      var values = [];
 
-      for (var i = 0; i < count && i < buffer.length; i++) {
-        var singleByte = buffer[i];
+      while (buffer.length > 0 && (count === Infinity || values.length < count)) {
+        var i, lastDigit = 0, numDigits = 0, value = BigInt(0), done = false;
 
-        if (singleByte === 0) {
-          break;
-        } else {
-          result.push(singleByte);
+        for (i = 0; i < buffer.length; i++) {
+          var singleByte = buffer[i],
+              digit = singleByte & 0x7f;
+
+          value |= BigInt(digit) << BigInt(7 * numDigits);
+          lastDigit = digit;
+          numDigits++;
+
+          if ((singleByte & 128) === 0) {
+            done = true;
+            i++;
+            break;
+          }
         }
+
+        buffer = buffer.slice(i);
+
+        if (!done) {
+          if (count !== Infinity) values.push(nil);
+          break;
+        }
+
+        if (signed && (lastDigit & 0x40) !== 0) value -= BigInt(1) << BigInt(7 * numDigits);
+        values.push(Number(value));
       }
 
-      if (count === Infinity) {
-        count = result.length;
+      return { chunk: values, rest: buffer };
+    }
+
+    // CRuby's Z: a counted Z walks its full width (the value truncates
+    // at the first NUL, the cursor does not stop there); Z* consumes up
+    // to and including the first NUL, or everything if no NUL appears.
+    // (Only the 4.1 '^' directive can see the difference - the value is
+    // the same either way.)
+    function readTillNullCharacter(buffer, count) {
+      var limit = count === Infinity ? buffer.length : Math.min(count, buffer.length),
+          result = [],
+          consumed = limit;
+
+      for (var i = 0; i < limit; i++) {
+        if (buffer[i] === 0) {
+          if (count === Infinity) consumed = i + 1;
+          break;
+        }
+        result.push(buffer[i]);
       }
 
-      if (buffer[count] === 0) {
-        count++;
-      }
-
-      buffer = buffer.slice(count, buffer.length);
-
-      return { chunk: result, rest: buffer };
+      return { chunk: result, rest: buffer.slice(consumed) };
     }
 
     function readHexCharsHighNibbleFirst(buffer, count) {
@@ -684,6 +724,8 @@ class ::String
 
       'U': readNTimesAndMerge(readUnicodeCharChunk),
       'w': readNTimesAndMerge(readWhileFirstBitIsOne),
+      'R': function(buffer, count) { return readLEB128(buffer, count, false); },
+      'r': function(buffer, count) { return readLEB128(buffer, count, true); },
       'x': function(buffer, count) {
         if (count === Infinity) count = 1;
         return { chunk: [], rest: buffer.slice(count) };
@@ -749,6 +791,8 @@ class ::String
 
       'U': false,
       'w': false,
+      'R': true,
+      'r': true,
       'x': false,
 
       // Float
@@ -831,8 +875,14 @@ class ::String
   }
 
   def unpack(format, offset: 0)
-    ::Kernel.raise ::ArgumentError, "offset can't be negative" if offset < 0
     format = ::Opal.coerce_to!(format, ::String, :to_str)
+
+    # Ruby 4.1: a negative offset counts from the end of the String;
+    # before 4.1 any negative offset answered "offset can't be negative".
+    if offset < 0
+      offset += self.length
+      ::Kernel.raise ::ArgumentError, 'offset outside of string' if offset < 0
+    end
 
     %x{
       var output = [];
@@ -897,14 +947,23 @@ class ::String
         return handler(chunk, count);
       }
 
-      eachDirectiveAndCount(format, 'unpack', function(directive, count) {
+      eachDirectiveAndCount(format, 'unpack', function(directive, count, align) {
         // Cursor directives move the read index instead of reading: the
         // position is measured against the whole byte array.
         if (directive === '@') {
-          if (count === Infinity) return; // '@*' has no effect
-          if (count > allBytes.length)
+          if (count === Infinity && align == null) return; // '@*' has no effect
+          var apos = allBytes.length - buffer.length;
+          var target = count;
+          if (align != null) target = apos % align === 0 ? apos : apos + (align - (apos % align));
+          if (target > allBytes.length)
             #{::Kernel.raise ::ArgumentError, '@ outside of string'};
-          buffer = allBytes.slice(count);
+          buffer = allBytes.slice(target);
+          return;
+        }
+
+        // '^' (Ruby 4.1) answers the current read offset.
+        if (directive === '^') {
+          output[output.length] = allBytes.length - buffer.length;
           return;
         }
 
@@ -919,6 +978,14 @@ class ::String
 
         if (directive === 'x') {
           var xskip = allBytes.length - buffer.length;
+          if (align != null) {
+            // 'x!N' skips forward to the next N-byte boundary
+            if (xskip % align !== 0) xskip += align - (xskip % align);
+            if (xskip > allBytes.length)
+              #{::Kernel.raise ::ArgumentError, 'x outside of string'};
+            buffer = allBytes.slice(xskip);
+            return;
+          }
           if (count === Infinity) {
             buffer = [];
           } else {

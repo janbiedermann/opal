@@ -21,6 +21,7 @@ opal_filter "Proc" do
   fails "Proc#curry with arity argument returns Procs with arities of -1 regardless of the value of _arity_" # ArgumentError: wrong number of arguments (3 for 1)
   fails "Proc#curry with arity argument returns a Proc if called on a lambda that requires fewer than _arity_ arguments but may take more" # ArgumentError: wrong number of arguments (4 for 5)
   fails "Proc#dup copies the finalizer" # ObjectSpace.define_finalizer + GC-at-exit finalization of Proc objects is not ported
+  fails "Proc#refined applies the refinements to operators and element access" # runtime refinement activation rides the method-missing seam; Opal compiles calls to slots the receiver already has (Integer#+, Array#[], Hash#[]) directly, so a runtime-refined proc never consults refinements for them
   fails "Proc#source_location sets the first value to the path of the file in which the proc was defined" # Opal identifies files by their requirable name: source_location carries it, as __FILE__ does; CRuby loads a require_relative'd fixture by its real path, so this realpath expectation is the foreign spelling
   fails "Proc.new with a block argument called indirectly from a subclass returns the passed proc created from a block" # Expected Proc == ProcSpecs::MyProc to be truthy but was false
   fails "Proc.new with a block argument called indirectly from a subclass returns the passed proc created from a method" # Expected Proc == ProcSpecs::MyProc to be truthy but was false

@@ -48,7 +48,14 @@ class Thread
   end
 
   def thread_variable_set(key, value)
-    @thread_locals[coerce_key_name(key)] = value
+    # Ruby 4.1 (the pinned base example too): a nil value REMOVES the key -
+    # thread_variable? answers false and thread_variables drops it.
+    name = coerce_key_name(key)
+    if value.nil?
+      @thread_locals.delete(name)
+      return nil
+    end
+    @thread_locals[name] = value
   end
 
   def thread_variable?(key)

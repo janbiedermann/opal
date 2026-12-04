@@ -1897,7 +1897,7 @@ module ::Kernel
     // stays in step with the instance body.
     var kernel_fun = ['Array', 'Complex', 'Float', 'Hash', 'Integer', 'Pathname',
       'Rational', 'String', '__callee__', '__dir__', '__method__', '`', 'abort',
-      'at_exit', 'autoload', 'autoload?', 'binding', 'block_given?', 'caller',
+      'at_exit', 'autoload', 'autoload?', 'autoload_relative', 'binding', 'block_given?', 'caller',
       'caller_locations', 'catch', 'eval', 'exec', 'exit', 'exit!', 'fail',
       'fork', 'format', 'gets', 'global_variables', 'iterator?', 'lambda',
       'load', 'local_variables', 'loop', 'open', 'p', 'print', 'printf',

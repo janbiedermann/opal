@@ -463,6 +463,13 @@ opal_unsupported_filter "String" do
   fails "String#to_i with bases parses a String in base 8" # Expected "123456701234567012400000000000000000000000000000000000000000000000000000000000000000000000000000" == "123456701234567012345670123456701234567012345670123456701234567012345670123456701234567012345670" to be truthy but was false
   fails "String#to_i with bases parses a String in base 9" # Expected "123456780123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000" == "123456780123456780123456780123456780123456780123456780123456780123456780123456780123456780123456780" to be truthy but was false
   fails "String#tr! does not modify self if from_str is empty" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
+  fails "String#tr! hash form raises ArgumentError if a key is more than one codepoint" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
+  fails "String#tr! hash form raises ArgumentError the string encoding is broken" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
+  fails "String#tr! hash form raises Encoding::CompatibilityError when either keys or values have an incompatible encoding" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
+  fails "String#tr! hash form returns a new strings with characters from keys replaced by the associated strings" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
+  fails "String#tr! hash form returns a string in the combined encoding" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
+  fails "String#tr! hash form returns nil if the string wasn't modified" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
+  fails "String#tr! hash form works with multi-byte encodings" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
   fails "String#tr! modifies self in place" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
   fails "String#tr! returns nil if no modification was made" # NotImplementedError: String#tr! not supported. Mutable String methods are not supported in Opal.
   fails "String#tr_s! does not modify self if from_str is empty" # NotImplementedError: String#tr_s! not supported. Mutable String methods are not supported in Opal.

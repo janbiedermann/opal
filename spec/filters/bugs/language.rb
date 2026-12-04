@@ -141,6 +141,7 @@ opal_filter "language" do
   fails "The defined? keyword for variables when a String matches a Regexp returns nil for non-captures" # Expected "global-variable" to be nil
   fails "The defined? keyword when called with a method name in a void context does not execute the receiver" # Expected "defined_specs_side_effects" == "not_executed" to be truthy but was false
   fails "The defined? keyword when called with a method name in a void context warns about the void context when parsing it" # Expected warning to match: /warning: possibly useless use of defined\? in void context/ but got: ""
+  fails "The for expression iterates over a list of arrays and destructures with a multi-assignment" # pending: prism 2.1's PARENTHESIS_LEFT_GROUPING lexing is not in the port, so a parenthesized for-index subtarget answers unexpected write target (parser batch P7)
   fails "The redo statement triggers ensure block when re-executing a block" # TypeError: NilClass can't be coerced into Numeric
   fails "The rescue keyword does not introduce extra backtrace entries" # same compiled-function naming gap: the calling example block reaches the frame as yield1/instance_exec, never CRuby's in 'block'
   fails "The rescue keyword inline form can be inlined" # Expected Infinity == 1 to be truthy but was false

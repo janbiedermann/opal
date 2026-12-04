@@ -1248,8 +1248,11 @@ class StringIO
     # always works on a mutable string of its own, and the buffer commits
     # rewrite that object in place, so box it now and keep it as #string.
     `if (typeof self.string === 'string') self.string = Opal.str(self.string, self.string.encoding)`
-    @buffer = ::IO::Buffer.for(@string)
-    `self.buffer.readonly = false` # Temporary override because of primitives.
+    # CRuby's stringio keeps a mutable string and views it; Opal strings can
+    # not be viewed byte-wise, so the backend lives in a writable Storage of
+    # its own and #commit_string rewrites the boxed @string from it.
+    @buffer = ::IO::Buffer.new(@string.bytesize)
+    @buffer.set_string(@string)
     @string_is_valid = true
     rewind
     other_string

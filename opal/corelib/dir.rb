@@ -1,5 +1,5 @@
 # backtick_javascript: true
-# helpers: platform, str, glob_brace_expand, is_star_star_slash, mbinc, is_dirsep, coerce_to_or_raise, raise, send, yield1, hash_new, gvars
+# helpers: platform, str, glob_brace_expand, mbinc, is_dirsep, coerce_to_or_raise, raise, send, yield1, hash_new, gvars
 
 class ::Dir
   include ::Enumerable
@@ -227,6 +227,15 @@ class ::Dir
           let period = (flags & FNM_DOTMATCH) !== FNM_DOTMATCH, // as used in #fnmatch
               escape = (flags & FNM_NOESCAPE) !== FNM_NOESCAPE;
 
+          // just like in ruby/dir.c (Ruby 4.1: '**/' is 3 long, '***/' - the
+          // recursive walk that FOLLOWS directory symlinks - is 4)
+          function glob_recursive_length(pat, pi) {
+            if (pat[pi] !== '*' || pat[pi + 1] !== '*') return 0;
+            if (pat[pi + 2] === '/') return 3;
+            if (pat[pi + 2] === '*' && pat[pi + 3] === '/') return 4;
+            return 0;
+          }
+
           // just like in ruby/dir.c
           function find_dirsep(pat, pi) {
             let op = null, c;
@@ -269,14 +278,16 @@ class ::Dir
                 pi = 0;
 
             while (pat[pi]) {
-              if ($is_star_star_slash(pat, pi)) {
-                pi += 3;
+              // fold adjacent recursive components, preserving symlink traversal
+              const start = pi;
+              let follow_symlinks = false, reclen = 0;
+              while ((reclen = glob_recursive_length(pat, pi))) {
+                if (reclen === 4) follow_symlinks = true;
+                pi += reclen;
                 while (pat[pi] === '/') pi++;
-                while ($is_star_star_slash(pat, pi)) {
-                  pi += 3;
-                  while (pat[pi] === '/') pi++;
-                }
-                tmp = { str: null, type: recursiveC };
+              }
+              if (pi !== start) {
+                tmp = { str: null, type: recursiveC, followSymlinks: follow_symlinks };
                 dirsep = true;
                 recursive = true;
               } else {
@@ -321,7 +332,7 @@ class ::Dir
             let path = null, str = null;
             while (pl) {
               switch (pl.type) {
-              case recursiveC: str = '**'; break;
+              case recursiveC: str = pl.followSymlinks ? '***' : '**'; break;
               case match_dirC: str = ''; break;
               default:
                 str = pl.str;
@@ -348,7 +359,7 @@ class ::Dir
             let list = glob_make_pattern(path);
             if (!list) return null;
             return glob_helper(args.path, args.baselen, args.namelen, args.dirsep,
-                               args.pathtype, [list], args.flags, args.arg);
+                               args.pathtype, [list], args.flags, args.arg, args.ancestors);
           }
 
           // unlike in ruby/dir.c, this is used together with File.lstat and File.stat
@@ -373,8 +384,19 @@ class ::Dir
             return name.replaceAll(/\\(.)/g, '$1');
           }
 
+          // CRuby's glob_directory_seen: is this directory's dev/ino pair
+          // already on the ancestor chain of the path being walked? (the
+          // cycle stop that makes '***/' safe on symlinks to '..')
+          function glob_directory_seen(ancestors, st) {
+            let dev = st['$dev'](), ino = st['$ino']();
+            for (let d = ancestors; d; d = d.parent) {
+              if (d.dev === dev && d.ino === ino) return true;
+            }
+            return false;
+          }
+
           // the literally label extracted from glob_helper, because we dont have goto
-          function literally(path, baselen, namelen, dirsep, list, flgs, arg) {
+          function literally(path, baselen, namelen, dirsep, list, flgs, arg, ancestors) {
             let status = false,
                 pathlen = baselen + namelen;
 
@@ -401,7 +423,7 @@ class ::Dir
                 // we couldn't do it anyway, unless we would have access to getattrlist on windows
 
                 status = glob_helper(buf, baselen, namelen + buf.length - pathlen, true,
-                                     path_unknownC, new_list, flgs, arg);
+                                     path_unknownC, new_list, flgs, arg, ancestors);
 
                 if (status) break;
               }
@@ -419,14 +441,15 @@ class ::Dir
           function dirent_match_brace(pat, arg) { return dirent_match(pat, arg.name, arg.flags); }
 
           // just like in ruby/dir.c
-          glob_helper = function (path, baselen, namelen, dirsep, pathtype, list, flgs, arg) {
+          glob_helper = function (path, baselen, namelen, dirsep, pathtype, list, flgs, arg, ancestors) {
             let brace = false, magical = false, match_all = false, match_dir = false,
-                plain = false, recursive = false, status = false,
+                plain = false, recursive = false, status = false, follow_symlink = false,
                 pathlen = baselen + namelen;
 
             for (let pl of list) {
               if (pl.type === recursiveC) {
                 recursive = true;
+                if (pl.followSymlinks) follow_symlink = true;
                 pl = pl.next;
               }
 
@@ -454,6 +477,7 @@ class ::Dir
                 namelen: namelen,
                 dirsep: dirsep,
                 pathtype: pathtype,
+                ancestors: ancestors,
                 flags: flgs,
                 arg: arg
               };
@@ -492,6 +516,17 @@ class ::Dir
 
             if (pathtype === path_noentC) return false;
 
+            // (Ruby 4.1 '***/' follows directory symlinks, so the walk must
+            // know the real directories above the current path to refuse a
+            // link back into its own chain; CRuby stats each level the first
+            // time a symlink-following recursive component joins the pattern)
+            if ((follow_symlink || ancestors) && (magical || recursive || plain)) {
+              let dst = null;
+              try { dst = Opal.File.$stat(path.length > 0 ? path : '.'); } catch { $gvars['!'] = nil; }
+              if (!dst || !dst['$directory?']()) return false;
+              ancestors = { dev: dst['$dev'](), ino: dst['$ino'](), parent: ancestors };
+            }
+
             if (magical || recursive) {
               // this would be the call to do_opendir
               let dirp;
@@ -502,7 +537,7 @@ class ::Dir
                 if (e.$$class === ENOENT || e.$$class === ENOTDIR) {
                   dirp = null;
                 } else if (e.$$class === EACCES) {
-                  if (FNM_SYSCASE > 0 && !recursive) return literally(path, baselen, namelen, dirsep, list, flgs, arg);
+                  if (FNM_SYSCASE > 0 && !recursive) return literally(path, baselen, namelen, dirsep, list, flgs, arg, ancestors);
                   dirp = null;
                 } else {
                   return arg.err_func(path, e);
@@ -520,7 +555,9 @@ class ::Dir
                 for (let name of glob_entries) {
                   let new_pathtype = path_unknownC,
                       dotfile = 0,
-                      namlen = name.length;
+                      namlen = name.length,
+                      symlink_directory = false,
+                      symlink_cycle = false;
 
                   if (name[0] === '.') {
                     dotfile += 1;
@@ -546,12 +583,33 @@ class ::Dir
                     new_pathtype = path_noentC;
                   }
 
+                  // (Ruby 4.1: a symlinked directory descends only under a
+                  // '***/' component, and only when it is not one of the
+                  // directories already on the path)
+                  if (follow_symlink && new_pathtype === path_symlinkC && dotfile < (period ? 1 : 2)) {
+                    let st2 = null;
+                    try { st2 = Opal.File.$stat(buf); } catch { $gvars['!'] = nil; }
+                    if (st2 && st2['$directory?']()) {
+                      symlink_directory = true;
+                      symlink_cycle = glob_directory_seen(ancestors, st2);
+                    }
+                  }
+
                   let new_list = [];
 
                   for (let pl of list) {
                     if (pl.type === recursiveC) {
                       if (path_existC <= new_pathtype && new_pathtype < path_symlinkC) {
                         if (dotfile < (period ? 1 : 2)) new_list.push(pl);
+                      }
+                      else if (pl.followSymlinks && symlink_directory) {
+                        if (!symlink_cycle) {
+                          new_list.push(pl);
+                        }
+                        else if (pl.next.type === match_dirC) {
+                          // match the cyclic link itself, but do not descend
+                          new_list.push(pl.next);
+                        }
                       }
                       pl = pl.next;
                     }
@@ -569,7 +627,7 @@ class ::Dir
                   }
 
                   status = glob_helper(buf, baselen, pathlen + n - baselen + namlen, true,
-                                       new_pathtype, new_list, flgs, arg);
+                                       new_pathtype, new_list, flgs, arg, ancestors);
 
                   if (status) break;
                 }
@@ -578,7 +636,7 @@ class ::Dir
               }
             } else if (plain) {
               // literally:
-              status = literally(path, baselen, namelen, dirsep, list, flgs, arg);
+              status = literally(path, baselen, namelen, dirsep, list, flgs, arg, ancestors);
             }
 
             return status;
@@ -751,6 +809,23 @@ class ::Dir
 
     alias pwd getwd
 
+    if `$platform.dir_open`
+      def scan(dirpath, encoding: nil, &block)
+        # Returns an array of [name, type] pairs for the entries of the
+        # directory at dirpath ('.' and '..' excluded), the type being the
+        # entry's file type; with a block yields name and type for each
+        # entry and answers nil.
+        dir = new(dirpath, encoding: encoding)
+        begin
+          dir.scan(&block)
+        ensure
+          dir.close
+        end
+      end
+    else
+      alias scan __not_implemented__
+    end
+
     alias rmdir delete
 
     alias unlink delete
@@ -903,6 +978,31 @@ class ::Dir
     end
   else
     alias rewind __not_implemented__
+  end
+
+  if `$platform.dir_open`
+    def scan(&block)
+      # Returns an array of [name, type] pairs for the entries of self
+      # ('.' and '..' excluded), the type being the entry's file type;
+      # with a block yields name and type for each entry and answers nil.
+      # (CRuby reads the type from readdir's d_type; the lstat here answers
+      # the same thing for every entry readdir reports a type for.)
+      `check_open(self)`
+      result = block ? nil : []
+      rewind
+      while (name = read)
+        next if name == '.' || name == '..'
+        type = ::File.lstat(::File.join(@path, name)).ftype
+        if block
+          block.call(name, type)
+        else
+          result << [name, type]
+        end
+      end
+      result
+    end
+  else
+    alias scan __not_implemented__
   end
 
   def seek(position)

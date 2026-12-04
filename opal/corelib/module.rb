@@ -128,6 +128,14 @@ class ::Module
 
   def self.allocate
     %x{
+      // Ruby 4.1: Class itself has no allocator (ruby/spec pin; preview1
+      // answers a singleton class). This Module singleton is what every
+      // Module-subclass .new reaches through the singleton chain (CRuby
+      // does it at C level), and it sits above Class#allocate there, so
+      // the refusal belongs in this slot; Class.new arrives through the
+      // per-class singleton new boot installs, never through here.
+      if (self === Opal.Class)
+        #{::Kernel.raise ::TypeError, 'allocator undefined for Class'};
       var module = Opal.allocate_module(nil, function(){});
       // Link the prototype of Module subclasses
       if (self !== Opal.Module) Object.setPrototypeOf(module, self.$$prototype);
@@ -254,6 +262,7 @@ class ::Module
     `$deny_frozen_access(includer)`
 
     `Opal.append_features(self, includer)`
+    `Opal.record_includer(self, includer)`
     self
   end
 
@@ -385,6 +394,80 @@ class ::Module
         }
       }
       return nil;
+    }
+  end
+
+  # Ruby 4.1: the file argument resolves against the directory of the
+  # file the call is written in. CRuby reads that path from the calling
+  # frame (rb_current_realfilepath); the compiler stamps it as this
+  # method's third positional argument instead (the Builder/loader's
+  # absolute_path where it has one, the requirable name otherwise - and
+  # the "(eval..." name of a file-less string compile, which answers
+  # CRuby's LoadError). The entry stores the RESOLVED absolute path, so
+  # autoload? answers what CRuby does, and the registration itself is
+  # Module#autoload's unchanged body.
+  def autoload_relative(const, path, file = nil)
+    %x{
+      // the same #to_path / #to_str dance as Module#autoload (CRuby's
+      // FilePathValue runs before the basepath check)
+      if (typeof path !== 'string') {
+        var to_path = path['$to_path'], to_str = path['$to_str'], coerced;
+        if (to_path && !to_path.$$stub) {
+          coerced = path['$to_path']();
+          if (typeof coerced === 'string' || coerced.$$is_string) path = coerced;
+          else Opal.type_error(path, 'String', 'to_path', coerced);
+        } else if (to_str && !to_str.$$stub) {
+          coerced = path['$to_str']();
+          if (typeof coerced === 'string' || coerced.$$is_string) path = coerced;
+          else Opal.type_error(path, 'String', 'to_str', coerced);
+        } else {
+          Opal.type_error(path, 'String');
+        }
+      }
+
+      // no frame path for a string eval compiled without a file context
+      // ("(eval)", "(eval at F:L)") - CRuby's rb_loaderror
+      if (typeof file !== 'string' || file.charAt(0) === '(')
+        #{::Kernel.raise ::LoadError, 'cannot infer basepath (autoload_relative called without file context)'};
+
+      // CRuby's frozen check runs in rb_autoload_str, after the basepath
+      // resolution; do it BEFORE resolving: File.expand_path answers a
+      // relative base through Dir.pwd, whose autoload would try to
+      // define Dir on the frozen receiver and die in JS, not FrozenError.
+      $deny_frozen_access(self);
+
+      var src = path;
+      if (src.charAt(0) !== '/') {
+        var d = file.lastIndexOf('/');
+        src = (d === -1 ? '.' : file.slice(0, d)) + '/' + src;
+      }
+      // Cleaning a rooted path needs no Ruby File (and no Dir.pwd);
+      // a relative one (a requirable-name context) goes through File.
+      var resolved;
+      if (src.charAt(0) === '/') {
+        var out = [], parts = src.split('/');
+        for (var i = 0; i < parts.length; i++) {
+          var seg = parts[i];
+          if (seg === '' || seg === '.') continue;
+          if (seg === '..') out.pop();
+          else out.push(seg);
+        }
+        resolved = '/' + out.join('/');
+      } else {
+        // (a JS body-local cannot be named inside #{} - that slot reads
+        // as a Ruby call - so fold Dir.pwd into the path and clean it here)
+        var out2 = [], parts2 = (#{::Dir.pwd} + '/' + src).split('/');
+        for (var j = 0; j < parts2.length; j++) {
+          var seg2 = parts2[j];
+          if (seg2 === '' || seg2 === '.') continue;
+          if (seg2 === '..') out2.pop();
+          else out2.push(seg2);
+        }
+        resolved = '/' + out2.join('/');
+      }
+
+      // (const is a JS reserved word, so the slot is only reachable as #{const})
+      return self['$autoload'](#{const}, resolved, file, Opal.nil);
     }
   end
 
@@ -676,6 +759,12 @@ class ::Module
 
       if (method === undefined && block === nil)
         #{::Kernel.raise ::ArgumentError, 'tried to create a Proc object without a block'}
+
+      // Ruby 4.1: a Proc carrying refinements can't be a method body - the
+      // activation rides the proc's call frame, not the method's
+      if ((method !== undefined && method.$$refined_mods) ||
+          (block !== nil && block.$$refined_mods))
+        #{::Kernel.raise ::ArgumentError, "can't define a method from a Proc with refinements"}
 
       name = ensure_symbol_or_string(name);
     }
@@ -979,7 +1068,10 @@ class ::Module
   # CRuby's optional inherit flag (third flag includes private methods, a 4.1
   # feature Opal has no method-visibility model for: private defs compile to
   # plain methods, so all three spellings answer the same lookup).
-  def method_defined?(method, inherit = undefined)
+  def method_defined?(method, inherit = undefined, hidden = undefined)
+    # Ruby 4.1 adds the third (hidden) argument; answering it faithfully
+    # needs the private-mark lookup (the visibility family), so it is
+    # accepted and ignored for now - the 4.1 pins stay filtered
     %x{
       var name = ensure_symbol_or_string(method);
       if (name === '')
@@ -1451,8 +1543,37 @@ class ::Module
       }
 
       Opal.prepend_features(self, prepender)
+      Opal.record_includer(self, prepender)
     }
     self
+  end
+
+  def descendants
+    %x{
+      // CRuby 4.1: everything that reaches self through include, prepend
+      // or inheritance - the reverse edges recorded at append_features/
+      // prepend_features, walked transitively together with the subclass
+      // tree. Singleton classes, refinements and prepend's internal nodes
+      // never answer (no edges are recorded for them). Classes answer this
+      // from the subclass tree alone (corelib/class.rb).
+      var out = [], seen = new Set(), queue = [self], i, d, list, lists;
+      while (queue.length > 0) {
+        var mod = queue.shift();
+        lists = [mod.$$includers, mod.$$subclasses];
+        for (var l = 0; l < 2; l++) {
+          list = lists[l];
+          if (list === undefined) continue;
+          for (i = 0; i < list.length; i++) {
+            d = list[i].deref();
+            if (d === undefined || seen.has(d)) continue;
+            seen.add(d);
+            out.push(d);
+            queue.push(d);
+          }
+        }
+      }
+      return out;
+    }
   end
 
   def prepended(mod)

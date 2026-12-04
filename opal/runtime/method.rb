@@ -388,6 +388,30 @@ module ::Opal
             return (typeof(body) === "function" && !body.$$stub);
       }
 
+      // Ruby 4.1 deprecated the two alias resolutions CRuby used to do
+      // silently; both go through rb_warn_scheduled_deprecation, gated on
+      // deprecation_warning_enabled() - $VERBOSE not nil AND
+      // Warning[:deprecated] true (mspec turns the category on, the
+      // complain matcher only lowers $VERBOSE to false) - and reach
+      // Warning.warn with category :deprecated. Kernel#warn keeps the
+      // $VERBOSE-nil part of that gate, so only the category is checked
+      // here; 'warning: ' rides the message (Kernel#warn adds no prefix
+      // without uplevel:).
+      function warn_alias_deprecation(mesg) {
+        var W = Opal.Warning;
+        if (W != null && W['$[]'] && W['$[]']('deprecated') === true)
+          Opal.Kernel.$warn('warning: ' + mesg +
+            ' is deprecated and will be removed in Ruby 4.3');
+      }
+
+      // rb_class_path's answer: the name, or the #<Class:0x...>-style
+      // inspect for an anonymous entry.
+      function entry_label(entry) {
+        var label = entry.$name();
+        if (label == null || label === nil) label = entry.$inspect();
+        return label.valueOf();
+      }
+
       var id     = $jsid(name),
           old_id = $jsid(old),
           body,
@@ -416,11 +440,36 @@ module ::Opal
         if (!is_method_body(body) && obj.$$is_module) {
           // try to look into Object
           body = Opal.Object.$$prototype[old_id]
+          if (is_method_body(body)) {
+            // a module alias whose original only exists through the Object
+            // fallback (to_s, !, object_id...) - deprecated in 4.1, gone in 4.3
+            warn_alias_deprecation("the fallback to Object for alias of '" +
+              old.valueOf() + "' in module '" + entry_label(obj) + "'");
+          }
         }
 
         if (!is_method_body(body)) {
           $raise(Opal.NameError, "undefined method `" + old + "' for class `" + obj.$name() + "'")
         }
+      }
+
+      // The prepended-module deprecation names the module only when the
+      // original entry sits in the aliasing entry's OWN prepend segment:
+      // CRuby's rb_add_alias scans RCLASS_SUPER(target) up to the
+      // definition window for the owner, so a module prepended to an
+      // ANCESTOR stays silent (probed). A non-dummy prototype has no own
+      // prepend segment (prepend makes it a dummy), and the walk stops at
+      // the dummy's $$define_methods_on entry - the target's own methods -
+      // never reaching the ancestors' embedded chains.
+      if ($has_own(obj.$$prototype, '$$dummy')) {
+        var own_entry = obj.$$prototype.$$define_methods_on,
+            holder = Object.getPrototypeOf(obj.$$prototype);
+        while (holder && holder !== own_entry && !Object.hasOwn(holder, old_id))
+          holder = Object.getPrototypeOf(holder);
+        if (holder && holder !== own_entry && holder.$$prepended === true)
+          warn_alias_deprecation('aliasing ' + entry_label(obj) + '#' +
+            old.valueOf() + ' defined in a prepended module ' +
+            entry_label(holder.$$module));
       }
 
       // The definition-site name the source slot carries, read before the

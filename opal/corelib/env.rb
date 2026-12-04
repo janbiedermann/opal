@@ -349,6 +349,18 @@
     ary.map { |v| ::Opal.str(v, ::Encoding.default_internal) }
   end
 
+  def fetch_values(*names, &block)
+    # Ruby 4.1: each name is coerced and fetched in order (a missing earlier
+    # key raises KeyError before a later bad key's TypeError), a given block
+    # answers the missing names, and without one a missing name raises
+    # KeyError naming it
+    result = []
+    names.each do |name|
+      name = `$coerce_to_or_raise(#{name}, Opal.String, "to_str")`
+      result << fetch(name, &block)
+    end
+    result
+  end
   def values_at(*names)
     # Returns an Array containing the environment variable values associated with the given names
     # Returns nil in the Array for each name that is not an ENV name

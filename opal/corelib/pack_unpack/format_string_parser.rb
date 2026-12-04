@@ -23,6 +23,10 @@ module ::PackUnpack
       'v',
       'V',
 
+      // LEB128 (Ruby 4.1)
+      'R',
+      'r',
+
       'U',
       'w',
 
@@ -64,10 +68,24 @@ module ::PackUnpack
       '<'  // little endian
     ];
 
+    // The byte width a '!' alignment modifier takes from a directive
+    // letter (Ruby 4.1's pack alignment: "x!i" pads to the i family's
+    // alignment). The l family answers its base width; the "l!" native
+    // size marker is a separate rule.
+    var alignWidths = {
+      'c': 1, 'C': 1,
+      's': 2, 'S': 2,
+      'i': 4, 'I': 4, 'l': 4, 'L': 4,
+      'q': 8, 'Q': 8, 'j': 8, 'J': 8,
+      'f': 4, 'F': 4, 'e': 4, 'E': 4,
+      'd': 8, 'D': 8, 'g': 8, 'G': 8
+    };
+
     self.eachDirectiveAndCount = function(format, kind, callback) {
       var currentDirective,
           currentCount,
           currentModifiers,
+          currentAlign,
           countSpecified,
           starSpecified;
 
@@ -75,6 +93,7 @@ module ::PackUnpack
         currentDirective = null;
         currentCount = 0;
         currentModifiers = [];
+        currentAlign = null;
         countSpecified = false;
         starSpecified = false;
       }
@@ -133,7 +152,7 @@ module ::PackUnpack
           directive = directive + '>';
         }
 
-        callback(directive, currentCount);
+        callback(directive, currentCount, currentAlign);
 
         reset();
       }
@@ -187,7 +206,7 @@ module ::PackUnpack
           continue;
         }
 
-        if (directives.indexOf(currentChar) === -1) {
+        if (directives.indexOf(currentChar) === -1 && !(currentChar === '^' && kind === 'unpack')) {
           #{::Kernel.raise ::ArgumentError, "unknown #{`kind`} directive '#{`messageChar(currentChar)`}' in '#{`escapeForMessage(format)`}'"}
         }
 
@@ -201,6 +220,44 @@ module ::PackUnpack
         // sees it at a directive position again).
         while (++i < length) {
           var nextChar = format[i];
+
+          // Ruby 4.1's alignment modifier: '!' after x or @ takes an
+          // alignment argument (a byte count, or a directive letter whose
+          // width it borrows) and ends the directive - anything after the
+          // alignment reads as a directive position again. Anywhere else
+          // '!' stays the old native-size marker, which the guard in
+          // yieldAndReset refuses outside the sSiIlLqQjJ family.
+          if (nextChar === '!' && (currentDirective === 'x' || currentDirective === '@') && countSpecified === false && currentModifiers.length === 0) {
+            i++;
+
+            if (i >= length) {
+              #{::Kernel.raise ::ArgumentError, 'missing alignment'};
+            }
+
+            var alignChar = format[i];
+
+            if (/\d/.test(alignChar)) {
+              // The digit scan leaves i on the character after the
+              // number - the next directive position (the outer loop
+              // never re-reads the character an inner break stopped on,
+              // so no i-- here unlike the count path).
+              currentAlign = 0;
+              while (i < length && /\d/.test(format[i])) {
+                currentAlign = currentAlign * 10 + parseInt(format[i], 10);
+                i++;
+              }
+              if (currentAlign === 0) {
+                #{::Kernel.raise ::RangeError, 'invalid alignment'};
+              }
+            } else if (alignWidths[alignChar] !== undefined) {
+              currentAlign = alignWidths[alignChar];
+              i++;
+            } else {
+              #{::Kernel.raise ::ArgumentError, "unknown alignment directive '#{`messageChar(alignChar)`}' in '#{`escapeForMessage(format)`}'"};
+            }
+
+            break;
+          }
 
           if (/\d/.test(nextChar) && starSpecified === false) {
             // Count can be represented as a sequence of digits

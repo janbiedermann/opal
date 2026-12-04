@@ -17,7 +17,7 @@ opal_filter "Marshal" do
   fails "Marshal.dump with a Regexp dumps a Regexp subclass" # Expected "\x04\b/\x00\x00" == "\x04\bIC:\x0FUserRegexp/\x00\x00\x06:\x06EF" to be truthy but was false
   fails "Marshal.dump with a Regexp dumps a Regexp with instance variables" # Expected  "\x04\bI/\x00\x00\x06: @ivar\"\tivar" ==  "\x04\bI/\x00\x00\a:\x06EF: @ivar:\tivar" to be truthy but was false
   fails "Marshal.dump with a Regexp dumps an ascii-compatible Regexp" # Expected "\x04\b/\x06a\x00" == "\x04\bI/\x06a\x10\x06:\x06EF" to be truthy but was false
-  fails "Marshal.dump with a Regexp dumps an extended Regexp subclass" # Expected  "\x04\be: Meths/\x00\x00" ==  "\x04\bIe: MethsC:\x0FUserRegexp/\x00\x00\x06:\x06EF" to be truthy but was false
+  fails "Marshal.dump with a Regexp dumps an extended Regexp subclass" # our w_encoding emits the IVAR/E form where the subclass dump is bare (model gap on the extended-class arm)
   fails "Marshal.dump with a Regexp ignores overridden name method when dumps a Regexp subclass" # Expected "\x04\b/\x00\x00" == "\x04\bIC:*MarshalSpec::RegexpWithOverriddenName/\x00\x00\x06:\x06EF" to be truthy but was false
   fails "Marshal.dump with a Regexp uses object links for objects repeatedly dumped" # Expected  "\x04\b[\a/ \\A.\\Z\x00@\x06" ==  "\x04\b[\aI/ \\A.\\Z\x00\x06:\x06EF@\x06" to be truthy but was false
   fails "Marshal.dump with a String adds instance variables after the object itself into the objects table" # Expected  "\x04\b[\b\"\vstring@\x06\" <foo>" ==  "\x04\b[\bI\"\vstring\x06:\t@foo\" <foo>@\x06@\a" to be truthy but was false
@@ -55,7 +55,6 @@ opal_filter "Marshal" do
   fails "Marshal.load for a Module loads an old module" # NotImplementedError: ModuleOld type cannot be demarshaled yet
   fails "Marshal.load for a Regexp loads a Regexp subclass instance variables when it is extended with a module" # Expected [Meths, Regexp, Object] == [Meths, UserRegexp, Regexp] to be truthy but was false
   fails "Marshal.load for a Regexp loads a Regexp subclass instance variables" # Expected [Regexp, Object] == [UserRegexp, Regexp] to be truthy but was false
-  fails "Marshal.load for a Regexp loads an extended Regexp" # TypeError: uninitialized Regexp
   fails "Marshal.load for a Regexp preserves Regexp encoding" # NoMethodError: undefined method `encoding' for /a/
   fails "Marshal.load for a Regexp raises ArgumentError when end of byte sequence reached before source string end" # Expected "\x04\b/\x10hello world\x00" == "\x04\bI/\x10hello world\x00\x06:\x06EF" to be truthy but was false
   fails "Marshal.load for a String does not leak the extending module to instance variables when loading an extended String" # Expected  "\x04\bIe: Meths\" hello\x06: @ivaro:\vObject\x00" ==  "\x04\be: Meths\" hello" to be truthy but was false

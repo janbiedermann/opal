@@ -4,6 +4,11 @@ opal_unsupported_filter "Kernel" do
   fails "Kernel#__dir__ returns the real name of the directory containing the currently-executing file" # File.realpath is not available in browsers
   fails "Kernel#autoload can autoload in instance_eval" # fixture files cannot be loaded by the browser runtime
   fails "Kernel#autoload when called from included module's method the autoload relative to the included module works" # fixture files cannot be loaded by the browser runtime
+  fails "Kernel#autoload_relative can autoload in instance_eval with a file context" # fixture files cannot be loaded by the browser runtime
+  fails "Kernel#autoload_relative ignores $LOAD_PATH and uses only relative path resolution" # File.exist? on a built-machine path is not available in the browser runtime
+  fails "Kernel#autoload_relative loads the file when the constant is accessed" # fixture files cannot be loaded by the browser runtime
+  fails "Kernel#autoload_relative registers a file to load relative to the current file" # File.exist? on a built-machine path is not available in the browser runtime
+  fails "Kernel#autoload_relative when Object is frozen raises a FrozenError before defining the constant" # ruby_exe cannot run in the browser runtime
   fails "Kernel#eval raises a LocalJumpError if there is no lambda-style closure in the chain" # ruby_exe is not available in browsers
   fails "Kernel#exit! exits with the given status" # NotImplementedError: NotImplementedError
   fails "Kernel#exit! skips at_exit handlers" # NotImplementedError: NotImplementedError

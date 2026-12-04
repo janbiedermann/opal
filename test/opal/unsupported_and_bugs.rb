@@ -37,24 +37,15 @@ class TestBenchmark
 end
 
 class TestIOBuffer
-  # mmap and String-mapped buffers are not supported, neither is Thread
-  # creation (test_invalidation), the vendored minitest has no #omit
-  # (test_shared), and Opal's IO::Buffer rejects the pwrite and
-  # length+offset argument shapes below. The Tempfile-backed read/write
-  # tests run since stdlib/tempfile.rb replaced the -stempfile stub -
-  # on the node runner only, see below.
-  unsupported :test_file_mapped
-  unsupported :test_invalidation
-  unsupported :test_new_mapped
-  unsupported :test_pwrite
-  unsupported :test_pwrite_offset
-  unsupported :test_read_with_length_and_offset
-  unsupported :test_private
-  unsupported :test_shared
-  unsupported :test_string_mapped_buffer_locked
-  unsupported :test_string_mapped_mutable
-  unsupported :test_transfer_in_block
-  # also check commented lines in RANGES in test_io_buffer.rb
+  # The 4.1 rewrite (Storage/Slice split, view invalidation, the one-op
+  # read/write/pread/pwrite shapes) runs whole on Opal; only mmap stays
+  # unsupported, and no test here calls ::Buffer.map. The 64-bit value
+  # types are commented out of RANGES (get_value answers them as Number,
+  # losing precision past 2**53). The Tempfile-backed read/write tests
+  # need a filesystem - on the node runner only, see below.
+  #
+  # The U16..U32 RANGES lines stay; also check commented lines in RANGES
+  # in test_io_buffer.rb.
 end
 
 unless %w[node nodejs].include?(::Opal.JS[:platform].JS[:name])
@@ -62,16 +53,20 @@ unless %w[node nodejs].include?(::Opal.JS[:platform].JS[:name])
     # Tempfile writes and deletes through File.write/File.delete, which
     # stay NotImplementedError on platforms with no filesystem.
     unsupported :test_read
-    unsupported :test_read_with_with_offset
-    unsupported :test_read_with_with_length
+    unsupported :test_read_with_buffer_offset
+    unsupported :test_read_with_length
+    unsupported :test_read_zero_length
+    unsupported :test_read_at_eof_answers_zero
+    unsupported :test_read_length_beyond_buffer
     unsupported :test_pread
-    unsupported :test_pread_offset
+    unsupported :test_pread_with_buffer_offset
+    unsupported :test_pwrite
+    unsupported :test_pwrite_with_buffer_offset
     unsupported :test_write
-    unsupported :test_write_with_length_and_offset
+    unsupported :test_write_with_buffer_offset_and_length
+    unsupported :test_write_zero_length
   end
-end
-
-if %w[firefox safari].include?(::Opal.JS[:platform].JS[:name])
+endif %w[firefox safari].include?(::Opal.JS[:platform].JS[:name])
   # The stack tests live in a file this suite does not load; create the class
   # as a TestCase so the #bug filter below is defined.
   Object.const_set(:TestOpalError, Class.new(Test::Unit::TestCase)) unless Object.const_defined?(:TestOpalError)

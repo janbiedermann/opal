@@ -148,6 +148,66 @@ class ::Proc < `Function`
     `!!self.$$is_lambda`
   end
 
+  # Ruby 4.1: a copy of self that activates the given modules' refinements
+  # while its body runs (the method-missing seam Opal.refinement_lookup
+  # reaches them). A chained refined() keeps ONE wrapper over the original
+  # body with the accumulated modules, so the applied-last module wins;
+  # dup/clone keep the activation because they copy the wrapper, and a
+  # refined Proc cannot become a method body (the define_method guard).
+  # Symbol#to_proc/Method#to_proc procs have no Ruby block to refine (the
+  # $$refine_forbidden stamp those factories leave).
+  def refined(*mods)
+    if `self.$$refine_forbidden`
+      ::Kernel.raise ::ArgumentError, "can't apply refinements to a Proc without a Ruby block"
+    end
+    mods.each do |mod|
+      unless `mod.$$is_module && !mod.$$is_class`
+        ::Kernel.raise ::TypeError, "wrong argument type #{mod.class} (expected Module)"
+      end
+    end
+    %x{
+      if (mods.length === 0) return self;
+
+      var target = self.$$refined_target || self,
+          all = (self.$$refined_mods || []).concat(mods),
+          wrapper = function () {
+            Opal.refinement_stack.push(all);
+            try {
+              return target.apply(this, arguments);
+            } finally {
+              Opal.refinement_stack.pop();
+            }
+          };
+
+      wrapper.$$refined_mods = all;
+      wrapper.$$refined_target = target;
+      wrapper.$$is_proc = true;
+      wrapper.$$is_lambda = !!target.$$is_lambda;
+      // the call convention hands the block through the function's $$p
+      // slot: forward it to the body
+      Object.defineProperty(wrapper, '$$p', {
+        get: function () { return target.$$p; },
+        set: function (v) { target.$$p = v; },
+        configurable: true,
+      });
+      if (target.$$arity != null) { wrapper.$$arity = target.$$arity; }
+      if (target.$$parameters) { wrapper.$$parameters = target.$$parameters; }
+      if (target.$$source_location) { wrapper.$$source_location = target.$$source_location; }
+      if (target.$$s) { wrapper.$$s = target.$$s; }
+      if (target.$$brk) { wrapper.$$brk = target.$$brk; }
+      if (target.$$ret) { wrapper.$$ret = target.$$ret; }
+      // the wrapper takes 0 declared params; keep the body's arity visible
+      Object.defineProperty(wrapper, 'length', { value: target.length, configurable: true });
+      // deliberately NO $$original_proc: Proc#== answers the block identity,
+      // and a refined Proc is not equal to its source
+      if (target.$$class && target.$$class !== Opal.Proc) {
+        wrapper.$$class = target.$$class;
+        Object.setPrototypeOf(wrapper, target.$$class.$$prototype);
+      }
+      return wrapper;
+    }
+  end
+
   def arity
     %x{
       if (self.$$is_curried) {

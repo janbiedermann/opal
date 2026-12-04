@@ -53,8 +53,10 @@ describe 'Marshal.dump' do
     Marshal.dump(/\w/im).should == "\x04\b/\a\\w\u0005"
   end
 
-  it 'dumps an extended Regexp' do
-    Marshal.dump(/\w/.extend(MarshalExtension)).should == "\x04\be:\u0015MarshalExtension/\a\\w\u0000"
+  it 'refuses to extend a Regexp, frozen since Ruby 4.1' do
+    -> { /\w/.extend(MarshalExtension) }.should.raise(FrozenError)
+    -> { /\w/.clone.extend(MarshalExtension) }.should.raise(FrozenError)
+    -> { /\w/.dup.extend(MarshalExtension) }.should_not.raise(FrozenError)
   end
 
   it 'dumps object#marshal_dump when object responds to #marshal_dump' do

@@ -11,7 +11,6 @@ opal_unsupported_filter "Marshal" do
   fails "Marshal.dump with a Regexp dumps a Regexp" # Expected "\x04\b/\t^.\\Z\x00" ==  "\x04\bI/ \\A.\\Z\x00\x06:\x06EF" to be truthy but was false
   fails "Marshal.dump with a Regexp dumps a UTF-8 Regexp" # NameError: uninitialized constant Regexp::FIXEDENCODING
   fails "Marshal.dump with a Regexp dumps a binary Regexp" # NameError: uninitialized constant Regexp::FIXEDENCODING
-  fails "Marshal.dump with a Regexp dumps an extended Regexp" # Expected  "\x04\be: Meths/\t(?:)\x00" ==  "\x04\bIe: Meths/\x00\x00\x06:\x06EF" to be truthy but was false
   fails "Marshal.dump with a String dumps a String with instance variables" # Expected "\x04\b\"\x00" == "\x04\bI\"\x00\x06:\t@foo\"\bbar" to be truthy but was false
   fails "Marshal.dump with an object responding to #marshal_dump dumps the object returned by #marshal_dump" # Expected "\x04\bU:\x10UserMarshal\"\tdata" == "\x04\bU:\x10UserMarshal:\tdata" to be truthy but was false
   fails "Marshal.load for a Hash preserves hash ivars when hash contains a string having ivar" # Expected nil == "string ivar" to be truthy but was false

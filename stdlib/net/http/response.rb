@@ -207,15 +207,14 @@ module Net
       response_for(status, message, folded, body)
     end
 
-    # The ArrayBuffer goes through an IO::Buffer that only points at it
-    # (EXTERNAL), and get_raw_string - not get_string, which strips the
+    # The ArrayBuffer goes through an IO::Buffer that only points at it (an
+    # external buffer), and get_raw_string - not get_string, which strips the
     # leading NULs a binary body can start with - labels the bytes BINARY,
     # one character per byte.
     def self.body_from(arraybuffer)
       %x{
         if (arraybuffer === undefined || arraybuffer === null) return "";
-        var buffer = #{::IO::Buffer}.$new(nil, #{::IO::Buffer::EXTERNAL});
-        buffer.data_view = new DataView(arraybuffer);
+        var buffer = #{::IO::Buffer}.$for_dataview(new DataView(arraybuffer));
         return buffer.$get_raw_string(0, nil, #{::Encoding::BINARY});
       }
     end

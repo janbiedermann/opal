@@ -1,5 +1,8 @@
 # NOTE: run npm run format-filters after changing this file
 opal_filter "Module" do
+  fails "Module#autoload_relative can load nested directory paths" # File.exist? on a built-machine path is not available in the browser runtime
+  fails "Module#autoload_relative loads the registered file when the constant is accessed" # fixture files cannot be loaded by the browser runtime
+  fails "Module#autoload_relative registers a file to load relative to the current file the first time the named constant is accessed" # File.exist? on a built-machine path is not available in the browser runtime
   fails "Module#const_source_location does not search the singleton class of a Class or Module" # ruby_exe probes and fixture files are not available in browsers
   fails "Module#const_source_location raises a NameError if only '::' is passed" # ruby_exe probes and fixture files are not available in browsers
   fails "Module#const_source_location raises a NameError if the name does not start with a capital letter" # ruby_exe probes and fixture files are not available in browsers

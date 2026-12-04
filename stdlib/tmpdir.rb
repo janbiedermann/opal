@@ -64,7 +64,7 @@ class ::Dir
           raise ::ArgumentError, "parent directory is world writable but not sticky: #{base}"
         end
       end
-      ::FileUtils.remove_entry path
+      ::FileUtils.remove_entry path, true
     end
   end
 

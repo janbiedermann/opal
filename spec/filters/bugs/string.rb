@@ -170,6 +170,9 @@ opal_filter "String" do
   fails "String#to_sym returns a US-ASCII Symbol for a binary String containing only US-ASCII characters" # Expected #<Encoding:UTF-8> == #<Encoding:US-ASCII> to be truthy but was false
   fails "String#to_sym returns a UTF-16LE Symbol for a UTF-16LE String containing non US-ASCII characters" # Expected #<Encoding:UTF-8> == #<Encoding:UTF-16LE> to be truthy but was false
   fails "String#to_sym returns a binary Symbol for a binary String containing non US-ASCII characters" # Expected #<Encoding:UTF-8> == #<Encoding:ASCII-8BIT> to be truthy but was false
+  fails "String#tr hash form raises ArgumentError the string encoding is broken" # Expected ArgumentError but got: CompatibilityError, same "\xFF" literal tagging gap as the two-argument line above
+  fails "String#tr hash form raises Encoding::CompatibilityError when either keys or values have an incompatible encoding" # Opal's Hash key model keeps primitive Strings: a boxed "é".encode(ISO_8859_1) key arrives UTF-8, so the clash the example pins cannot form
+  fails "String#tr hash form works with multi-byte encodings" # same Hash key-model gap: the UTF-16LE-tagged keys arrive UTF-8 against the UTF-16LE receiver
   fails "String#tr raises an ArgumentError when the receiver has broken encoding" # Expected ArgumentError but got: CompatibilityError
   fails "String#tr! raises a FrozenError if self is frozen" # Expected FrozenError but got: NotImplementedError
   fails "String#tr_s! raises a FrozenError if self is frozen" # Expected FrozenError but got: NotImplementedError
