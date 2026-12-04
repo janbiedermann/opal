@@ -122,6 +122,53 @@ module ::Opal
       return Opal.send(recv, method, args, block, blockopts);
     }
   end
+
+  # Ruby 4.1 Proc#refined: while a refined proc runs, its refinement modules
+  # ride this stack (the Proc#refined wrapper pushes/pops one group per call).
+  # Opal's refinement dispatch is otherwise compile-time (refined_send at the
+  # call sites of a `using` file), so a refined proc's ordinary call sites only
+  # reach the refinements through the method-missing path: a name the receiver
+  # lacks looks its body up here before NoMethodError. Refinements overriding
+  # an EXISTING slot stay out of reach (the call never consults them) - the
+  # documented model gap of runtime refinement activation.
+  `Opal.refinement_stack = []`
+
+  # The same ancestor/group walk as refined_send, lookup only: the innermost
+  # refined proc's group first, and within a group the last given module
+  # first (the applied-last precedence the Proc#refined specs pin).
+  def self.refinement_lookup(recv, method)
+    %x{
+      var stack = Opal.refinement_stack,
+          i, j, k, ancestors, ancestor, refinements, refinement,
+          refine_modules, refine_module, body;
+
+      if (stack.length === 0) return undefined;
+
+      ancestors = $get_ancestors(recv);
+
+      for (i = 0; i < ancestors.length; i++) {
+        ancestor = Opal.id(ancestors[i]);
+
+        for (j = stack.length - 1; j >= 0; j--) {
+          refinements = stack[j];
+
+          for (k = refinements.length - 1; k >= 0; k--) {
+            refinement = refinements[k];
+            if (refinement.$$refine_modules === undefined) continue;
+
+            refine_modules = refinement.$$refine_modules;
+            if (refine_modules[ancestor] === undefined) continue;
+            refine_module = refine_modules[ancestor];
+
+            body = refine_module.$$prototype[$jsid(method)];
+            if (body !== undefined) return body;
+          }
+        }
+      }
+
+      return undefined;
+    }
+  end
 end
 
 ::Opal

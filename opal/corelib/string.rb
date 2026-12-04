@@ -3932,6 +3932,9 @@ class ::String < `String`
     end
 
     `proc.$$source_location = nil`
+    # CRuby's Proc#refined refuses these: a Symbol/Method proc has no Ruby
+    # block to run with refinements ($$refine_forbidden, see corelib/proc.rb)
+    `proc.$$refine_forbidden = true`
     # CRuby's Proc#to_s prints '(&:name)' for Symbol procs, glued to the id
     `proc.$$desc = '(&:' + #{method_name} + ')'`
 

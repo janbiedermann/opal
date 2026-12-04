@@ -147,6 +147,15 @@ class ::BasicObject
   end
 
   def method_missing(symbol, *args, &block)
+    # Ruby 4.1 Proc#refined: while a refined proc runs, a call to a name the
+    # receiver lacks resolves against the refinements on the dynamic stack
+    # (see Opal.refinement_lookup); NoMethodError only when none answers.
+    if `Opal.refinement_stack.length > 0`
+      body = `Opal.refinement_lookup(self, symbol)`
+      if `body !== undefined`
+        return `Opal.send2(self, body, symbol, args, block, nil)`
+      end
+    end
     ::Kernel.raise ::NoMethodError.new(
       nil, symbol, args, receiver: self
     ), nil, ::Kernel.caller(1)

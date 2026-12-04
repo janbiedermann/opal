@@ -177,6 +177,9 @@ class ::Method
       // tag as the builtin marker and skip it, exactly as CRuby's nil does.
       var msl = #{@method}.$$source_location;
       if (msl && !/^</.test(String(msl[0]))) proc.$$source_location = msl;
+      // CRuby's Proc#refined refuses a Method proc: no Ruby block to run
+      // with refinements ($$refine_forbidden, see corelib/proc.rb)
+      proc.$$refine_forbidden = true;
       return proc;
     }
   end

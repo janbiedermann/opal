@@ -760,6 +760,12 @@ class ::Module
       if (method === undefined && block === nil)
         #{::Kernel.raise ::ArgumentError, 'tried to create a Proc object without a block'}
 
+      // Ruby 4.1: a Proc carrying refinements can't be a method body - the
+      // activation rides the proc's call frame, not the method's
+      if ((method !== undefined && method.$$refined_mods) ||
+          (block !== nil && block.$$refined_mods))
+        #{::Kernel.raise ::ArgumentError, "can't define a method from a Proc with refinements"}
+
       name = ensure_symbol_or_string(name);
     }
 
