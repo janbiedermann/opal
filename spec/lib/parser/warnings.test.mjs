@@ -31,7 +31,11 @@ function refuteWarning(source, options = {}) {
 test("ambiguous uminus", () => assertWarning("a -b", "ambiguous first argument"));
 test("ambiguous uplus", () => assertWarning("a +b", "ambiguous first argument"));
 test("ambiguous ustar", () => assertWarning("a *b", "argument prefix"));
-test("ambiguous regexp", () => assertWarning("a /b/", "wrap regexp in parentheses"));
+test("ambiguous regexp", () => {
+  // Dropped for Ruby 4.1 grammar (https://bugs.ruby-lang.org/issues/21994).
+  assertWarning("a /b/", "wrap regexp in parentheses", { version: "4.0" });
+  refuteWarning("a /b/", { version: "4.1" });
+});
 test("ambiguous ampersand", () => {
   assertWarning("a &b", "argument prefix");
   assertWarning("a &:+", "argument prefix");
@@ -425,7 +429,7 @@ test("warnings verbosity", () => {
   assert.equal(warning.message, "END in method; use at_exit");
   assert.equal(warning.level, "default");
 
-  warning = uniEnvelope("foo /regexp/").warnings[0];
+  warning = uniEnvelope("foo /regexp/", { version: "4.0" }).warnings[0];
   assert.equal(warning.message, "ambiguous `/`; wrap regexp in parentheses or add a space after `/` operator");
   assert.equal(warning.level, "verbose");
 });

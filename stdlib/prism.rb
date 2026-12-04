@@ -1,8 +1,14 @@
 # backtick_javascript: true
 
 # Prism: the Ruby-level parser API, on top of Opal's vendored JavaScript
-# port of Prism 1.9 (lib/opal/parser, reached through require of its
+# port of Prism 2.1 (lib/opal/parser, reached through require of its
 # index.mjs and the Opal.esm registry the builder links).
+#
+# The API this shim answers is the **Prism 1.9** one: IRB 1.18 and the
+# spec/opal/stdlib/prism fixtures are pinned to it, so the wrapper renames
+# what Prism 2.1 renamed (see $prism_api_renames below) before a pojo
+# reaches a Node. Regenerate this shim and those fixtures together from a
+# 2.1 prism gem to drop the layer.
 #
 # This is the interface IRB (stdlib/irb) lexes and parses with:
 # Prism.parse/lex/parse_lex (with the scopes: option), ParseResult
@@ -21,6 +27,25 @@ require 'opal/parser/index.mjs'
 
 module Prism
   JS = `Opal.esm["opal/parser/index"]`
+
+  # Prism 2.1 renamed node types and location fields; this shim answers the
+  # 1.9 API, so the wrapper maps each 2.1 name back (`type` renames the node
+  # class, `fields` the location keys, 2.1 name => 1.9 name). The renamed
+  # shapes come from diffing the vendored prism-2.1.0.config.yml against the
+  # 1.9 one; ForwardingSuperNode's new keyword_loc and the new
+  # NoBlockParameterNode are additive and need no mapping.
+  %x{
+    var $prism_api_renames = {
+      ErrorRecoveryNode: { type: 'MissingNode' },
+      InNode: { fields: { in_keyword_loc: 'in_loc', then_keyword_loc: 'then_loc' } },
+      MatchPredicateNode: { fields: { keyword_loc: 'operator_loc' } },
+      SymbolNode: { fields: { content_loc: 'value_loc' } },
+      UnlessNode: { fields: { unless_keyword_loc: 'keyword_loc' } },
+      UntilNode: { fields: { until_keyword_loc: 'keyword_loc', end_keyword_loc: 'closing_loc' } },
+      WhenNode: { fields: { when_keyword_loc: 'keyword_loc' } },
+      WhileNode: { fields: { while_keyword_loc: 'keyword_loc', end_keyword_loc: 'closing_loc' } }
+    };
+  }
 
   # The parsed text with the newline table of one parse: everything
   # Location needs to turn the parser's UTF-16 offsets into lines,
@@ -250,9 +275,34 @@ module Prism
 
     # @private
     def self.wrap_node(pojo, context)
+      pojo = api_pojo(pojo)
       type = `pojo.type`
       klass = ::Prism.const_defined?(type, false) ? ::Prism.const_get(type) : ::Prism.const_set(type, Class.new(Node))
       klass.new(pojo, context)
+    end
+
+    # @private: the 1.9-API view of a parser pojo. The renames are rare, so
+    # the pojo is only copied when one applies - and always copied when it
+    # does, because the parser's own envelope is read raw elsewhere (stdlib/
+    # irb/color.rb walks the 2.1 field names straight off it).
+    def self.api_pojo(pojo)
+      %x{
+        var renames = $prism_api_renames[pojo.type];
+        if (renames === undefined) return pojo;
+
+        var out = Object.assign({}, pojo);
+        var fields = renames.fields;
+        if (fields !== undefined) {
+            for (var from in fields) {
+                if (Object.hasOwn(pojo, from)) {
+                    out[fields[from]] = pojo[from];
+                    delete out[from];
+                }
+            }
+        }
+        if (renames.type !== undefined) out.type = renames.type;
+        return out;
+      }
     end
   end
 
@@ -303,7 +353,8 @@ module Prism
     local_variable_read_node local_variable_target_node local_variable_write_node
     match_last_line_node match_predicate_node match_required_node
     match_write_node missing_node module_node multi_target_node
-    multi_write_node next_node nil_node no_keywords_parameter_node
+    multi_write_node next_node nil_node no_block_parameter_node
+    no_keywords_parameter_node
     numbered_parameters_node numbered_reference_read_node
     optional_keyword_parameter_node optional_parameter_node or_node
     parameters_node parentheses_node pinned_expression_node

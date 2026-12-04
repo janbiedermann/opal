@@ -127,7 +127,10 @@ module ::Opal
       if (module == null) {
         // Module doesnt exist, create a new one...
         module = $allocate_module(name);
-        $const_set(scope, name, module, loc == null ? null : loc[0], loc == null ? null : loc[1]);
+        // no_warn: CRuby's module keyword never warns over an existing
+        // (wrong-kind) constant, it raises with a "previous definition"
+        // note instead.
+        $const_set(scope, name, module, loc == null ? null : loc[0], loc == null ? null : loc[1], true);
       }
 
       if (Opal.trace_class) { Opal.invoke_tracers_for('class', module); }

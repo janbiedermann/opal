@@ -31,18 +31,24 @@
   }
 
   function $gvar_deprecate(name) {
+    // One warning per Ruby call site (CRuby's rb_deprecate_gvar dedups per
+    // node). The site is the joined caller-frame window: engines name and
+    // number frames differently (a fixed index or a file-name filter
+    // collides different call sites on Firefox), the joined window keys
+    // them apart on every engine - the shape $gvar_ignore_effect uses.
     var site = '<gvar>';
     try {
       var st = new Error().stack.split('\n');
-      // frames: Error, this helper, the setter, the assignment site
-      if (st.length > 3) site = st[3].trim();
+      if (st.length > 3) site = st.slice(2, 6).map(function (l) { return l.trim(); }).join('|');
     } catch { /* keep the generic key */ }
     var key = name + '@' + site;
     if ($gvar_warn_once.has(key)) return;
     $gvar_warn_once.add(key);
     // Warning.warn is the single sink and gates the category itself; a
-    // raw-JS call passes (message, nil category) positionally.
-    $warn_gvar("non-nil '" + name + "' is deprecated\n");
+    // raw-JS call passes (message, nil category) positionally. CRuby's
+    // line reads "warning: non-nil '$,' is deprecated" (the location
+    // prefix is the one thing Opal warnings don't carry).
+    $warn_gvar("warning: non-nil '" + name + "' is deprecated\n");
   }
 
   function $gvar_type_name(v) {

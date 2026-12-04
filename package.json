@@ -47,7 +47,7 @@
     "test-safari": "node tasks/test.mjs -R safari"
   },
   "devDependencies": {
-    "@ruby/prism": "^1.9.0",
+    "@ruby/prism": "^2.1.0",
     "buffer-from": "^1.1.2",
     "eslint": "^9.10.0",
     "source-map": "^0.6.1"

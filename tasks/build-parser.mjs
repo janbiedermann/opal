@@ -4,7 +4,7 @@
 // lib/opal/parser/parts/), then gen_convert.mjs (lib/opal/parser/
 // convert.mjs) and gen_field_order.mjs (lib/opal/parser/field_order.mjs) -
 // the latter two regenerate from Prism's config.yml, defaulting to the
-// vendored lib/opal/parser/prism-1.9.0.config.yml. Arguments pass through
+// vendored lib/opal/parser/prism-2.1.0.config.yml. Arguments pass through
 // to all three (--check verifies without writing; --config=<path> points
 // the generators at another Prism version; assemble ignores both):
 //

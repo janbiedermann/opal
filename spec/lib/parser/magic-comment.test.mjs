@@ -22,6 +22,10 @@ import { loadPrism } from "@ruby/prism";
 
 const WS = " \t\v";
 
+// @ruby/prism 2.x takes the source as UTF-8 bytes (its locations are byte
+// offsets into them), like ref-envelope.mjs's own calls.
+const utf8Encoder = new TextEncoder();
+
 function assertMagicEncoding(line, expected) {
   const { encoding } = parseWithMetadata(`${line}\n""`);
   assert.equal(encoding, expected);
@@ -66,7 +70,7 @@ test("magic comments match @ruby/prism across the fixture corpus", async () => {
     const source = readFileSync(join(FIXTURES_DIR, relPath), "utf8");
 
     const uni = parseWithMetadata(source).magic_comments.map(({ key, value }) => ({ key, value }));
-    const refResult = refParse(source);
+    const refResult = refParse(utf8Encoder.encode(source));
     const ref = refResult.magicComments.map((m) => ({
       key: sliceSource(source, m.startLocation),
       value: sliceSource(source, m.endLocation),

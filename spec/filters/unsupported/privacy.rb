@@ -11,7 +11,6 @@ opal_unsupported_filter "privacy" do
   fails "Module#private_class_method makes a class method private" # the singleton-level marks are correct; the refused singleton call needs the dispatch gate
   fails "Module#private_class_method makes an existing class method private up the inheritance tree" # the singleton-chain clone/mark is correct; the refused singleton call needs the dispatch gate
   fails "Module#private_class_method makes an existing class method private" # the singleton-level marks are correct; the refused singleton call needs the dispatch gate
-  fails "Module#private_constant marked constants remain private even when updated" # Opal never warns "already initialized constant" on re-assignment
   fails "Module#protected makes an existing class method protected" # the singleton-level mark is correct; the refused singleton call needs the dispatch gate
   fails "Module#public_class_method accepts more than one method at a time" # the mark/clone walk is correct; the re-privated call's refusal needs the dispatch gate
   fails "Module#public_class_method makes an existing class method public up the inheritance tree" # the mark/clone walk is correct; the re-privated call's refusal needs the dispatch gate

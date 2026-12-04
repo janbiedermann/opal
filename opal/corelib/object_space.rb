@@ -68,7 +68,8 @@ module ::ObjectSpace
         #{::Kernel.raise ::ArgumentError, "cannot define finalizer for #{obj.class}"};
       }
       // (CRuby warns when a bound-method finalizer would keep the target
-      // alive through its receiver; a proc's closure is opaque in JS, and
+      // alive through its receiver; a proc's closure is opaque in JS -
+      // the capture-time self is never stamped on the function - and
       // Method objects hold @receiver as a plain JS property)
       if (aproc.receiver === obj)
         #{::Kernel.warn "warning: finalizer references object to be finalized"};

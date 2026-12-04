@@ -11,8 +11,9 @@
 //
 // Only needed when moving parser to a new Prism version; convert.mjs is
 // committed. Without --config the generator uses the vendored
-// lib/opal/parser/prism-1.9.0.config.yml (a copy of the prism 1.9.0 gem's
-// config.yml — swap it when Prism moves).
+// lib/opal/parser/prism-2.1.0.config.yml (the config.yml of the
+// prism vendored in ruby 4.1.0-preview1, identical to the prism 2.1.0 gem
+// tag — swap it when Prism moves).
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -23,7 +24,7 @@ const target = join(root, "lib", "opal", "parser", "convert.mjs");
 const configArg = process.argv.find((a) => a.startsWith("--config="));
 const configFile = configArg
   ? configArg.slice("--config=".length)
-  : join(root, "lib", "opal", "parser", "prism-1.9.0.config.yml");
+  : join(root, "lib", "opal", "parser", "prism-2.1.0.config.yml");
 const config = readFileSync(configFile, "utf8");
 
 // [{ name, fields: [{ name, type }] }] of the `nodes:` section
@@ -54,6 +55,10 @@ function specials(type) {
 function fieldCode(field) {
   const { name, type } = field;
   const value = `n.${name}`;
+  // config.yml's `location?` fields are the optional locations: Prism's
+  // serializer omits them when their length is 0 (pack.c.erb's
+  // `if (cast->field.length == 0)`), which index.mjs's `opt_loc` helper does.
+  if (type === "location?") return `h.opt_loc(${value})`;
   if (name.endsWith("_loc")) return `h.loc(${value})`;
   if (name === "unescaped") return `${value} ?? null`;
   if (name === "name" || name === "binary_operator" || name === "read_name" || name === "write_name") return `h.constant(${value}, "${name}")`;

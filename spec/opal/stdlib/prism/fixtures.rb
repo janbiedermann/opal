@@ -851,7 +851,9 @@ PRISM_FIXTURES = [
       ["EOF", "", 1, 8, 1, 8, 8, 8],
     ],
     errors: [
-      ["parameter_wild_loose_comma", "unexpected `,` in parameters", "syntax", 1, 7, 1, 8, 7, 8],
+      # No `parameter_wild_loose_comma` here: at the 4.1 parse version a
+      # trailing comma in a def signature is accepted, so only the missing
+      # `)`/`end` errors remain (Ruby 4.1, bugs.ruby-lang.org #19107).
       ["def_params_term_paren", "unexpected end-of-input; expected a `)` to close the parameters", "syntax", 1, 8, 1, 8, 8, 8],
       ["unexpected_token_close_context", "unexpected end-of-input, assuming it is closing the parent top level context", "syntax", 1, 8, 1, 8, 8, 8],
       ["def_term", "expected an `end` to close the `def` statement", "syntax", 1, 0, 1, 3, 0, 3],

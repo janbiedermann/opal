@@ -309,7 +309,10 @@ module IRB # :nodoc:
             dispatch node.location, :LABEL
           else
             dispatch node.opening_loc, :symbol
-            dispatch node.value_loc, :symbol
+            # Prism 2.x renamed SymbolNode#value_loc to #content_loc (the
+            # vendored parser is the 2.1 series; upstream irb made the same
+            # switch when it moved to prism 2).
+            dispatch node.content_loc, :symbol
             dispatch node.closing_loc, :symbol
           end
         end
@@ -318,7 +321,7 @@ module IRB # :nodoc:
 
         def dispatch_alias_method_name(node)
           if node.type == :symbol_node && node.opening_loc.nil?
-            dispatch node.value_loc, :method_name
+            dispatch node.content_loc, :method_name
           end
         end
       end

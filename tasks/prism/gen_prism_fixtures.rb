@@ -1,7 +1,9 @@
 #!/usr/bin/env ruby
 # Generates spec/opal/stdlib/prism/fixtures.rb from the reference Prism:
-# the prism gem (native CRuby build), pinned to the same 1.9.0 series as
-# the JavaScript port Opal vendors (lib/opal/parser/prism-1.9.0.config.yml).
+# the prism gem (native CRuby build), pinned to the 1.9.0 series the Ruby
+# API shim stdlib/prism.rb mirrors. (The vendored JavaScript parser has
+# moved to the 2.1.0 series, lib/opal/parser/prism-2.1.0.config.yml; the
+# shim and its fixtures re-baseline together, not before.)
 #
 # Run with:  ruby tasks/prism/gen_prism_fixtures.rb [out.rb]
 # Requires:  ruby with `gem install prism -v 1.9.0` (or a Ruby whose

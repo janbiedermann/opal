@@ -20,7 +20,6 @@ opal_filter "Module" do
   fails "Module#class_eval resolves constants in the caller scope" # NameError: uninitialized constant ModuleSpecs::ClassEvalTest::Lookup
   fails "Module#class_eval uses the optional filename and lineno parameters for error messages" # Expected ["test", 1] == ["test", 102] to be truthy but was false
   fails "Module#class_variables returns the correct class variables when inherit is given" # ArgumentError: [SubCVars.class_variables] wrong number of arguments (given 1, expected 0)
-  fails "Module#const_added records re-definition of existing constants" # Expected warning to match: /warning: already initialized constant .+::TEST/ but got: ""
   fails "Module#const_defined? coerces the inherit flag to a boolean" # Expected true to be false
   fails "Module#const_defined? returns true for toplevel constant when the name begins with '::'" # Expected false to be true
   fails "Module#const_defined? returns true or false for the nested name" # Expected false == true to be truthy but was false
@@ -32,7 +31,6 @@ opal_filter "Module" do
   fails "Module#const_get raises a NameError when the nested constant does not exist on the module but exists in Object" # Expected NameError but no exception was raised ("const1" was returned)
   fails "Module#const_set sets the name of a module scoped by an anonymous module" # NoMethodError: undefined method `end_with?' for nil
   fails "Module#const_set when overwriting an existing constant does not warn after a failed autoload" # Expected NameError but got: LoadError (cannot load such file -- ruby/core/module/fixtures/autoload_o)
-  fails "Module#const_set when overwriting an existing constant warns if the previous value was a normal value" # Expected warning to match: /already initialized constant/ but got: ""
   fails "Module#const_source_location accepts a String or Symbol name" # the fixture constants are stamped under their requirable name (ruby/fixtures/constants.rb); the spec compares with File.expand_path realpaths
   fails "Module#const_source_location accepts a scoped constant name" # same fixture path-spelling gap
   fails "Module#const_source_location accepts a toplevel scope qualifier" # same fixture path-spelling gap

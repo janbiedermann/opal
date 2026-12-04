@@ -243,9 +243,12 @@
   // Register the constant on a cref and opportunistically set the name of
   // unnamed classes/modules. `file` and `line` are the definition stamp the
   // class/module keyword nodes and constant assignments pass (a per-file
-  // temp plus a literal line at the call sites).
-  function $const_set(cref, name, value, file, line) {
-    var new_const = true;
+  // temp plus a literal line at the call sites). `no_warn` comes from the
+  // class/module keyword paths, which CRuby never warns through (a reopen
+  // reuses the constant, and the wrong-kind case raises with no warning).
+  function $const_set(cref, name, value, file, line, no_warn) {
+    var new_const = true,
+      prev_const_loc = null;
 
     if (cref == null || cref === '::') cref = _Object;
 
@@ -264,6 +267,7 @@
     // classes: const_source_location answers [] for them, as for the C
     // core).
     if (typeof file === "string") {
+      if (Object.hasOwn(cref, "$$const_locs")) prev_const_loc = cref.$$const_locs[name] ?? null;
       var loc_key = $const_loc_key(cref, name);
       if (loc_key != null) Opal.const_locations[loc_key] = [file, line];
       // The per-module map answers Module#const_source_location, which
@@ -318,6 +322,28 @@
       if (cref.$$autoload && name in cref.$$autoload) delete cref.$$autoload[name];
     }
 
+    // CRuby's rb_const_set warns on re-assigning an existing constant:
+    // shown at $VERBOSE false or true (only nil silences it), located at
+    // the assignment site, with a second line pointing at the previous
+    // stamp. An autoload placeholder was never a value, so it does not
+    // warn; the class/module keyword paths pass no_warn (a reopen never
+    // comes through here with an entry, and the wrong-kind case raises
+    // with a "previous definition" note instead of a warning).
+    if (!no_warn && !new_const && typeof file === "string" && name in cref.$$const &&
+        Opal.gvars != null && Opal.gvars.VERBOSE !== nil &&
+        Opal.gvars.VERBOSE !== undefined) {
+      var warning = Opal.Warning;
+      if (warning) {
+        var label = cref === _Object ? "" : cref.$name();
+        if (label == null || label === nil) label = cref.$inspect().valueOf();
+        else label = String(label);
+        if (label !== "") label = label + "::";
+        warning.$warn(`${file}:${line}: warning: already initialized constant ${label}${name}\n`);
+        if (prev_const_loc != null)
+          warning.$warn(`${prev_const_loc[0]}:${prev_const_loc[1]}: warning: previous definition of ${name} was here\n`);
+      }
+    }
+
     cref.$$const[name] = value;
 
     // Add a short helper to navigate constants manually.
@@ -341,7 +367,11 @@
     // Name new class directly onto current scope (Opal.Foo.Baz = klass)
     $prop(cref, name, value);
 
-    if (new_const && cref.$const_added && !cref.$const_added.$$pristine) {
+    // CRuby fires Module#const_added on every constant SET, re-definitions
+    // included (probed: const_set over an existing name calls the hook
+    // again); the class/module keyword reopen path never re-enters
+    // $const_set, so it fires once per class definition as CRuby does.
+    if (cref.$const_added && !cref.$const_added.$$pristine) {
       cref.$const_added(name);
     }
 

@@ -1,6 +1,8 @@
 # backtick_javascript: true
 # use_strict: true
 
+require 'base64'
+
 class ::Random
   module self::Formatter
     def hex(count = nil)
@@ -24,7 +26,7 @@ class ::Random
     end
 
     def urlsafe_base64(count = nil, padding = false)
-      ::Base64.urlsafe_encode64(random_bytes(count), padding).encode('US-ASCII')
+      ::Base64.urlsafe_encode64(random_bytes(count), padding: padding).encode('US-ASCII')
     end
 
     def uuid

@@ -79,7 +79,21 @@ module ::Kernel
       end
 
       $stderr.write(`out.stderr`) if `out.stderr`
-      `Opal.str(out.stdout, #{::Encoding.default_external})`
+      if `out.stdout_raw`
+        # Bytes the default external encoding cannot read: keep them as
+        # they came (one character per byte) and only label the string,
+        # with binary_encoding staying BINARY so .b/.bytes answer the
+        # stream's bytes - as io/buffer.rb's decode_buffer does for IO.
+        %x{
+          var bin = #{::Encoding::BINARY}, s = new String(out.stdout);
+          s.binary_encoding = bin;
+          Opal.set_encoding(s, bin);
+          Opal.set_encoding(s, #{::Encoding.default_external});
+        }
+        `s`
+      else
+        `Opal.str(out.stdout, #{::Encoding.default_external})`
+      end
     end
   else
     alias :` __not_implemented__

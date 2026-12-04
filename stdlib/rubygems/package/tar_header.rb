@@ -145,8 +145,11 @@ class Gem::Package::TarHeader
     # in big-endian order, except that the high-order bit is ignored.
 
     # Opal ignores the n flag: the string it reads here is binary, one
-    # character per byte, which is what the pattern is written against.
-    return str.unpack1("@4N") if /\A[\x80\xff]/.match?(str)
+    # character per byte, which is what the pattern is written against. The
+    # class is spelled with \u escapes because Prism 2.1 (and CRuby 4.1)
+    # reject \x80/\xFF hex escapes in a UTF-8 source pattern without the /n
+    # modifier as an invalid multibyte escape.
+    return str.unpack1("@4N") if /\A[\u0080\u00ff]/.match?(str)
     strict_oct(str)
   end
 
