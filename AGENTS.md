@@ -1522,6 +1522,34 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   nil exitstatus. Emulated Pipe mirrors the OS: 65536 capacity, EPIPE once the
   opposite end is closed (`Errno.$new()` - no message argument), O_NONBLOCK fd
   answers the short write, blocking-full answers EAGAIN.
+- Ruby 4.1 `IO::Buffer` (opal/io/buffer.rb, the Storage/Slice split): a view is
+  a *range*, not a pointer - `(src, vbase, vsize)` resolved through the source
+  chain on every access (CRuby's `io_buffer_try_get_bytes`), so a Storage's
+  resize/free/transfer/re-init invalidates exactly the views that no longer fit
+  and **shrinking a view back into range validates it again** (a generation
+  counter misses that). `::new` answers a Storage, `::for` a non-owning EXTERNAL
+  READONLY Storage whose `source` is the String (the block form frees it again);
+  only `#slice` answers a Slice, and a Slice carries no flags - `readonly?`
+  walks the source chain and the SLICE label is `src != nil`, so a slice of a
+  for-buffer reads `READONLY SLICE`. Slice#resize asks its *source* first
+  ('Buffer is invalid!'), then bounds the new size by the source's CURRENT vsize
+  ('Resized slice exceeds its source buffer!'). `null?`/`valid?` split: a freed
+  or transferred buffer is null but valid (size 0, `get_string` "", reads answer
+  0), an out-of-range view is invalid (keeps its size, header
+  `NULL SLICE INVALID`). The allocation lives in the `$$data_view` field; the
+  plain `data_view` property is an accessor over the *resolved* window, because
+  the corelib `Encoding#decode!/decode`, IO and StringIO read it and a Slice has
+  no window of its own (a source-less buffer answers its own allocation, so the
+  io.rb/stringio hot paths build nothing). `get_raw_string` answers a BOXED
+  `$str('', encoding)` when there is nothing to decode - a primitive there makes
+  stringio's `commit_string` die in `Opal.set_encoding` (FrozenError) on the
+  `'w'`-mode truncate path. TRAP that cost a long cycle: the file's shared JS
+  helpers must all sit in ONE class-body `%x{}` - a class-body x-string reaches
+  only that class's own x-strings, so a helper defined in `class Buffer` is
+  invisible to the `Storage`/`Slice` method bodies; splice them at the
+  `class ::IO` level and qualify the constants inside the function bodies
+  (`#{Buffer::READONLY}` - those interpolations run when the function runs, when
+  the constants exist).
 - Errno classes are one-per-number (the Errno/IO::Wait* family close): the
   `corelib/error/errno.rb` table memoizes by errno number, so `EWOULDBLOCK`
   (11) is the SAME class object as `EAGAIN` and `ENOTSUP`/`EOPNOTSUPP` (95)
