@@ -9,6 +9,20 @@ opal_filter "Module" do
   fails "Module#attr_accessor on immediates can read through the accessor" # NoMethodError: undefined method `foobar' for 1
   fails "Module#attr_reader applies current visibility to methods created" # Expected NoMethodError but no exception was raised (nil was returned)
   fails "Module#attr_writer applies current visibility to methods created" # Expected NoMethodError but no exception was raised (1 was returned)
+  fails "Module#autoload_relative calls #to_path on non-String filenames" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative calls #to_str on non-String filenames" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative can autoload in instance_eval with a file context" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative can load nested directory paths" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative interoperability with autoload? returns the absolute path with autoload?" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative is a public method" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative loads the registered file when the constant is accessed" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative raises LoadError if called from eval without file context" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative raises a TypeError if the filename argument is not a String or pathname" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative registers a file to load relative to the current file the first time the named constant is accessed" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative registers a file to load the first time the named constant is accessed" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative resolves paths relative to the file where it's called" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative returns nil" # B5 pending: Ruby 4.1 autoload_relative
+  fails "Module#autoload_relative sets the autoload constant in the constants table" # B5 pending: Ruby 4.1 autoload_relative
   fails "Module#class_eval activates refinements from the eval scope" # NoMethodError: undefined method `foo' for #<ModuleSpecs::NamedClass:0x5db0a>
   fails "Module#class_eval converts a non-string filename to a string using to_str" # Mock 'ruby/core/module/shared/class_eval.rb' expected to receive to_str("any_args") exactly 1 times but received it 0 times
   fails "Module#class_eval raises a TypeError when the given eval-string can't be converted to string using to_str" # Expected TypeError (no implicit conversion of MockObject into String) but got: NoMethodError (undefined method `encoding' for #<MockObject:0x5d8a0 @name="x" @null=nil>)
@@ -64,6 +78,7 @@ opal_filter "Module" do
   fails "Module#method_defined? returns true if a public or private method with the given name is defined in self, self's ancestors or one of self's included modules" # Opal compiles private def to a plain prototype method: no visibility marker exists to filter private methods out of the lookup
   fails "Module#method_defined? when passed false as a second optional argument checks only the class itself" # the example also asserts on private_child/private_parent: no visibility marker in Opal; the flag itself works (pinned in spec/opal/core/module/method_defined_spec.rb)
   fails "Module#method_defined? when passed true as a second optional argument performs a lookup in ancestors" # the example also asserts on private_child/private_parent: no visibility marker in Opal; the flag itself works (pinned in spec/opal/core/module/method_defined_spec.rb)
+  fails "Module#method_defined? when passed true as a third optional argument returns true for private methods as well" # pending: Ruby 4.1 method_defined? hidden-lookup flag needs the private-name marks at the lookup (the visibility model gap)
   fails "Module#module_eval activates refinements from the eval scope" # NoMethodError: undefined method `foo' for #<ModuleSpecs::NamedClass:0x34f0c>
   fails "Module#module_eval converts a non-string filename to a string using to_str" # Mock 'ruby/core/module/shared/class_eval.rb' expected to receive to_str("any_args") exactly 1 times but received it 0 times
   fails "Module#module_eval raises a TypeError when the given filename can't be converted to string using to_str" # Expected TypeError (/can't convert MockObject to String/) but no exception was raised (2 was returned)
@@ -77,6 +92,8 @@ opal_filter "Module" do
   fails "Module#name is not nil for a nested module created with the module keyword" # Expected nil =~ /^#<Module:0x[0-9a-f]+>::N$/ to be truthy but was false
   fails "Module#name is not nil when assigned to a constant in an anonymous module" # NoMethodError: undefined method `end_with?' for nil
   fails "Module#name is set after it is removed from a constant under an anonymous module" # Expected nil =~ /^#<Module:0x\h+>::Child$/ to be truthy but was false
+  fails "Module#prepend causes the prepended module's method to be aliased by alias_method" # pending: Ruby 4.1 aliasing through a prepended module warns and keeps the owner report
+  fails "Module#prepend reports the class for the owner of a method aliased from the prepended module" # pending: Ruby 4.1 aliasing through a prepended module warns and keeps the owner report
   fails "Module#private_class_method when single argument is passed and is an array sets the visibility of the given methods to private" # Expected NoMethodError but no exception was raised ("foo" was returned)
   fails "Module#private_constant marked constants in a module raises a NameError when accessed directly from modules that include the module" # Expected NameError but no exception was raised (true was returned)
   fails "Module#private_constant marked constants sends #const_missing to the original class or module" # Expected true == "Foo" to be truthy but was false

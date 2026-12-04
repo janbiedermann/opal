@@ -28,6 +28,75 @@ opal_filter "String" do
   fails "String#append_bytes doesn't allow to mutate frozen strings" # Expected FrozenError but no exception was raised ("helloâ\u0082" was returned)
   fails "String#append_bytes truncates integers to the least significant byte" # Expected [] == [49, 50, 51, 0, 1] to be truthy but was false
   fails "String#append_bytes wraps negative integers" # Expected [] == [255, 0, 255] to be truthy but was false
+  fails "String#bit_clear clears a bit in LSB-first order by default and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_clear clears a bit in MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_clear clears a region given as a Range" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_clear clears a region given as offset and length and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_clear preserves byte order when using MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_clear raises a FrozenError if self is frozen" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_clear raises an ArgumentError for a negative length" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_clear raises an IndexError for an out of range bit offset" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_clear raises an IndexError when a region extends past the end" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_count accepts lsb_first for a whole-string count but does not use it" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_count clamps a region that extends past the end of the string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_count counts the set bits in a region given as a Range" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_count counts the set bits in a region given as offset and length" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_count interprets a non-byte-aligned region according to lsb_first" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_count raises an ArgumentError for a lone offset without a length" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_count raises for an invalid region" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_count returns the number of set bits in the string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_flip flips a bit in LSB-first order by default and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_flip flips a bit in MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_flip flips a region given as a Range" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_flip flips a region given as offset and length and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_flip preserves byte order when using MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_flip raises a FrozenError if self is frozen" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_flip raises an ArgumentError for a negative length" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_flip raises an IndexError for an out of range bit offset" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_flip raises an IndexError when a region extends past the end" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_get preserves byte order when using MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_get raises an ArgumentError for an invalid lsb_first value" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_get raises an IndexError for a negative bit offset" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_get returns 0 or 1 for a bit offset in LSB-first order by default" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_get returns 0 or 1 for a bit offset in MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_get returns nil for a bit offset beyond the string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set preserves byte order when using MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set raises a FrozenError if self is frozen" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set raises an ArgumentError for a negative length" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set raises an IndexError for an out of range bit offset" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set raises an IndexError when a region extends past the end" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set sets a bit in LSB-first order by default and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set sets a bit in MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set sets a region given as a Range" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set sets a region given as offset and length and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set? preserves byte order when using MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set? raises an ArgumentError for an invalid lsb_first value" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set? raises an IndexError for a negative bit offset" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set? returns nil for a bit offset beyond the string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set? returns true or false for a bit offset in LSB-first order by default" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bit_set? returns true or false for a bit offset in MSB-first order" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_and converts the argument with to_str" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_and raises an ArgumentError if byte sizes differ" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_and returns a BINARY string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_and returns a new string containing the byte-wise AND with another string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_and! raises a FrozenError if self is frozen" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_and! replaces self with the byte-wise AND and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_not returns a BINARY string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_not returns a new string with every bit inverted" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_not! inverts every bit in self and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_not! raises a FrozenError if self is frozen" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_or converts the argument with to_str" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_or raises an ArgumentError if byte sizes differ" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_or returns a BINARY string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_or returns a new string containing the byte-wise OR with another string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_or! raises a FrozenError if self is frozen" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_or! replaces self with the byte-wise OR and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_xor converts the argument with to_str" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_xor raises an ArgumentError if byte sizes differ" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_xor returns a BINARY string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_xor returns a new string containing the byte-wise XOR with another string" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_xor! raises a FrozenError if self is frozen" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
+  fails "String#bitwise_xor! replaces self with the byte-wise XOR and returns self" # B4 pending: Ruby 4.1 String bit operations (the bang pair will stay filtered as the mutation gap)
   fails "String#byteindex raises on type errors raises a TypeError if passed a Symbol" # Symbol is String, so a Symbol pattern cannot be refused with a TypeError
   fails "String#byteindex with Regexp supports \\G which matches at the given start offset" # Expected nil == 5 to be truthy but was false
   fails "String#byteindex with String raises an Encoding::CompatibilityError if the encodings are incompatible" # Expected CompatibilityError but no exception was raised (3 was returned)
@@ -170,6 +239,9 @@ opal_filter "String" do
   fails "String#to_sym returns a US-ASCII Symbol for a binary String containing only US-ASCII characters" # Expected #<Encoding:UTF-8> == #<Encoding:US-ASCII> to be truthy but was false
   fails "String#to_sym returns a UTF-16LE Symbol for a UTF-16LE String containing non US-ASCII characters" # Expected #<Encoding:UTF-8> == #<Encoding:UTF-16LE> to be truthy but was false
   fails "String#to_sym returns a binary Symbol for a binary String containing non US-ASCII characters" # Expected #<Encoding:UTF-8> == #<Encoding:ASCII-8BIT> to be truthy but was false
+  fails "String#tr hash form raises ArgumentError the string encoding is broken" # Expected ArgumentError but got: CompatibilityError, same "\xFF" literal tagging gap as the two-argument line above
+  fails "String#tr hash form raises Encoding::CompatibilityError when either keys or values have an incompatible encoding" # Opal's Hash key model keeps primitive Strings: a boxed "é".encode(ISO_8859_1) key arrives UTF-8, so the clash the example pins cannot form
+  fails "String#tr hash form works with multi-byte encodings" # same Hash key-model gap: the UTF-16LE-tagged keys arrive UTF-8 against the UTF-16LE receiver
   fails "String#tr raises an ArgumentError when the receiver has broken encoding" # Expected ArgumentError but got: CompatibilityError
   fails "String#tr! raises a FrozenError if self is frozen" # Expected FrozenError but got: NotImplementedError
   fails "String#tr_s! raises a FrozenError if self is frozen" # Expected FrozenError but got: NotImplementedError
@@ -179,8 +251,12 @@ opal_filter "String" do
   fails "String#unicode_normalized? returns true if str is in Unicode normalization form (nfd)" # NotImplementedError: String#unicode_normalize! not supported. Mutable String methods are currently not supported in Opal.
   fails "String#unicode_normalized? returns true if str is in Unicode normalization form (nfkc)" # NotImplementedError: String#unicode_normalize! not supported. Mutable String methods are currently not supported in Opal.
   fails "String#unicode_normalized? returns true if str is in Unicode normalization form (nfkd)" # NotImplementedError: String#unicode_normalize! not supported. Mutable String methods are currently not supported in Opal.
+  fails "String#unpack when the offset is negative raises an ArgumentError if it is less than -length" # B3 pending: Ruby 4.1 negative unpack offset counting from the end
+  fails "String#unpack when the offset is negative starts unpacking from the end" # B3 pending: Ruby 4.1 negative unpack offset counting from the end
   fails "String#unpack with format 'M' unpacks incomplete escape sequences as literal characters" # Expected ["foo"] == ["foo="] to be truthy but was false
   fails "String#unpack with format 'Z' does not advance past the null byte when given a 'Z' format specifier" # RuntimeError: Unsupported unpack directive "x" (no chunk reader defined)
+  fails "String#unpack1 when the offset is negative raises an ArgumentError if it is less than -length" # B3 pending: Ruby 4.1 negative unpack offset counting from the end
+  fails "String#unpack1 when the offset is negative starts unpacking from the end" # B3 pending: Ruby 4.1 negative unpack offset counting from the end
   fails "String#upcase! raises a FrozenError when self is frozen" # Expected FrozenError but got: NotImplementedError
   fails "String#upto raises Encoding::CompatibilityError when incompatible characters are given" # Expected CompatibilityError("incompatible character encodings: EUC-JP and ISO-2022-JP") but no exception was raised ("a" was returned)
   fails "String#valid_encoding? returns true for IBM720 encoding self is valid in" # ArgumentError: unknown encoding name - CP720
