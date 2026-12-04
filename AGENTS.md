@@ -1797,7 +1797,14 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   a platform without the seam must fail at require (seedrandom guards with
   `__not_implemented__`). `SecureRandom.bytes` and the MT `new_seed` consume the
   same seam (the MT falls back to `Math.random` without it, SecureRandom warns
-  and polyfills).
+  and polyfills). `Random.urandom` is core in CRuby but rides SecureRandom in
+  Opal — it must lazy-`require 'securerandom' unless defined?(::SecureRandom)`
+  or a fresh program NameErrors. The size gate lives in `Random._verify_count`:
+  CRuby converts the count through NUM2LONG, so past the signed-long range
+  (the LP64 model) it answers RangeError "bignum too big to convert into
+  'long'" BEFORE the negative-size ArgumentError — probed pair: -2**64 is
+  RangeError, -2**63 is the ArgumentError (the raw JS "Invalid typed array
+  length" Exception escapes every Ruby rescue without that gate).
 - `PATTERN=<glob>` in `tasks/test.mjs` must match files: a directory pattern
   (`PATTERN=spec/ruby/core/time`) dies with MissingRequire on the directory.
   Use `PATTERN='spec/ruby/core/time/*_spec.rb'`; under PATTERN the

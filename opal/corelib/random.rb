@@ -11,6 +11,12 @@ class ::Random
     %x{
       if (!$truthy(count)) count = 16;
       if (typeof count !== "number") count = #{`count`.to_int};
+      // CRuby converts the count through NUM2LONG (random.c): outside the
+      // signed-long range - the LP64 model guard_platform states - the
+      // conversion raises BEFORE the allocation guard, so -2**64 answers
+      // RangeError while -2**63 still takes the ArgumentError arm (probed).
+      if (count >= 9223372036854775808 || count < -9223372036854775808)
+        #{::Kernel.raise ::RangeError, "bignum too big to convert into 'long'"};
       if (count < 0) #{::Kernel.raise ::ArgumentError, 'negative string size (or size too big)'};
       count = Math.floor(count);
       return count;
@@ -45,6 +51,10 @@ class ::Random
   end
 
   def self.urandom(size)
+    # CRuby's urandom is core; ours rides the stdlib SecureRandom and its
+    # platform seam, so pull that in when nothing else has loaded it (a
+    # bare Random.urandom in a fresh program answers the bytes in CRuby).
+    require 'securerandom' unless defined?(::SecureRandom)
     ::SecureRandom.bytes(size)
   end
 
