@@ -2396,7 +2396,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   past that tag: when an AST mismatch vs the WASM is one preview1's
   source clearly intends (extra recovery nodes, void-value warnings),
   it is reference skew to pin with a comment, not a port gap - the
-  C-harness below settles which side is right.
+  C-harness below settles which side is right (preview1's prism
+  *crashes* on some fuzzer inputs the released 2.1.0 handles: it
+  segfaults on `t next&&do end&=` and heap-corrupts on `x = begin
+  return; rescue; return; else return end` - the WASM wins there).
+  Error fixtures whose expected text changed at 4.1 split by version
+  directory (`spec/lib/fixtures/parser_errors/3.3-4.0/` and `4.1/`);
+  a 4.1 re-pin regenerates itself: `errorsFormat(stripCarets(oldText),
+  env.errors, env.offsets)` from `rawEnvelope(source, { version })` is
+  the fixture text byte-for-byte.
 - To probe preview1's (or 4.0.9's) real C parser directly - the ground
   truth the port must match - link a tiny `ptest.c` against the vendored
   `.o` files: `gcc ptest.c shims.c -I<RUBY>/gems/src/prism/include
