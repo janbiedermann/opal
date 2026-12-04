@@ -3120,3 +3120,26 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
 - Do not commit changes to external submodules such as `spec/ruby` or
   `spec/mspec`. Instead add new files under `spec/opal` so they remain within
   the `opal` namespace.
+- In a spec/corelib file WITHOUT the `# backtick_javascript: true` magic
+  comment a backtick body compiles to a *shell command* (the `sh -c`
+  syntax errors from the compile read like flaky test output); and never
+  insert that magic comment ABOVE a `# encoding: binary` line — the
+  encoding directive only counts on line 1 and moving it retags every
+  byte-escape literal in the file (it silently broke two
+  spec/opal/core/marshal dump expectations). Before debugging
+  order-dependent pass/fail flips in an mspec leg, wipe
+  `~/.cache/opal-js`: a stale pre-edit corelib entry did exactly that.
+- `Regexp#dup/#clone` (the 4.1 frozen model): a Regexp's pattern slots
+  are JS construction-time internals, so Kernel#dup's
+  allocate-then-refill can never copy one (it answered `/(?:)/` forever,
+  invisible because the pinned ruby/spec has no Regexp dup specs).
+  `Opal.regexp_copy` (opal/runtime/regexp.rb) rebuilds the engine with
+  the receiver's `$$class` as new.target; Regexp#dup stays unfrozen,
+  #clone carries `$$frozen` and accepts `freeze: false`. Freeze itself
+  is the `$$frozen` flag + a pre-declared `$$g` own property — never a
+  JS seal (the gsub family drives lastIndex on the pattern object).
+- mspec's raise-matcher message ("no exception was raised (X was
+  returned)") describes the matcher's `@result`, not the failing source
+  line: in a two-assertion example it blamed the first line while the
+  second one was the one that didn't raise — split or annotate
+  assertions before bisecting.
