@@ -138,7 +138,14 @@ class ::Set
   def classify(&block)
     return enum_for(:classify) unless block_given?
 
-    result = ::Hash.new { |h, k| h[k] = self.class.new }
+    # Ruby 4.1: the bucket Sets carry self's compare_by_identity flag
+    carry = compare_by_identity?
+    result = ::Hash.new do |h, k|
+      bucket = self.class.new
+      bucket.compare_by_identity if carry
+      # the default proc must store the bucket: #[] reads it back per key
+      h[k] = bucket
+    end
 
     # left in Ruby: the JS body measured the same (1552 -> 1555 ns), the cost is
     # the default-proc Hash#[] and Set#add
@@ -149,8 +156,12 @@ class ::Set
 
   def collect!(&block)
     return enum_for(:collect!) unless block_given?
+    # Ruby 4.1 keeps the compare_by_identity flag across the rebuild: #replace
+    # takes the flag from its Set argument, so the fresh Set must carry it
+    carry = compare_by_identity?
     # left in Ruby: the JS body measured the same (1839 -> 1882 ns)
     result = self.class.new
+    result.compare_by_identity if carry
     each { |item| result << yield(item) }
     replace result
   end
@@ -364,7 +375,10 @@ class ::Set
   end
 
   def flatten
-    self.class.new.flatten_merge(self)
+    # Ruby 4.1: the answer carries self's compare_by_identity flag
+    result = self.class.new
+    result.compare_by_identity if compare_by_identity?
+    result.flatten_merge(self)
   end
 
   def flatten!
@@ -521,9 +535,12 @@ class ::Set
         each { |v| edges << v if u != v && func.call(u, v) }
       end
 
+      carry = compare_by_identity?
       divided = Set.new
       graph.each_strongly_connected_component do |component|
-        divided.add(self.class.new(component))
+        part = self.class.new(component)
+        part.compare_by_identity if carry
+        divided.add(part)
       end
       divided
     else

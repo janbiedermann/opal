@@ -770,6 +770,25 @@ class ::Number < ::Numeric
     `(() => { var v = self < 0 ? ~BigInt(self) : BigInt(self); return v.toString(2).length; })()`
   end
 
+  # CRuby 4.1: the popcount, undefined (ArgumentError) for negatives - not
+  # the two's-complement width count. BigInt covers the doubles past 2**53;
+  # Infinity/NaN take the FloatDomainError the other BigInt readers raise.
+  def bit_count
+    unless ::Integer === self
+      ::Kernel.raise ::NoMethodError.new("undefined method 'bit_count' for an instance of Float", 'bit_count')
+    end
+
+    if `self < 0`
+      ::Kernel.raise ::ArgumentError.new('bit_count is undefined for negative integers')
+    end
+
+    if `self === Infinity || self === -Infinity || self !== self`
+      ::Kernel.raise ::FloatDomainError.new('Infinity')
+    end
+
+    `(() => { var v = BigInt(self).toString(2); return v.length - (v.replace(/0/g, "")).length; })()`
+  end
+
   def ceil(ndigits = 0)
     %x{
       var f = #{to_f};

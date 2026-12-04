@@ -118,6 +118,100 @@ class ::Range
     }
   }
 
+  # CRuby 4.1 Range#clamp: both endpoints move into the bounds; the two
+  # argument form is exactly the inclusive Range form (a nil bound is an
+  # infinity). When the clamped endpoints collapse, the answer is the
+  # inclusive (v..v) if both sides moved to one equal bound pair ((1..10)
+  # .clamp(3, 3) is (3..3)), and the empty (x...x) otherwise - naming the
+  # MIN bound when self sits below it ((1..10).clamp(20, 30) is (20...20)),
+  # when the bounds pinch self from both sides ((1..2).clamp(3, 3)), or
+  # when an end sits strictly under the min bound ((1..10).clamp(-10, 0)
+  # is (0...0)); self entirely above names the MAX bound ((20..30).clamp
+  # (1..10) is (10...10)), probed pair for pair on preview1. The end's
+  # exclusion flag is the ARGUMENT Range's when the answer's end value
+  # came from that end (an endless self included); when self's end is
+  # kept, self's flag holds - unless the argument's end coincides with it,
+  # where either Range's exclusion makes the answer exclusive ((1..10)
+  # .clamp(3...10) is (3...10) but (1..5).clamp(3...7) stays (3..5)).
+  # nil bounds and nil endpoints are the infinities: they never clamp and
+  # never compare. The answer is always a plain Range, never a subclass.
+  def clamp(min, max = undefined)
+    arg_excl = false
+    if `max === undefined`
+      unless min.respond_to?(:begin) && min.respond_to?(:end) && min.respond_to?(:exclude_end?)
+        ::Kernel.raise ::TypeError, "wrong argument type #{min.class} (expected Range)"
+      end
+      arg_excl = min.exclude_end?
+      # (min, max = min.begin, min.end) would re-read the just-written min;
+      # CRuby assigns pair by pair, so the second begin comes from the new min.
+      b, e = min.begin, min.end
+      min, max = b, e
+    end
+
+    unless min.nil? || max.nil?
+      cmp = min <=> max
+      if cmp.nil? || cmp > 0
+        raise ::ArgumentError, 'min argument must be less than or equal to max argument'
+      end
+    end
+
+    if min.nil?
+      nb = @begin
+    elsif self.begin.nil?
+      # beginless: -infinity is always below min, so min wins
+      nb = min
+    else
+      c = self.begin <=> min
+      if c.nil?
+        raise ::ArgumentError, "comparison of #{self.begin.class} with #{min.inspect} failed: comparator returned nil"
+      elsif c < 0
+        nb = min
+      else
+        nb = @begin
+      end
+    end
+
+    if max.nil?
+      ne = @end
+      end_from_arg = false
+    elsif self.end.nil?
+      # endless: +infinity is always above max, the value comes from the
+      # bound; probed (0...).clamp(0, 10) is (0..10)
+      ne = max
+      end_from_arg = true
+    else
+      c = self.end <=> max
+      if c.nil?
+        raise ::ArgumentError, "comparison of #{self.end.class} with #{max.inspect} failed: comparator returned nil"
+      elsif c > 0
+        ne = max
+        end_from_arg = true
+      else
+        ne = @end
+        end_from_arg = false
+      end
+    end
+
+    if nb == min && max != nil && ne == max && nb == ne
+      # both sides moved to one equal bound pair: the inclusive point
+      return ::Range.new(nb, ne, false)
+    end
+
+    # The empty (x...x) test is the spaceship compared, not its truthiness
+    # - Opal nil is JS-truthy and -1 is too. The gap opens at the bound the
+    # clamped begin came from, except when the end value sits at the max
+    # bound (self entirely above: (20..30).clamp(1..10) is (10...10)).
+    unless nb == ne
+      c = nb <=> ne
+      if c && c > 0
+        return (max != nil && ne == max) ? ::Range.new(max, max, true) : ::Range.new(min, min, true)
+      end
+    end
+
+    excl = end_from_arg ? arg_excl : (exclude_end? || (arg_excl && max != nil && ne == max))
+    ::Range.new(nb, ne, excl)
+  end
+
   def count(&block)
     if !block_given? && `is_infinite(self)`
       return ::Float::INFINITY
