@@ -213,6 +213,31 @@ module ::Opal
   # @param includer [Module] the target class to include module into
   # @return [null]
 
+  # The reverse edges of Module#descendants: the classes and modules that
+  # directly include or prepend this module. Recorded at the
+  # append_features/prepend_features methods, the single seams every
+  # include/prepend runs through; extend targets a singleton class and
+  # refinements refuse the public forms, and descendants never answers
+  # those, so no edge is kept for them.
+  def self.record_includer(mod, includer)
+    %x{
+      if (includer.$$singleton_of !== undefined && includer.$$singleton_of !== nil) return;
+      if (mod.$$is_refinement || includer.$$is_refinement) return;
+      var list = mod.$$includers || (mod.$$includers = []);
+      var rebuilt = [], i, ref, d, found = false;
+      for (i = 0; i < list.length; i++) {
+        ref = list[i];
+        d = ref.deref();
+        if (d === undefined) continue;
+        if (d === includer) { found = true; continue; }
+        rebuilt.push(ref);
+      }
+      if (found) return;
+      rebuilt.push(new WeakRef(includer));
+      mod.$$includers = rebuilt;
+    }
+  end
+
   def self.append_features(mod, includer)
     %x{
       var module_ancestors = $ancestors(mod);

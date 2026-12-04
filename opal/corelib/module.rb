@@ -128,6 +128,14 @@ class ::Module
 
   def self.allocate
     %x{
+      // Ruby 4.1: Class itself has no allocator (ruby/spec pin; preview1
+      // answers a singleton class). This Module singleton is what every
+      // Module-subclass .new reaches through the singleton chain (CRuby
+      // does it at C level), and it sits above Class#allocate there, so
+      // the refusal belongs in this slot; Class.new arrives through the
+      // per-class singleton new boot installs, never through here.
+      if (self === Opal.Class)
+        #{::Kernel.raise ::TypeError, 'allocator undefined for Class'};
       var module = Opal.allocate_module(nil, function(){});
       // Link the prototype of Module subclasses
       if (self !== Opal.Module) Object.setPrototypeOf(module, self.$$prototype);
@@ -254,6 +262,7 @@ class ::Module
     `$deny_frozen_access(includer)`
 
     `Opal.append_features(self, includer)`
+    `Opal.record_includer(self, includer)`
     self
   end
 
@@ -979,7 +988,10 @@ class ::Module
   # CRuby's optional inherit flag (third flag includes private methods, a 4.1
   # feature Opal has no method-visibility model for: private defs compile to
   # plain methods, so all three spellings answer the same lookup).
-  def method_defined?(method, inherit = undefined)
+  def method_defined?(method, inherit = undefined, hidden = undefined)
+    # Ruby 4.1 adds the third (hidden) argument; answering it faithfully
+    # needs the private-mark lookup (the visibility family), so it is
+    # accepted and ignored for now - the 4.1 pins stay filtered
     %x{
       var name = ensure_symbol_or_string(method);
       if (name === '')
@@ -1451,8 +1463,37 @@ class ::Module
       }
 
       Opal.prepend_features(self, prepender)
+      Opal.record_includer(self, prepender)
     }
     self
+  end
+
+  def descendants
+    %x{
+      // CRuby 4.1: everything that reaches self through include, prepend
+      // or inheritance - the reverse edges recorded at append_features/
+      // prepend_features, walked transitively together with the subclass
+      // tree. Singleton classes, refinements and prepend's internal nodes
+      // never answer (no edges are recorded for them). Classes answer this
+      // from the subclass tree alone (corelib/class.rb).
+      var out = [], seen = new Set(), queue = [self], i, d, list, lists;
+      while (queue.length > 0) {
+        var mod = queue.shift();
+        lists = [mod.$$includers, mod.$$subclasses];
+        for (var l = 0; l < 2; l++) {
+          list = lists[l];
+          if (list === undefined) continue;
+          for (i = 0; i < list.length; i++) {
+            d = list[i].deref();
+            if (d === undefined || seen.has(d)) continue;
+            seen.add(d);
+            out.push(d);
+            queue.push(d);
+          }
+        }
+      }
+      return out;
+    }
   end
 
   def prepended(mod)
