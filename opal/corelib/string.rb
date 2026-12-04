@@ -3886,10 +3886,93 @@ class ::String < `String`
       // encoding boot there is no encoding to carry (see above).
       return self_enc ? $str(new_str, self_enc) : new_str;
     }
+
+    // Ruby 4.1 String#tr(hash): every key is one codepoint mapped to a
+    // replacement String (empty deletes). The receiver's encoding is
+    // checked first - a broken receiver raises even for an empty hash -
+    // then every pair is coerced through to_str and its key size checked,
+    // and finally the encodings chain (receiver, key, value per pair) with
+    // the first clash naming the accumulated encoding and the offending
+    // string, all ordered as probed on preview1.
+    function common_tr_hash(self, hash) {
+      var self_enc = self.$encoding(),
+          enc_mod = #{::Encoding},
+          enc_gate = self_enc !== nil && self_enc && enc_mod['$compatible?'];
+      if (enc_gate && !self_enc['$valid_encoding?'](self)) {
+        #{::Kernel.raise ::ArgumentError, `('invalid byte sequence in ' + self_enc.$name())`};
+      }
+
+      var pairs = [], entry, key, value;
+      for (entry of hash) {
+        // NOTE: hash KEYs keep only the primitive String in Opal's key
+        // model - a boxed "x".encode(ISO_8859_1) key arrives UTF-8 - so
+        // the key-side encoding pins are filtered as that model's gap
+        key = $coerce_to(entry[0], Opal.String, 'to_str');
+        value = $coerce_to(entry[1], Opal.String, 'to_str');
+        if (Array.from(key).length !== 1) {
+          #{::Kernel.raise ::ArgumentError, 'keys must be of size 1'};
+        }
+        pairs.push([key, value]);
+      }
+      if (pairs.length === 0) return self;
+
+      // the chain starts on the receiver STRING (an ASCII-only receiver is
+      // compatible with a wider string) and continues on the accumulated
+      // Encoding, exactly as common_tr chains from/to
+      var acc_enc = self_enc, next, pair;
+      for (var i = 0; i < pairs.length; i++) {
+        for (var j = 0; j < 2; j++) {
+          pair = pairs[i][j];
+          next = enc_mod['$compatible?'](i === 0 && j === 0 ? self : acc_enc, pair);
+          if (next === nil) {
+            #{::Kernel.raise ::Encoding::CompatibilityError,
+              `('incompatible character encodings: ' + acc_enc.$name() + ' and ' + pair.$encoding().$name())`};
+          }
+          acc_enc = next;
+        }
+      }
+
+      var subs = new Map();
+      for (i = 0; i < pairs.length; i++) {
+        subs.set(pairs[i][0].codePointAt(0), pairs[i][1]);
+      }
+
+      var new_str = '', c, size, sub;
+      const string = self.valueOf(), string_length = string.length;
+      for (i = 0; i < string_length; i++) {
+        c = string.charCodeAt(i);
+        size = 1;
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < string_length &&
+            string.charCodeAt(i + 1) >= 0xDC00 && string.charCodeAt(i + 1) <= 0xDFFF) {
+          c = string.codePointAt(i);
+          size = 2;
+        }
+        sub = subs.get(c);
+        if (sub === undefined) {
+          new_str += (size === 1 ? string[i] : string.slice(i, i + 2));
+        } else {
+          new_str += sub;
+        }
+        i += size - 1;
+      }
+      // the result carries the chained encoding, not the receiver's: an
+      // ASCII receiver transliterated to a UTF-8 value answers UTF-8
+      return enc_gate ? $str(new_str, acc_enc) : new_str;
+    }
   }
 
-  def tr(from, to)
-    `common_tr(self, from, to, false)`
+  def tr(from, to = undefined)
+    # Ruby 4.1: the one-argument form is the Hash form; any other single
+    # argument takes the TypeError, and 3+ arguments the arity error
+    # (given N, expected 1..2) the optional slot already answers
+    if `to === undefined`
+      unless `#{from}.$$is_hash`
+        ::Kernel.raise ::TypeError, "wrong argument type #{from.class} (expected Hash)"
+      end
+      `common_tr_hash(self, from)`
+    else
+      `common_tr(self, from, to, false)`
+    end
   end
 
   # tr! - not supported, mutates string
