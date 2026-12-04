@@ -1768,6 +1768,272 @@ class ::String < `String`
     }
   end
 
+  # Ruby 4.1 bit operations: bit_get/bit_set?/bit_count read, while
+  # bit_set/bit_clear/bit_flip rewrite the receiver and answer self,
+  # bitwise_and/or/xor/not answer a new BINARY-tagged String, and the
+  # bang pair of the bitwise family rewrites the receiver. Bit offsets
+  # count BYTES: Opal Strings carry characters, so the family is exact
+  # for ASCII-compatible tags (the binary-tagged receivers ruby/spec
+  # pins) and treats characters as bytes otherwise. The mutating
+  # methods work through the boxed-receiver $$chars layer (the specs
+  # mutate +@ boxes); a frozen receiver is refused only when the box
+  # carries $$frozen - a frozen String LITERAL reaches the body as an
+  # unfrozen auto-box, indistinguishable from a real one, and the
+  # ".freeze raises FrozenError" examples stay filtered as the
+  # frozen-literal model gap (the same reason a primitive-variable
+  # mutation answers a mutated copy without mutating the variable).
+  %x{
+    function bit_lsb(lsb_first) {
+      if (lsb_first === undefined || lsb_first === true) return true;
+      if (lsb_first === false) return false;
+      #{::Kernel.raise ::ArgumentError, 'lsb_first must be true or false'};
+    }
+
+    function bit_mask(bit, lsb) {
+      return lsb ? (1 << (bit & 7)) : (1 << (7 - (bit & 7)));
+    }
+
+    // The (offset, length) pair form; bounds answer at the call site,
+    // where the single-bit shape and the region shape take different
+    // IndexError messages. The third slot says whether a length was
+    // given at all.
+    function bit_pair(offset, length) {
+      var begin = $coerce_to(offset, #{::Integer}, 'to_int');
+      if (length === undefined || length === nil)
+        return [begin, 1, false];
+      length = $coerce_to(length, #{::Integer}, 'to_int');
+      if (length < 0)
+        #{::Kernel.raise ::ArgumentError, 'negative bit length'};
+      return [begin, length, true];
+    }
+
+    // The Range form: a beginless range starts at bit 0, an endless one
+    // runs to the end of the string, and both ends go through to_int
+    // (CRuby's 1.5..2.5 shape answers the 1..2 region).
+    function bit_range(rng, total) {
+      var begin = rng.begin, end = rng.end, len;
+      if (begin !== nil && begin !== undefined) begin = $coerce_to(begin, #{::Integer}, 'to_int');
+      if (end !== nil && end !== undefined) end = $coerce_to(end, #{::Integer}, 'to_int');
+      if (begin === nil || begin === undefined) begin = 0;
+      if (end === nil || end === undefined) len = total - begin;
+      else {
+        len = end - begin + (rng.excl ? 0 : 1);
+        if (len < 0) len = 0;
+      }
+      return [begin, len];
+    }
+
+    function bit_each(begin, len, lsb, callback) {
+      for (var bit = begin; bit < begin + len; bit++)
+        callback(bit, bit >> 3, bit_mask(bit, lsb));
+    }
+
+    // mode: 0 set, 1 clear, 2 flip
+    function bit_mutate(self, begin, len, lsb, mode) {
+      var data = string_data(self), n = data.length, codes = new Array(n);
+      for (var i = 0; i < n; i++) codes[i] = data.charCodeAt(i);
+      bit_each(begin, len, lsb, function (bit, bi, mask) {
+        codes[bi] = mode === 0 ? (codes[bi] | mask)
+                : mode === 1 ? (codes[bi] & ~mask & 0xff)
+                : (codes[bi] ^ mask);
+      });
+      set_string_data(self, String.fromCharCode.apply(null, codes));
+    }
+
+    function bit_combine(a, b, mode) {
+      if (a.length !== b.length)
+        #{::Kernel.raise ::ArgumentError, "operands must have the same length (#{`a.length`} vs #{`b.length`})"};
+      var codes = new Array(a.length);
+      for (var i = 0; i < a.length; i++)
+        codes[i] = mode === 0 ? (a.charCodeAt(i) & b.charCodeAt(i))
+                 : mode === 1 ? (a.charCodeAt(i) | b.charCodeAt(i))
+                 : (a.charCodeAt(i) ^ b.charCodeAt(i));
+      return String.fromCharCode.apply(null, codes);
+    }
+
+    /* Shared body of bit_set/bit_clear/bit_flip (mode 0 set, 1 clear,
+       2 flip) - a JS helper, not a Ruby method, so the String method
+       inventory stays exactly CRuby's. The frozen guard goes through
+       frozen?: a primitive String answers it true (Opal's frozen-literal
+       model, where CRuby 4.1 would rewrite the fresh literal - the
+       model gap), and an auto-boxed primitive receiver at a call site
+       carries no $$frozen flag, so the typeof/deny_frozen_access pair
+       cannot see the frozen primitive through that box. */
+    function bit_frozen_guard(self) {
+      if (self['$frozen?']())
+        $raise(Opal.FrozenError, 'can\'t modify frozen String: ' + Opal.$inspect(self), new Map([["receiver", self]]));
+    }
+
+    function bit_write(self, offset, length, lsb_first, mode) {
+      bit_frozen_guard(self);
+
+      var lsb = bit_lsb(lsb_first),
+          total = string_data(self).length * 8,
+          begin, len;
+
+      if (offset.$$is_range) {
+        var r = bit_range(offset, total);
+        begin = r[0]; len = r[1];
+        if (begin < 0)
+          #{::Kernel.raise ::IndexError, "bit index out of range"};
+        if (begin >= total || begin + len > total)
+          #{::Kernel.raise ::IndexError, "bit range out of range"};
+      } else {
+        var p = bit_pair(offset, length);
+        begin = p[0]; len = p[1];
+        if (begin < 0)
+          #{::Kernel.raise ::IndexError, "bit index out of range"};
+        if (!p[2] && len === 1) {
+          if (begin >= total)
+            #{::Kernel.raise ::IndexError, "bit index out of range"};
+        } else if (begin >= total || begin + len > total)
+          #{::Kernel.raise ::IndexError, "bit range out of range"};
+      }
+
+      bit_mutate(self, begin, len, lsb, mode);
+      return self;
+    }
+
+    // Shared body of the bitwise bangs (mode 3 is bitwise_not!).
+    function bitwise_write(self, other, mode) {
+      bit_frozen_guard(self);
+
+      var a = string_data(self), out;
+      if (mode === 3) {
+        var codes = new Array(a.length);
+        for (var i = 0; i < a.length; i++) codes[i] = (~a.charCodeAt(i)) & 0xff;
+        out = String.fromCharCode.apply(null, codes);
+      } else {
+        out = bit_combine(a, string_data(other), mode);
+      }
+
+      set_string_data(self, out);
+      return self;
+    }
+  }
+
+  def bit_count(*args, lsb_first: undefined)
+    %x{
+      var lsb = bit_lsb(lsb_first),
+          data = string_data(self),
+          total = data.length * 8,
+          begin = 0, len = total;
+
+      if (args.length === 1 && args[0].$$is_range) {
+        var r = bit_range(args[0], total);
+        begin = r[0]; len = r[1];
+      } else if (args.length > 0) {
+        if (args.length < 2)
+          #{::Kernel.raise ::ArgumentError, 'no bit length given'};
+        var p = bit_pair(args[0], args[1]);
+        begin = p[0]; len = p[1];
+      }
+
+      // bit_count clamps a region past the end (bit_set raises on one).
+      if (begin < 0)
+        #{::Kernel.raise ::IndexError, 'bit index out of range'};
+      if (begin >= total) return 0;
+      if (begin + len > total) len = total - begin;
+
+      var count = 0;
+      bit_each(begin, len, lsb, function (bit, bi, mask) {
+        if ((data.charCodeAt(bi) & mask) !== 0) count++;
+      });
+      return count;
+    }
+  end
+
+  def bit_get(offset, lsb_first: undefined)
+    %x{
+      var lsb = bit_lsb(lsb_first),
+          data = string_data(self),
+          total = data.length * 8,
+          bit = $coerce_to(offset, #{::Integer}, 'to_int');
+
+      if (bit < 0)
+        #{::Kernel.raise ::IndexError, 'bit index out of range'};
+      if (bit >= total) return nil;
+      return (data.charCodeAt(bit >> 3) & bit_mask(bit, lsb)) !== 0 ? 1 : 0;
+    }
+  end
+
+  def bit_set?(offset, lsb_first: undefined)
+    %x{
+      var lsb = bit_lsb(lsb_first),
+          data = string_data(self),
+          total = data.length * 8,
+          bit = $coerce_to(offset, #{::Integer}, 'to_int');
+
+      if (bit < 0)
+        #{::Kernel.raise ::IndexError, 'bit index out of range'};
+      if (bit >= total) return nil;
+      return (data.charCodeAt(bit >> 3) & bit_mask(bit, lsb)) !== 0;
+    }
+  end
+
+  def bit_set(offset, length = nil, lsb_first: undefined)
+    `bit_write(self, offset, length, lsb_first, 0)`
+  end
+
+  def bit_clear(offset, length = nil, lsb_first: undefined)
+    `bit_write(self, offset, length, lsb_first, 1)`
+  end
+
+  def bit_flip(offset, length = nil, lsb_first: undefined)
+    `bit_write(self, offset, length, lsb_first, 2)`
+  end
+
+  def bitwise_and(other)
+    other = ::Opal.coerce_to!(other, ::String, :to_str)
+    %x{
+      var out = bit_combine(string_data(self), string_data(other), 0);
+      return $str(out, "binary");
+    }
+  end
+
+  def bitwise_or(other)
+    other = ::Opal.coerce_to!(other, ::String, :to_str)
+    %x{
+      var out = bit_combine(string_data(self), string_data(other), 1);
+      return $str(out, "binary");
+    }
+  end
+
+  def bitwise_xor(other)
+    other = ::Opal.coerce_to!(other, ::String, :to_str)
+    %x{
+      var out = bit_combine(string_data(self), string_data(other), 2);
+      return $str(out, "binary");
+    }
+  end
+
+  def bitwise_not
+    %x{
+      var a = string_data(self), codes = new Array(a.length);
+      for (var i = 0; i < a.length; i++) codes[i] = (~a.charCodeAt(i)) & 0xff;
+      return $str(String.fromCharCode.apply(null, codes), "binary");
+    }
+  end
+
+  def bitwise_and!(other)
+    other = ::Opal.coerce_to!(other, ::String, :to_str)
+    `bitwise_write(self, other, 0)`
+  end
+
+  def bitwise_or!(other)
+    other = ::Opal.coerce_to!(other, ::String, :to_str)
+    `bitwise_write(self, other, 1)`
+  end
+
+  def bitwise_xor!(other)
+    other = ::Opal.coerce_to!(other, ::String, :to_str)
+    `bitwise_write(self, other, 2)`
+  end
+
+  def bitwise_not!
+    `bitwise_write(self, nil, 3)`
+  end
+
   %x{
     (function() {
       "use strict";
