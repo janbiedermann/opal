@@ -43,18 +43,23 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
 - `examples/` shows sample applications.
 - `vscode/` is the VS Code extension (plain JS): `client/` (activation and
   host selection in `extension.js`, the pure decisions in `host.js`/
-  `state.js`/`features.js` - the vscode API stays out of those three so
-  `node --test` pins them), `test/` (`node --test`, the `vscode` suite;
-  `toolchain.test.mjs` spawns the *vendored* payload for the Lint Workspace
-  contract and skips when `vendor/` is not assembled), `vendor/`
-  (gitignored: `tasks/vscode.mjs` copies the built `exe/lsp`,
-  `exe/drill`, `exe/opal-bundle` bundles in as `opal-lsp.mjs`/`opal-run.mjs`/
+  `state.js`/`features.js`/`toolchain.js` - the vscode API stays out of those
+  so `node --test` pins them), `test/` (`node --test`, the `vscode` suite;
+  `toolchain.test.mjs` and `e2e.test.mjs` drive the *vendored* payload for
+  the Lint/Run/Compile contracts and skip when `vendor/` is not assembled),
+  `vendor/` (gitignored: `tasks/vscode.mjs` copies the built `exe/lsp`,
+  `exe/drill`, `exe/opal-bundle` bundles in as `opal-lsp.mjs`/`opal-run.cjs`/
   `opal-build.mjs`) and the `.vsix` (also gitignored) - `npm run build-vscode`
   (add `-- --assemble-only` to skip vsce packaging; run `npm run build` first).
-  The T0 commands ride the server's custom requests
-  (`opalLsp/showSyntaxTree`, `opalLsp/compileToJs`) and `exe/lsp
-  --check DIR --json`; `opal.server.enabled` gates the server (§8.2 of
-  "VS CODE.md").
+  The extensions there are load-bearing: `exe/drill` is CommonJS (it splices
+  runtime JavaScript with raw `require`, and the extensionless `exe/*` parse
+  as CJS for want of a package.json `type`), so shipping it as `.mjs` answers
+  "require is not defined" at boot; `exe/lsp` and `exe/opal-bundle` are ESM.
+  The T0/T1 commands ride the server's custom requests
+  (`opalLsp/showSyntaxTree`, `opalLsp/compileToJs`), `exe/lsp
+  --check DIR --json`, and the `runArgv`/`compileArgv` mapping of the
+  `opal.compiler.*`/`opal.compile.*` settings; `opal.server.enabled` gates
+  the server (§8.2 of "VS CODE.md").
 - `docs/` provides documentation for contributors and users.
 - `tasks/` holds the development scripts (`tasks/*.mjs`, run with `node`).
 
@@ -2310,6 +2315,13 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `/^_reduce_\d+$/`) and the `targeted_patches` `_reduce_NNN` rewrite stay for
   those gems' generated parsers. Same for the non-standard `Buffer`
   (`stdlib/buffer{,/view,/array}.rb`), which had no users at all.
+- The experimental output shapes are not run by the runtime matrix, and two
+  of them boot broken on node: `--dce` drops boot-live methods (corelib/main
+  dies in `Opal.rescue` reading `undefined.$$is_array`, masked until
+  unmasked as `$uncaught_exception`'s `error instanceof Opal.SystemExit`
+  TypeError), and `--esm` output answers the same masked crash when *run* as
+  an ES module (the spliced runtime JavaScript keeps a raw `require`). The
+  `vscode/` extension pins those switches at the argv level only.
 - `gem compile` (D7) writes `<gem_dir>/compiled/<full_name>/<digest>/` and
   `BasicSpecification#full_require_paths` prepends that directory when the
   digest matches, so the `.js` wins the directory search (`gem which` shows
