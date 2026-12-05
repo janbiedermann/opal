@@ -5,10 +5,7 @@
       "name": "Run Extension",
       "type": "extensionHost",
       "request": "launch",
-      "args": ["--extensionDevelopmentPath=${workspaceFolder}"],
-      "env": {
-        "OPAL_LSP_COMMAND": "${workspaceFolder}/../../exe/lsp"
-      }
+      "args": ["--extensionDevelopmentPath=${workspaceFolder}"]
     }
   ]
 }

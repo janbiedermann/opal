@@ -1,16 +1,32 @@
 {
-  "name": "opal-language-server-vscode",
-  "displayName": "Opal Language Server",
-  "description": "Launches the Opal Ruby language server (exe/lsp) for Ruby files.",
+  "name": "opal",
+  "displayName": "Opal",
+  "description": "Opal for VS Code: Ruby analysis with Opal's own semantics (diagnostics, quickfixes, completion), running programs, compiling to JavaScript and building executables - with the Opal toolchain bundled.",
   "version": "0.1.0",
   "publisher": "opal",
   "private": true,
   "license": "MIT",
-  "engines": {
-    "vscode": "^1.85.0"
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/opal/opal.git",
+    "directory": "vscode"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "opal",
+    "ruby",
+    "language server",
+    "compile",
+    "javascript"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "extensionKind": [
+    "workspace"
   ],
   "activationEvents": [
     "onLanguage:ruby"
@@ -20,34 +36,98 @@
     "languages": [
       {
         "id": "ruby",
-        "aliases": ["Ruby", "ruby"],
-        "extensions": [".rb", ".rake", ".gemspec", ".opal"],
-        "configuration": "./language-configuration.json"
+        "extensions": [
+          ".opal"
+        ]
       }
     ],
+    "commands": [
+      {
+        "command": "opal.enableWorkspace",
+        "title": "Opal: Enable for this workspace"
+      },
+      {
+        "command": "opal.disable",
+        "title": "Opal: Disable"
+      },
+      {
+        "command": "opal.menu",
+        "title": "Opal: Menu",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "opal.restart",
+        "title": "Opal: Restart Language Server"
+      },
+      {
+        "command": "opal.showOutput",
+        "title": "Opal: Show Language Server Output"
+      },
+      {
+        "command": "opal.syntaxTree",
+        "title": "Opal: Show Syntax Tree"
+      },
+      {
+        "command": "opal.compileToJs",
+        "title": "Opal: Compile to JavaScript"
+      },
+      {
+        "command": "opal.lintWorkspace",
+        "title": "Opal: Lint Workspace"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "opal.syntaxTree", "when": "editorLangId == ruby" },
+        { "command": "opal.compileToJs", "when": "editorLangId == ruby" }
+      ],
+      "editor/context": [
+        { "command": "opal.syntaxTree", "when": "editorLangId == ruby", "group": "opal@1" },
+        { "command": "opal.compileToJs", "when": "editorLangId == ruby", "group": "opal@2" }
+      ]
+    },
     "configuration": {
-      "title": "Opal Language Server",
+      "title": "Opal",
       "properties": {
-        "opal.languageServer.command": {
+        "opal.server.enabled": {
+          "type": ["boolean", "null"],
+          "default": null,
+          "description": "Start the Opal language server and its diagnostics. Opal answers a different Ruby than CRuby: set this in a workspace that builds with Opal, or leave it disabled elsewhere. The first Ruby file opened offers the choice."
+        },
+        "opal.server.opalHome": {
           "type": "string",
           "default": "",
-          "description": "Absolute path to the opal-language-server executable (exe/lsp, built by `node tasks/lsp.mjs`)."
+          "description": "Optional Opal checkout path: navigation into corelib/stdlib then lands in the checkout instead of copies of the baked sources. Detected automatically when the workspace is an Opal checkout."
         },
-        "opal.languageServer.opalHome": {
-          "type": "string",
-          "default": "",
-          "description": "Optional Opal checkout path: navigation into corelib/stdlib then lands in the checkout instead of dumped copies of the baked sources."
-        },
-        "opal.languageServer.formatter": {
+        "opal.server.formatter": {
           "type": "string",
           "default": "",
           "description": "Optional external formatter command (e.g. \"st --baseline\"); the server pipes the document to it and applies its stdout. Leave empty to advertise no formatter."
         },
-        "opal.languageServer.trace": {
+        "opal.server.trace": {
           "type": "string",
           "enum": ["off", "messages", "verbose"],
           "default": "off",
-          "description": "Log the JSON-RPC traffic in the \"Opal Language Server\" output channel: messages lists the requests, verbose includes the full payloads."
+          "description": "Log the JSON-RPC traffic in the \"Opal\" output channel: messages lists the requests, verbose includes the full payloads."
+        },
+        "opal.node.path": {
+          "type": "string",
+          "default": "",
+          "description": "Node.js executable used for the Opal toolchain. Empty uses the editor's own Node.js, then the node on PATH; the download offer appears when neither serves."
+        },
+        "opal.node.download": {
+          "type": "string",
+          "enum": ["ask", "always", "never"],
+          "default": "ask",
+          "description": "Offer to download an official Node.js build (from nodejs.org, checksum-verified) when building a single-file executable needs one and no SEA-capable Node.js is installed."
+        },
+        "opal.gemPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Gem directories the toolchain searches (GEM_PATH). Empty uses Opal's own gem directory; the Ruby gem directories of the machine are never inherited."
         }
       }
     }

@@ -17,6 +17,7 @@
     "build-ruby": "node tasks/ruby.mjs",
     "build-ruby-exe": "node tasks/ruby_exe.mjs",
     "build-up": "node tasks/up.mjs",
+    "build-vscode": "node tasks/vscode.mjs",
     "build-opal-bundle": "node tasks/opal_bundle.mjs",
     "build-up-exe": "node tasks/up_exe.mjs",
     "codesize": "node tasks/codesize.mjs",

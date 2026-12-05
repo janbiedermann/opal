@@ -1,110 +1,391 @@
-// Minimal VS Code client for the Opal language server (LSP.md §9 P7).
-// The server itself is the whole product; this file only launches it and
-// forwards configuration. VS Code has no built-in hook for external Ruby
-// servers, which is why this extension exists at all.
-//
-// Setup (see examples/vscode/README.md):
-//   node tasks/lsp.mjs            # builds exe/lsp in the checkout
-//   cd examples/vscode && npm install
-// then press F5 in this folder (Run Extension) and open a Ruby file in
-// the Extension Development Host, or package and install the VSIX.
-const vscode = require("vscode");
-const {
-  LanguageClient,
-  TransportKind,
-  Trace,
-} = require("vscode-languageclient/node");
+// The Opal extension: activation gating (the first-run compatibility notice
+// and the recorded choice), the language server over the bundled payload, the
+// status bar, and the restart plumbing. The decisions that can go wrong -
+// which Node.js hosts the toolchain, which environment it gets, and whether
+// the server may run at all - live in ./host.js and ./state.js, away from the
+// vscode API, so they are unit-tested without an editor.
+"use strict";
 
-let client;
+const vscode = require("vscode");
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFile } = require("node:child_process");
+const { LanguageClient, Trace } = require("vscode-languageclient/node");
+const { nodeHost, toolchainEnv } = require("./host.js");
+const {
+  effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, COMPATIBILITY_TEXT, detectOpalHome, statusText, statusTooltip,
+} = require("./state.js");
+const {
+  syntaxTreeDocument, compileToJsDocument, lintCheckArgs, parseLintPayload, lintEntries, lintSummaryText,
+} = require("./features.js");
+
+const ENABLED_KEY = "opal.server.enabled";
+const ASKED_KEY = "opal.firstRunAsked";
+
+let client = null;
+let status = null;
+let output = null;
+let lintCollection = null; // the `Opal: Lint Workspace` findings
+let restarting = null; // the in-flight restart, so settings bursts restart once
+
+function config() {
+  return vscode.workspace.getConfiguration();
+}
+
+function choice() {
+  const enabled = config().inspect(ENABLED_KEY);
+  return effectiveChoice({ user: enabled && enabled.globalValue, workspace: enabled && enabled.workspaceValue });
+}
+
+function serverSettings() {
+  const get = (key) => config().get(key);
+  return {
+    // An explicit opal.server.opalHome wins; otherwise a workspace that *is*
+    // an Opal checkout initializes with it set, so navigation lands in the
+    // checkout and a drifted corelib re-indexes (§5, global_state.mjs).
+    opalHome: get("opal.server.opalHome") ||
+      detectOpalHome((vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath), fs.existsSync),
+    formatter: get("opal.server.formatter") || "",
+    trace: get("opal.server.trace") || "off",
+    nodePath: get("opal.node.path") || "",
+    nodeDownload: get("opal.node.download") || "ask",
+    gemPaths: get("opal.gemPaths") || [],
+  };
+}
+
+function resolveHost(settings) {
+  const host = nodeHost({ setting: settings.nodePath });
+  if (!host || host.kind === "setting-missing") {
+    vscode.window.showErrorMessage(
+      host ? `Opal: opal.node.path points at ${host.command}, which is not an executable.`
+        : "Opal: no Node.js found to run the toolchain (set opal.node.path).",
+      "Open settings",
+    ).then((answer) => {
+      if (answer === "Open settings") {
+        vscode.commands.executeCommand("workbench.action.openSettings", "opal.node.path");
+      }
+    });
+    return null;
+  }
+  return host;
+}
+
+function bundledServer(context) {
+  const bundle = context.asAbsolutePath(path.join("vendor", "opal-lsp.mjs"));
+  if (!fs.existsSync(bundle)) {
+    vscode.window.showWarningMessage(
+      "Opal: the language server payload is missing (vendor/opal-lsp.mjs). In a development checkout, build it with `npm run build-vscode`.",
+    );
+    return null;
+  }
+  return bundle;
+}
+
+function updateSetting(key, value, target) {
+  return config().update(key, value, target);
+}
+
+function refreshStatus(running) {
+  const current = choice();
+  status.text = statusText({ choice: current, running });
+  status.tooltip = statusTooltip(current);
+  status.show();
+}
+
+// Start the language client over the bundled server (vendor/opal-lsp.mjs,
+// assembled by tasks/vscode.mjs). Answers true when it connected.
+async function startServer(context) {
+  const settings = serverSettings();
+  const bundle = bundledServer(context);
+  if (!bundle) return false;
+  const host = resolveHost(settings);
+  if (!host) return false;
+  const env = toolchainEnv(host, { gemPaths: settings.gemPaths, nodeDownload: settings.nodeDownload });
+  const initializationOptions = {
+    opalHome: settings.opalHome || undefined,
+    formatter: settings.formatter || undefined,
+  };
+  client = new LanguageClient("opal", "Opal Language Server",
+    { run: { command: host.command, args: [bundle, "--stdio"], options: { env } }, debug: { command: host.command, args: [bundle, "--stdio"], options: { env } } },
+    {
+      documentSelector: [{ scheme: "file", language: "ruby" }, { scheme: "untitled", language: "ruby" }],
+      synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/*.rb") },
+      initializationOptions,
+      outputChannelName: "Opal",
+    });
+  try {
+    await client.start();
+  } catch (e) {
+    vscode.window.showErrorMessage(`Opal: the language server failed to start: ${e && e.message ? e.message : e}`);
+    client = null;
+    return false;
+  }
+  applyTrace(settings.trace);
+  output = client.outputChannel || output;
+  refreshStatus(true);
+  return true;
+}
+
+function applyTrace(trace) {
+  if (!client) return;
+  const level = trace === "verbose" ? Trace.Verbose : trace === "messages" ? Trace.Messages : Trace.Off;
+  client.setTrace?.(level);
+}
+
+async function stopServer() {
+  if (client) {
+    try {
+      await client.stop(2000);
+    } catch {
+      // a dead server needs no ceremony
+    }
+    client = null;
+  }
+  refreshStatus(false);
+}
+
+async function restartServer(context) {
+  if (restarting) return restarting;
+  restarting = (async () => {
+    await stopServer();
+    if (choice().enabled === true) await startServer(context);
+  })().finally(() => { restarting = null; });
+  return restarting;
+}
+
+// The one non-modal notice (the plan's §8.2 text): buttons record the choice
+// where each says, and the asked flag keeps it to a single appearance.
+function askFirstRun(context) {
+  context.globalState.update(ASKED_KEY, true);
+  return vscode.window
+    .showInformationMessage(
+      "Opal: enable Opal's analysis of Ruby files here?",
+      { detail: COMPATIBILITY_TEXT, modal: false },
+      "Enable everywhere", "Enable here", "Not now",
+    )
+    .then((answer) => {
+      const action = answer === "Enable everywhere" ? NOTICE_ACTIONS.everywhere
+        : answer === "Enable here" ? NOTICE_ACTIONS.here
+          : NOTICE_ACTIONS.notNow;
+      if (action.scope) {
+        updateSetting(ENABLED_KEY, action.value,
+          action.scope === "user" ? vscode.ConfigurationTarget.Global : vscode.ConfigurationTarget.Workspace)
+          .then(() => { if (action.value === true) startServer(context); });
+      } else {
+        refreshStatus(false);
+      }
+    });
+}
+
+function maybeAskFirstRun(context) {
+  if (!shouldAskFirstRun({ choice: choice(), asked: context.globalState.get(ASKED_KEY) })) return;
+  askFirstRun(context);
+}
+
+function showMenu(context) {
+  const current = choice();
+  vscode.window.showQuickPick([
+    { label: "$(check) Enable everywhere", description: "opal.server.enabled = true", id: "everywhere" },
+    { label: "$(check) Enable for this workspace", description: "opal.server.enabled [workspace] = true", id: "here" },
+    { label: "$(diffRemoved) Disable for this workspace", description: "opal.server.enabled [workspace] = false", id: "disable",
+      picked: current.enabled === false && current.scope === "workspace" },
+    { label: "$(debug-restart) Restart the language server", id: "restart", enabled: current.enabled === true },
+    { label: "$(output) Show language server output", id: "output", enabled: current.enabled === true },
+  ], { placeHolder: `Opal: ${current.enabled === true ? "on" : current.enabled === false ? "off" : "no choice recorded yet"}` })
+    .then((item) => {
+      if (!item) return;
+      switch (item.id) {
+        case "everywhere":
+          updateSetting(ENABLED_KEY, true, vscode.ConfigurationTarget.Global).then(() => startServer(context));
+          break;
+        case "here":
+          updateSetting(ENABLED_KEY, true, vscode.ConfigurationTarget.Workspace).then(() => startServer(context));
+          break;
+        case "disable":
+          updateSetting(ENABLED_KEY, false, vscode.ConfigurationTarget.Workspace).then(() => stopServer());
+          break;
+        case "restart": restartServer(context); break;
+        case "output":
+          if (output) output.show();
+          break;
+      }
+    });
+}
+
+// ---- T0 commands (M3): the custom requests and the headless lint gate ----
+
+function messageOf(e) {
+  return e && e.message ? e.message : String(e);
+}
+
+function rubyEditor() {
+  const editor = vscode.window.activeTextEditor;
+  return editor && editor.document.languageId === "ruby" ? editor : null;
+}
+
+function serverNotRunning() {
+  vscode.window.showInformationMessage(
+    "Opal: the language server is not running - record the choice first (`Opal: Enable for this workspace`).",
+  );
+}
+
+function execFileP(command, commandArgs, options) {
+  return new Promise((resolve, reject) => {
+    execFile(command, commandArgs, options, (error, stdout, stderr) => {
+      if (!error) resolve({ stdout, stderr });
+      else {
+        error.stdout = stdout; // a non-zero exit is the gate's answer, not a crash
+        error.stderr = stderr;
+        reject(error);
+      }
+    });
+  });
+}
+
+function toDiagnostic(d) {
+  const diagnostic = new vscode.Diagnostic(
+    new vscode.Range(d.range.start.line, d.range.start.character, d.range.end.line, d.range.end.character),
+    d.message,
+    d.severity - 1, // LSP severities 1..4, VS Code's enum 0..3
+  );
+  if (d.code) diagnostic.code = d.code;
+  if (d.source) diagnostic.source = d.source;
+  return diagnostic;
+}
+
+async function showSyntaxTree() {
+  if (!client) { serverNotRunning(); return; }
+  const editor = rubyEditor();
+  if (!editor) { vscode.window.showInformationMessage("Opal: open a Ruby file to see its syntax tree."); return; }
+  try {
+    const answer = await client.sendRequest("opalLsp/showSyntaxTree", { textDocument: { uri: editor.document.uri.toString() } });
+    const doc = syntaxTreeDocument(answer.ast, answer.errors);
+    const opened = await vscode.workspace.openTextDocument({ language: doc.language, content: doc.content });
+    await vscode.window.showTextDocument(opened, { preview: true });
+  } catch (e) {
+    vscode.window.showErrorMessage(`Opal: the syntax tree request failed: ${messageOf(e)}`);
+  }
+}
+
+async function compileToJs() {
+  if (!client) { serverNotRunning(); return; }
+  const editor = rubyEditor();
+  if (!editor) { vscode.window.showInformationMessage("Opal: open a Ruby file to compile."); return; }
+  try {
+    const answer = compileToJsDocument(await client.sendRequest("opalLsp/compileToJs", { textDocument: { uri: editor.document.uri.toString() } }));
+    if (answer.kind === "error") {
+      vscode.window.showErrorMessage(`Opal: ${answer.message}`);
+      return;
+    }
+    const opened = await vscode.workspace.openTextDocument({ language: answer.language, content: answer.content });
+    await vscode.window.showTextDocument(opened, { preview: true });
+  } catch (e) {
+    vscode.window.showErrorMessage(`Opal: the compile request failed: ${messageOf(e)}`);
+  }
+}
+
+// One gate run over a folder (`--check DIR --json`, S3): the same parse +
+// x-string JavaScript gates the editor shows per file, published to the
+// Problems view. The bundle answers exit 1 when it found errors - that is
+// the payload, not a failure.
+async function lintWorkspace(context) {
+  const folders = vscode.workspace.workspaceFolders || [];
+  if (!folders.length) { vscode.window.showInformationMessage("Opal: open a folder to lint its Ruby files."); return; }
+  let folder = folders[0];
+  if (folders.length > 1) {
+    const picked = await vscode.window.showQuickPick(
+      folders.map((f) => ({ label: f.name, description: f.uri.fsPath, folder: f })),
+      { placeHolder: "Opal: which folder to lint" },
+    );
+    if (!picked) return;
+    folder = picked.folder;
+  }
+  const settings = serverSettings();
+  const bundle = bundledServer(context);
+  if (!bundle) return;
+  const host = resolveHost(settings);
+  if (!host) return;
+  const env = toolchainEnv(host, { gemPaths: settings.gemPaths, nodeDownload: settings.nodeDownload });
+  try {
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Window, title: "Opal: linting workspace" },
+      async () => {
+        let stdout;
+        try {
+          stdout = (await execFileP(host.command, lintCheckArgs(bundle, folder.uri.fsPath), { env, maxBuffer: 64 * 1024 * 1024 })).stdout;
+        } catch (e) {
+          if (!e.stdout) throw e;
+          stdout = e.stdout;
+        }
+        const payload = parseLintPayload(stdout);
+        if (!lintCollection) {
+          lintCollection = vscode.languages.createDiagnosticCollection("opal");
+          context.subscriptions.push(lintCollection);
+        }
+        lintCollection.clear();
+        for (const [uri, diagnostics] of lintEntries(payload, (file) => vscode.Uri.file(file))) {
+          lintCollection.set(uri, diagnostics.map(toDiagnostic));
+        }
+        if (payload.summary.errors) {
+          vscode.window.showWarningMessage(`${lintSummaryText(payload.summary)}`, "Show problems")
+            .then((answer) => { if (answer === "Show problems") vscode.commands.executeCommand("workbench.action.problems.focus"); });
+        } else {
+          vscode.window.showInformationMessage(lintSummaryText(payload.summary));
+        }
+      },
+    );
+  } catch (e) {
+    vscode.window.showErrorMessage(`Opal: the workspace lint failed: ${messageOf(e)}`);
+  }
+}
 
 function activate(context) {
-  const config = vscode.workspace.getConfiguration("opal.languageServer");
-  // OPAL_LSP_COMMAND is the zero-config path: the F5 launch config in this
-  // folder points it at the checkout's exe/lsp.
-  const command = config.get("command") || process.env.OPAL_LSP_COMMAND;
-  if (!command) {
-    const configure = "Configure opal.languageServer.command";
-    vscode.window
-      .showWarningMessage(
-        "The Opal language server needs opal.languageServer.command " +
-          "(the exe/lsp path; build it with `node tasks/lsp.mjs`).",
-        configure
-      )
-      .then((chosen) => {
-        if (chosen === configure) {
-          vscode.commands.executeCommand(
-            "workbench.action.openSettings",
-            "opal.languageServer"
-          );
-        }
-      });
-    return;
-  }
+  status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90);
+  status.command = "opal.menu";
+  context.subscriptions.push(status);
+  refreshStatus(false);
 
-  const initializationOptions = {};
-  const opalHome = config.get("opalHome") || process.env.OPAL_HOME;
-  if (opalHome) {
-    initializationOptions.opalHome = opalHome;
-  }
-  const formatter = config.get("formatter");
-  if (formatter) {
-    initializationOptions.formatter = formatter;
-  }
-  const trace = config.get("trace") || "off";
-
-  const clientOptions = {
-    documentSelector: [{ scheme: "file", language: "ruby" }],
-    initializationOptions,
-    // .rb changes on disk reach the server as didChangeWatchedFiles,
-    // which re-indexes closed files (LSP.md §9 P6).
-    synchronize: {
-      fileEvents: vscode.workspace.createFileSystemWatcher("**/*.rb"),
-    },
-  };
-
-  // One complete Executable ({command, args, transport}), not a
-  // {run, debug} pair: in the run/debug form each side must itself be a
-  // full Executable, and a bare command string there makes the client
-  // reject with "Unsupported server configuration". The client appends
-  // "--stdio" itself for a stdio transport, so args stay empty.
-  const serverOptions = {
-    command,
-    transport: TransportKind.stdio,
-  };
-
-  client = new LanguageClient(
-    "opalLanguageServer",
-    "Opal Language Server",
-    serverOptions,
-    clientOptions
+  context.subscriptions.push(
+    vscode.commands.registerCommand("opal.menu", () => showMenu(context)),
+    vscode.commands.registerCommand("opal.enableWorkspace", () =>
+      updateSetting(ENABLED_KEY, true, vscode.ConfigurationTarget.Workspace).then(() => startServer(context))),
+    vscode.commands.registerCommand("opal.disable", () =>
+      updateSetting(ENABLED_KEY, false, vscode.ConfigurationTarget.Workspace).then(() => stopServer())),
+    vscode.commands.registerCommand("opal.restart", () => restartServer(context)),
+    vscode.commands.registerCommand("opal.showOutput", () => { if (output) output.show(); }),
+    vscode.commands.registerCommand("opal.syntaxTree", showSyntaxTree),
+    vscode.commands.registerCommand("opal.compileToJs", compileToJs),
+    vscode.commands.registerCommand("opal.lintWorkspace", () => lintWorkspace(context)),
   );
-  // start() resolves only after the server's initialize reply, so the
-  // "connected" line is proof the server is up; failures land in the
-  // same output channel. trace=messages/verbose logs the JSON-RPC
-  // traffic client-side (no wire change; see client.js setTrace).
-  client.start().then(
-    () => {
-      client.outputChannel.appendLine(
-        "Connected: " + command + " --stdio (trace: " + trace + ")"
-      );
-      if (trace === "messages" || trace === "verbose") {
-        client.setTrace(trace === "messages" ? Trace.Messages : Trace.Verbose);
-      }
-    },
-    (err) => {
-      client.outputChannel.appendLine(
-        "Failed to start: " + (err && err.message ? err.message : err)
-      );
-      vscode.window.showErrorMessage(
-        'Opal Language Server failed to start; see Output > "Opal Language Server".'
-      );
+
+  // The server never reads workspace/didChangeConfiguration (it is a stdio
+  // server, and the plan keeps it that way), so client-side restart is the
+  // one place settings can apply: restart on the keys the server reads, once
+  // per burst (S4).
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+    const affectsServer = ["opal.server.opalHome", "opal.server.formatter", "opal.server.trace",
+      "opal.node.path", "opal.node.download", "opal.gemPaths"].some((k) => e.affectsConfiguration(k));
+    const before = choice();
+    if (e.affectsConfiguration(ENABLED_KEY)) {
+      const after = choice();
+      if (after.enabled === true && before.enabled !== true) { startServer(context); return; }
+      if (after.enabled !== true && client) { stopServer(); return; }
     }
-  );
-  context.subscriptions.push({ dispose: () => client && client.stop() });
+    if (affectsServer && client) restartServer(context);
+  }));
+
+  context.subscriptions.push(vscode.workspace.onDidOpenTextDocument((doc) => {
+    if (doc.languageId === "ruby") maybeAskFirstRun(context);
+  }));
+
+  refreshStatus(false);
+  if (choice().enabled === true) return startServer(context);
+  if (vscode.window.visibleTextEditors.some((editor) => editor.document.languageId === "ruby")) maybeAskFirstRun(context);
+  return undefined;
 }
 
 function deactivate() {
-  return client ? client.stop() : undefined;
+  return stopServer();
 }
 
 module.exports = { activate, deactivate };
