@@ -43,8 +43,9 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
 - `examples/` shows sample applications.
 - `vscode/` is the VS Code extension (plain JS): `client/` (activation and
   host selection in `extension.js`, the pure decisions in `host.js`/
-  `state.js`/`features.js`/`toolchain.js` - the vscode API stays out of those
-  so `node --test` pins them), `test/` (`node --test`, the `vscode` suite;
+  `state.js`/`features.js`/`toolchain.js`/`executables.js` - the vscode API
+  stays out of those so `node --test` pins them), `test/` (`node --test`, the
+  `vscode` suite;
   `toolchain.test.mjs` and `e2e.test.mjs` drive the *vendored* payload for
   the Lint/Run/Compile contracts and skip when `vendor/` is not assembled),
   `vendor/` (gitignored: `tasks/vscode.mjs` copies the built `exe/lsp`,
@@ -59,7 +60,14 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (`opalLsp/showSyntaxTree`, `opalLsp/compileToJs`), `exe/lsp
   --check DIR --json`, and the `runArgv`/`compileArgv` mapping of the
   `opal.compiler.*`/`opal.compile.*` settings; `opal.server.enabled` gates
-  the server (§8.2 of "VS CODE.md").
+  the server (§8.2 of "VS CODE.md"). For `Opal: Build Executable` the
+  *extension* resolves the SEA-capable Node (client/executables.js, same
+  order and cache layout as cli/node_download.mjs - pinned by a parity test
+  that imports it): the CLI never prompts a non-TTY and its re-run path
+  skips a `.mjs` entry, which the vendored opal-build.mjs always is; the
+  build terminal's shell is the found node, `--compile-to-exe node` writes
+  the executable at `-o`, and the download lands in the CLI's own
+  `~/.cache/opal-node` entry.
 - `docs/` provides documentation for contributors and users.
 - `tasks/` holds the development scripts (`tasks/*.mjs`, run with `node`).
 
