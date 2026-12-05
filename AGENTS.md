@@ -41,6 +41,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
 - `spec/` and `test/` host the test suites: `spec/lib/{parser,compiler,drill,gems,ruby,irb,lsp,up}`
   (`node --test`), `spec/opal` and `spec/ruby` (MSpec), `test/` (Minitest).
 - `examples/` shows sample applications.
+- `vscode/` is the VS Code extension (plain JS): `client/` (activation and
+  host selection in `extension.js`, the pure decisions in `host.js`/
+  `state.js`/`features.js` - the vscode API stays out of those three so
+  `node --test` pins them), `test/` (`node --test`, the `vscode` suite;
+  `toolchain.test.mjs` spawns the *vendored* payload for the Lint Workspace
+  contract and skips when `vendor/` is not assembled), `vendor/`
+  (gitignored: `tasks/vscode.mjs` copies the built `exe/lsp`,
+  `exe/drill`, `exe/opal-bundle` bundles in as `opal-lsp.mjs`/`opal-run.mjs`/
+  `opal-build.mjs`) and the `.vsix` (also gitignored) - `npm run build-vscode`
+  (add `-- --assemble-only` to skip vsce packaging; run `npm run build` first).
+  The T0 commands ride the server's custom requests
+  (`opalLsp/showSyntaxTree`, `opalLsp/compileToJs`) and `exe/lsp
+  --check DIR --json`; `opal.server.enabled` gates the server (§8.2 of
+  "VS CODE.md").
 - `docs/` provides documentation for contributors and users.
 - `tasks/` holds the development scripts (`tasks/*.mjs`, run with `node`).
 
@@ -99,8 +113,9 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   the utf-16 positionEncoding is arithmetic, no conversion. Tests are the
   async stdio harness in `spec/lib/lsp/lsp_cli.test.mjs` (spawnSync
   would block the loop piping the frames); `LSP_EXE=<entry>` points that
-  45-case parity suite at another server entry (the black-box scoreboard of
-  the port), `--check DIR` runs the parse gate headless.
+  parity suite at another server entry (the black-box scoreboard of
+  the port), `--check DIR [--json]` runs the parse gate headless - the
+  JSON form is the editor contract (`vscode/`'s Lint Workspace).
   js_linker traps that cost a debugging cycle: a `node:` builtin must be
   imported by name (a default import resolves to the missing `.default` of
   the CJS exports -> undefined), the entry .mjs must carry no shebang (it
@@ -1691,13 +1706,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `receiver.equal?` compares *boxed* String literals, which the old alias
   answered true by value - the identity model gap again. Filter it, do not
   fix it through equal?.
-- The `exe/drill` bundle embeds the *Ruby sources* of opal/ and stdlib/ as
-  `globalThis.OPAL_DRILL_SOURCES`, a gzip->base64 JSON map keyed by
-  `opal/corelib/...` paths. If a bisect or checkout accident reverts an
-  uncommitted file, a drill exe built *after* the edits restores it exactly:
-  match the constant in the exe, `zlib.gunzipSync`, `JSON.parse`, write the
-  entries back. (Plain `git checkout HEAD -- <file>` destroys uncommitted
-  work with no git object to recover from - back files up under tmp/ first.)
+- The payload-carrying bundles (`exe/drill`, `exe/opal-bundle`) embed the
+  *Ruby sources* under `globalThis.OPAL_PAYLOAD_SOURCES` (renamed from
+  `OPAL_DRILL_SOURCES`; the reader still honors the old name), a gzip->base64
+  JSON map keyed by `opal/corelib/...` paths. If a bisect or checkout accident
+  reverts an uncommitted file, a bundle exe built *after* the edits restores it
+  exactly: match the constant in the exe, `zlib.gunzipSync`, `JSON.parse`,
+  write the entries back. (Plain `git checkout HEAD -- <file>` destroys
+  uncommitted work with no git object to recover from - back files up under
+  tmp/ first.)
 - Hash#inspect's CRuby 3.4+ form is `{k => v}` (spaces around the
   arrow); `stdlib/pp.rb`'s pp_hash carries the arrow too and ruby/spec's
   "PP.pp correctly prints a Hash" builds its expectation from
@@ -2020,7 +2037,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   so a feature that no gem owns must raise LoadError, not the ENOENT
   `Opal.platform.load_file` raises (Opal compiles `require` to the runtime, so
   upstream's `core_ext/kernel_require.rb` hook has no Ruby-level hook point).
-- The `exe/ruby`, `exe/gem`, `exe/bundler`, `exe/drill`, `exe/irb`, `exe/lsp`
+- The `exe/ruby`, `exe/gem`, `exe/bundler`, `exe/drill`, `exe/irb`, `exe/lsp`,
+  `exe/opal-bundle`
   and `exe/up` bundles are generated
   build outputs: gitignored, never committed, produced by `npm run build`
   (which `npm run setup` runs). The `.exe` files were already gitignored.
@@ -2053,19 +2071,60 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `ensureDrill()`/`ensureRubyExe()` keep both exes fresh) and working-tree
   probes. Its bundle boots like exe/ruby's but also embeds the *Ruby sources*
   of opal/ and stdlib/ (gzip -> base64 constants), unpacked once into
-  `~/.cache/opal-drill/sources-<key>` - sources, not precompiled JS, so the
-  Builder keeps its build-time autoload/ERB handling. A tree beside the exe
-  wins over the payload (disk-first): `drill/paths.mjs`'s `drillHome()` walks
-  up <=4 directories from `process.execPath` then `argv[1]` (in a SEA argv[1]
-  is the first program arg), so an in-checkout exe/drill compiles live edits;
-  away from a checkout it unpacks the payload (lib/ is not embedded: a
-  relocated drill cannot `require 'opal-parser'`). Spec files that need it
+  `~/.cache/opal-payload/sources-<key>` (the payload machinery is shared:
+  `lib/opal/compiler/paths.mjs` finds the tree and unpacks the payload,
+  `drill/paths.mjs` is drill's view of it, tasks/bundle/payload.mjs collects
+  it) - sources, not precompiled JS, so the Builder keeps its build-time
+  autoload/ERB handling. A tree beside the exe wins over the payload
+  (disk-first): `paths.mjs`'s `treeHome()` walks up <=4 directories from
+  `process.execPath` then `argv[1]` (in a SEA argv[1] is the first program
+  arg), so an in-checkout exe/drill compiles live edits; away from a checkout
+  it unpacks the payload (drill's payload carries no lib/: a relocated drill
+  builds programs, not toolchains - `exe/opal-bundle` is the payload that
+  does, see below). Spec files that need it
   rebuild a private copy with `OUT=tmp/...` (the task joins OUT to ROOT):
   parallel `node --test` files must not truncate one tracked exe. Its
   FileCache entries carry the bundle's baked `OPAL_COMPILER_KEY` digest, so
   they can't go stale the way the toolchain's `~/.cache/opal-js` can. mspec's
   `ruby_exe` helper spawns `RUBY_EXE` - stdlib/rbconfig.rb names `exe/ruby`
   for its probe programs (exe/opal ran them before the split).
+- `exe/opal-bundle` (`npm run build-opal-bundle`, `tasks/opal_bundle.mjs` +
+  `tasks/opal_bundle/bundle.mjs`, entry `lib/opal/compiler/cli/exe.mjs`) is
+  the *compile* command as one relocatable Node.js program: no checkout and no
+  Node.js install assumed (it is what a packaged tool, e.g. the VS Code
+  extension, ships). It boots the CLI with `OPAL_PROGRAM="opal"`, stamps
+  `OPAL_COMPILER_KEY` and carries a payload: `opal/`, `stdlib/`, `lib/`
+  (excluding `lib/opal/language-server/`) plus `lib/opal/dependencies/
+  node_modules` (terser/acorn/@jridgewell, `.json` included) - so a relocated
+  copy compiles, `--minify`, renders `.rb.erb`/`.js.erb` (the erb worker
+  source rides as `OPAL_ERB_WORKER` and runs through `new Worker(src,
+  {eval: true})` when erb_worker.mjs is not on disk) and `require
+  "opal-builder"` inside a compiled program. `exe/opal-bundle.exe` SEA output
+  is never packaged. No bundle may name the build machine: the Builder takes
+  `jsBundleUrl: true` (set by every exe-bundle task) and js_linker replaces
+  every linked `import.meta.url` with one `__bundleUrl` temp derived at run
+  time from `process.argv[1] || process.execPath` - `grep -o <checkout path>
+  exe/* | wc -l` must answer 0 (the compiler spec `opal_bundle.test.mjs`
+  pins it, and runs the bundle from a temporary vendor/ directory).
+- `--compile-to-exe node` (and the `*_exe` tasks) need a Node.js carrying the
+  SEA fuse, and 26+ for the one-step `--build-sea`; distribution Node.js
+  builds often lack the fuse. Instead of only answering exit 69, the CLI and
+  tasks/sea_exe.mjs resolve one through `lib/opal/compiler/cli/
+  node_download.mjs`: `OPAL_SEA_NODE`, nvm's installs, a previous download, or
+  an offered official download (nodejs.org, verified against the published
+  SHASUMS256.txt, unpacked atomically into `~/.cache/opal-
+  node/<version>-<platform-arch>` - win32's dist name is "win", not
+  process.platform). `OPAL_NODE_DOWNLOAD=ask|always|never`, default "ask":
+  prompt on a terminal, refuse (exit 69 kept) where nobody can answer - CI
+  stays deterministic. Trap: the blob and the embedded binary must come from
+  ONE Node.js, so the CLI does not graft a found binary onto the running
+  process (a V8-22 snapshot in a V8-26 binary) - it re-runs the whole CLI
+  under the found node (`OPAL_SEA_NODE_RERUN=1` guards the loop) and only
+  when the run is a standalone program: argv[1] ending in `.mjs` means an
+  imported CLI (the spec harness, a library) with no command line to replay,
+  which keeps the exit-69 answer. The download is a synchronous child-Node
+  fetch - a sleep-loop around an async fetch never completes, Atomics.wait
+  blocks the very event loop the sockets need.
 - A bundle that links `lib/opal/compiler/cli/exe_compiler.mjs` must not carry
   the string `NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2` literally in its
   source: `node --build-sea` scans the payload for that sentinel and refuses
