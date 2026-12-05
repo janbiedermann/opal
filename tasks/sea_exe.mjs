@@ -1,34 +1,22 @@
 #!/usr/bin/env node
 // The half the single-file executable tasks share (tasks/ruby_exe.mjs and
-// tasks/gem_exe.mjs): Node's --build-sea needs a Node.js built with the SEA
-// fuse, and many distributions build Node.js without one, so the task re-runs
-// itself under the nvm Node.js 26 (an official build that has the fuse), whose
-// own binary is the one the executable then embeds.
+// the other *_exe tasks): Node's --build-sea needs a Node.js built with the
+// SEA fuse, and many distributions build Node.js without one, so the task
+// re-runs itself under a SEA-capable Node.js (an official build that has the
+// fuse), whose own binary is the one the executable then embeds. Finding that
+// Node.js - OPAL_SEA_NODE, nvm, a previous download, or an offered official
+// download - is the compiler-side machinery in lib/opal/compiler/cli/
+// node_download.mjs, shared with `opal --compile-to-exe node`.
 import { spawnSync } from "node:child_process";
-import { readdirSync, writeFileSync, existsSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./testing/common.mjs";
 import { compileExe, seaUnsupported } from "../lib/opal/compiler/cli/exe_compiler.mjs";
-
-// The nvm Node.js 26: `nvm which 26` through nvm.sh, else its versions
-// directory (nvm is a shell function, not a program).
-function findNvmNode26() {
-  const nvmDir = process.env.NVM_DIR || join(process.env.HOME, ".nvm");
-  const which = spawnSync("bash", ["-c", `source '${join(nvmDir, "nvm.sh")}' >/dev/null 2>&1 && nvm which 26`], { encoding: "utf8" });
-  if (which.status === 0 && which.stdout.trim()) return which.stdout.trim();
-  const dir = join(nvmDir, "versions", "node");
-  if (!existsSync(dir)) return null;
-  const v26 = readdirSync(dir).filter((v) => /^v26\./.test(v)).sort().reverse();
-  for (const v of v26) {
-    const node = join(dir, v, "bin", "node");
-    if (existsSync(node)) return node;
-  }
-  return null;
-}
+import { seaNode } from "../lib/opal/compiler/cli/node_download.mjs";
 
 // Answers the exit status. BUNDLE answers the program's JavaScript; TASK is
-// the module to re-run under the other Node.js, ENV_FLAG the variable telling
-// it that it already runs under the SEA-capable one, and OUT the path of the
+// the module to re-run under the SEA-capable Node.js, ENV_FLAG the variable
+// telling it that it already runs under one, and OUT the path of the
 // executable, relative to the repository (OUT of its own environment wins).
 export async function buildSeaExecutable({ bundle, task, envFlag, out: defaultOut }) {
   const out = join(ROOT, process.env.OUT || defaultOut);
@@ -45,11 +33,18 @@ export async function buildSeaExecutable({ bundle, task, envFlag, out: defaultOu
     return compileExe("node", out, (s) => process.stdout.write(s));
   }
 
-  const node = findNvmNode26();
+  // The bundle is written by *this* process; the re-run rebuilds it under
+  // the other Node.js (the blob and the embedded binary must match, so the
+  // compile itself cannot be split across the two).
+  const node = await seaNode();
   if (!node) {
-    process.stderr.write("opal: no nvm Node.js 26 found; install one with `nvm install 26`\n");
+    process.stderr.write("opal: no Node.js with the single-executable-application fuse was found\n");
     return 69;
   }
-  const run = spawnSync(node, [task], { stdio: "inherit", env: { ...process.env, [envFlag]: node } });
+  if (node === process.execPath) {
+    writeFileSync(out, await bundle());
+    return compileExe("node", out, (s) => process.stdout.write(s));
+  }
+  const run = spawnSync(node, [task], { stdio: "inherit", env: { ...process.env, [envFlag]: "1" } });
   return run.status === null ? 1 : run.status;
 }
