@@ -291,6 +291,40 @@ describe("the opal-language-server command", () => {
     }
   });
 
+  test("--check --json answers the machine form editors consume (S3)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "opal-lsp-jsoncheck-"));
+    try {
+      writeFileSync(join(dir, "bad.rb"), "def foo(\nputs 1\n");
+      writeFileSync(join(dir, "clean.rb"), "# backtick_javascript: true\nputs %x{ foo(bar }\n");
+      writeFileSync(join(dir, "good.rb"), "puts 1\n");
+      const run = spawnSync(process.execPath, [LSP, "--check", dir, "--json"], { encoding: "utf8" });
+      assert.equal(run.status, 1);
+      const payload = JSON.parse(run.stdout); // stdout is exactly one JSON document
+      assert.deepEqual(payload.summary, { files: 3, errors: 4, warnings: 1 });
+      const byPath = new Map(payload.files.map((f) => [f.path, f.diagnostics]));
+      assert.deepEqual([...byPath.keys()].sort(), [join(dir, "bad.rb"), join(dir, "clean.rb"), join(dir, "good.rb")]);
+      assert.deepEqual(byPath.get(join(dir, "good.rb")), []); // scanned, nothing found
+      const bad = byPath.get(join(dir, "bad.rb"));
+      assert.equal(bad.length, 4);
+      // LSP shapes, not the human 1-based text: 0-based positions, numeric
+      // severity, source, code.
+      const byCode = new Map(bad.map((d) => [d.code, d]));
+      assert.equal(byCode.get("void_statement").severity, 2);
+      for (const code of ["def_term", "def_params_term_paren", "unexpected_token_close_context"]) {
+        assert.equal(byCode.get(code).severity, 1);
+      }
+      for (const d of bad) assert.equal(d.source, "opal");
+      assert.deepEqual([byCode.get("def_term").range.start.line, byCode.get("def_term").range.start.character], [0, 0]);
+      assert.deepEqual([byCode.get("def_params_term_paren").range.start.line,
+        byCode.get("def_params_term_paren").range.start.character], [1, 5]);
+      const xstring = byPath.get(join(dir, "clean.rb"));
+      assert.deepEqual(xstring.map((d) => d.code), ["xstring-syntax"]);
+      assert.deepEqual([xstring[0].range.start.line, xstring[0].range.start.character], [1, 16]); // 0-based where the human line says 2:17
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // ---- P2: AST features ----
 
   const TREE_SRC = [
