@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const { runArgv, compileArgv, sexpArgv } = require("../client/toolchain.js");
+const { resolveSeaNode, buildExeArgv, exeOutputPath } = require("../client/executables.js");
 const { toolchainEnv } = require("../client/host.js");
 
 const HERE = import.meta.dirname;
@@ -23,9 +24,9 @@ const skip = existsSync(RUN) && existsSync(BUILD) ? false : "vendor payload miss
 // The same env policy the terminals get (S12), over this process.
 const env = toolchainEnv({ kind: "path", command: process.execPath, env: {} }, { base: process.env });
 
-function spawnP(argv) {
+function spawnP(argv, command = process.execPath) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, argv, { env });
+    const child = spawn(command, argv, { env });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (c) => { stdout += c; });
@@ -108,4 +109,29 @@ test("the s-expression view answers the compiler tree", { skip }, async () => {
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /\(program/);
   assert.match(run.stdout, /\(call\s+name: "puts"/);
+});
+
+// The M5 exit gate - build a standalone executable end-to-end through the
+// vendored bundle and run it. This needs a SEA-capable Node.js (an nvm
+// install, OPAL_SEA_NODE, or a previous download): where none is found the
+// leg skips, because fetching one inside a suite is not the point - the
+// download itself is pinned offline in executables.test.mjs.
+const sea = resolveSeaNode({ env: process.env });
+const exeSkip = skip || (!sea.node && "no SEA-capable Node.js found (nvm install or OPAL_SEA_NODE)");
+
+test("Build Executable produces a standalone program", { skip: exeSkip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opal-vscode-exe-"));
+  try {
+    const out = exeOutputPath(FIXTURE, { dir });
+    // the build must run on the SEA-capable node: --build-sea copies *that*
+    // binary into the executable
+    const build = await spawnP(buildExeArgv({ bundle: BUILD, file: FIXTURE, out, settings: OFF }), sea.node);
+    assert.equal(build.code, 0, build.stderr.slice(-4000));
+    assert.ok(existsSync(out), "the executable lands at the requested path");
+    const run = await spawnP([], out); // the exe needs no node beside it
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, /It works! Very cool app!/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

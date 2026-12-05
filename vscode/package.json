@@ -110,6 +110,10 @@
       {
         "command": "opal.showSexp",
         "title": "Opal: Show Compiler S-Expression"
+      },
+      {
+        "command": "opal.buildExe",
+        "title": "Opal: Build Executable"
       }
     ],
     "menus": {
@@ -123,13 +127,15 @@
         { "command": "opal.compileFile", "when": "editorLangId == ruby" },
         { "command": "opal.compileApp", "when": "editorLangId == ruby" },
         { "command": "opal.watchFile", "when": "editorLangId == ruby" },
-        { "command": "opal.showSexp", "when": "editorLangId == ruby" }
+        { "command": "opal.showSexp", "when": "editorLangId == ruby" },
+        { "command": "opal.buildExe", "when": "editorLangId == ruby" }
       ],
       "editor/context": [
         { "command": "opal.syntaxTree", "when": "editorLangId == ruby", "group": "opal@1" },
         { "command": "opal.compileToJs", "when": "editorLangId == ruby", "group": "opal@2" },
         { "command": "opal.runFile", "when": "editorLangId == ruby", "group": "opal@3" },
-        { "command": "opal.runSelection", "when": "editorLangId == ruby && editorHasSelection", "group": "opal@4" }
+        { "command": "opal.runSelection", "when": "editorLangId == ruby && editorHasSelection", "group": "opal@4" },
+        { "command": "opal.buildExe", "when": "editorLangId == ruby", "group": "opal@5" }
       ]
     },
     "configuration": {
@@ -166,6 +172,11 @@
           "enum": ["ask", "always", "never"],
           "default": "ask",
           "description": "Offer to download an official Node.js build (from nodejs.org, checksum-verified) when building a single-file executable needs one and no SEA-capable Node.js is installed."
+        },
+        "opal.node.seaPath": {
+          "type": "string",
+          "default": "",
+          "description": "Node.js binary to build single-file executables with (Opal: Build Executable). Empty searches the editor's Node, OPAL_SEA_NODE, the nvm installs and the download cache."
         },
         "opal.gemPaths": {
           "type": "array",

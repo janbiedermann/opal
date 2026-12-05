@@ -44,7 +44,10 @@ same parse + x-string JavaScript gate the editor uses over a whole folder and
 fills the Problems view. `Opal: Run File`, `Run Selection`, `Run Again`, `Run
 in Chrome`, `Run in Firefox`, `Compile File`, `Compile App`, `Watch File` and
 `Show Compiler S-Expression` drive the bundled toolchain in editor terminals
-with the right environment and `$0`. `Opal: Enable for this workspace`,
+with the right environment and `$0`; `Opal: Build Executable` turns the
+active file into a standalone program (finding or downloading a suitable
+Node.js first, as in "How it runs") and offers to run it when the build
+terminal closes. `Opal: Enable for this workspace`,
 `Opal: Disable`, `Opal: Restart Language Server` and `Opal: Menu` (the
 status-bar item) manage the choice.
 
@@ -58,6 +61,7 @@ status-bar item) manage the choice.
 | `opal.server.trace` | `off` / `messages` / `verbose` JSON-RPC logging in the Opal output channel |
 | `opal.node.path` | the Node.js that runs the toolchain |
 | `opal.node.download` | `ask` / `always` / `never` for the official-Node offer |
+| `opal.node.seaPath` | the Node.js used to build single-file executables (empty searches the host, nvm and the download cache) |
 | `opal.gemPaths` | gem directories searched (`GEM_PATH`) |
 | `opal.compiler.*` | run/compile options: `arityCheck`, `await`, `sourceLocation`, `dynamicRequire`, `missingRequire`, `gems` |
 | `opal.compile.*` | output shaping: `minify`, `mangle`, `dce`, `esm`, `library`, `noOpal`, `outputDirectory` (Compile App) |

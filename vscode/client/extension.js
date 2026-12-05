@@ -21,6 +21,9 @@ const {
 const {
   runArgv, compileArgv, sexpArgv, compiledPath, browserFound, BROWSER_ENV,
 } = require("./toolchain.js");
+const {
+  resolveSeaNode, downloadPlan, downloadSeaNode, exeOutputPath, buildExeArgv, DIST_URL, SEA_NODE_MAJOR,
+} = require("./executables.js");
 
 const ENABLED_KEY = "opal.server.enabled";
 const ASKED_KEY = "opal.firstRunAsked";
@@ -55,6 +58,7 @@ function serverSettings() {
     trace: get("opal.server.trace") || "off",
     nodePath: get("opal.node.path") || "",
     nodeDownload: get("opal.node.download") || "ask",
+    seaPath: get("opal.node.seaPath") || "",
     gemPaths: get("opal.gemPaths") || [],
   };
 }
@@ -477,9 +481,7 @@ function compileApp() {
   if (!bundle) return;
   const settings = toolchainSettings();
   const file = doc.uri.fsPath;
-  const root = path.isAbsolute(settings.outputDirectory)
-    ? settings.outputDirectory
-    : path.join(workspaceCwd(file), settings.outputDirectory);
+  const root = outputRoot(file, settings);
   fs.mkdirSync(root, { recursive: true }); // the CLI opens the output path as given
   lastRun = spawnToolTerminal(`Opal: compile app ${path.basename(file)}`,
     compileArgv({
@@ -527,6 +529,122 @@ async function showSexp() {
   }
 }
 
+// ---- T2 commands (M5): building standalone executables ----
+
+// The Compile App / Build Executable output root: opal.compile.outputDirectory,
+// relative to the workspace folder or absolute.
+function outputRoot(file, settings) {
+  return path.isAbsolute(settings.outputDirectory)
+    ? settings.outputDirectory
+    : path.join(workspaceCwd(file), settings.outputDirectory);
+}
+
+// The Node.js to build with, in executables.js's order (setting, env, host,
+// nvm, download cache). Nothing capable and the policy allows it: offer the
+// official download - version, size and destination named *before* anything
+// is fetched, the consent S12 set for the CLI and this the editor's shape
+// (the CLI never prompts a non-TTY, and its re-run path skips .mjs entries).
+async function seaNodeForBuild(settings) {
+  const host = resolveHost(settings);
+  if (!host) return null;
+  const found = resolveSeaNode({
+    seaPath: settings.seaPath,
+    execPath: host.command,
+    // (only the editor's own binary has its version already known here; any
+    // other candidate is probed with --version by the resolver)
+    ...(host.command === process.execPath ? { execPathVersion: process.versions.node } : {}),
+  });
+  if (found.node) return found;
+  const tried = found.searched.join("; ");
+  if (settings.nodeDownload === "never") {
+    vscode.window.showWarningMessage(
+      `Opal: no Node.js that can build a single-file executable was found (${tried}). Set opal.node.seaPath to one, or allow the download with opal.node.download.`,
+    );
+    return null;
+  }
+  let plan;
+  try {
+    const res = await fetch(`${DIST_URL}/index.json`);
+    if (!res.ok) throw new Error(`${DIST_URL}/index.json answered ${res.status}`);
+    plan = downloadPlan(await res.json());
+  } catch (e) {
+    vscode.window.showWarningMessage(`Opal: ${messageOf(e)}; no Node.js ${SEA_NODE_MAJOR} release could be found to download.`);
+    return null;
+  }
+  if (!plan) {
+    vscode.window.showWarningMessage(`Opal: no Node.js ${SEA_NODE_MAJOR} release at ${DIST_URL} to download.`);
+    return null;
+  }
+  if (settings.nodeDownload === "ask") {
+    const answer = await vscode.window.showInformationMessage(
+      `Opal: building the executable needs a Node.js with the single-executable-application fuse (tried: ${tried}). ` +
+      `Download the official Node.js ${plan.version} (about 50 MB, ${plan.url}, verified against SHASUMS256.txt) into ${plan.cacheDir}?`,
+      { modal: false }, "Download", "Cancel",
+    );
+    if (answer !== "Download") return null;
+  }
+  try {
+    const node = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Opal: downloading Node.js ${plan.version}`, cancellable: false },
+      (progress) => downloadSeaNode(plan, {
+        onProgress: (p) => { if (p.stage === "downloaded") progress.report({ message: `${Math.round(p.bytes / 1048576)} MB, verifying` }); },
+      }),
+    );
+    if (!node) throw new Error("the download produced no usable node");
+    return { node, version: plan.version, source: "downloaded" };
+  } catch (e) {
+    vscode.window.showErrorMessage(`Opal: the Node.js download failed: ${messageOf(e)}`);
+    return null;
+  }
+}
+
+function offerToRunExecutable(out, settings) {
+  vscode.window.showInformationMessage(`Opal: executable built at ${out}`, "Run").then((answer) => {
+    if (answer !== "Run") return;
+    const terminal = vscode.window.createTerminal({
+      name: `Opal: ${path.basename(out)}`, shell: out, shellArgs: settings.runArguments,
+    });
+    terminal.show(true);
+  });
+}
+
+// `Opal: Build Executable`: the build runs in a terminal whose *shell* is the
+// resolved SEA-capable Node, so the CLI's own fuse gate passes immediately
+// and nothing resolves twice; OPAL_NODE_DOWNLOAD=never keeps the CLI from
+// offering a download of its own behind the editor's back. On a clean exit
+// the finished executable is offered for a run.
+async function buildExe() {
+  const doc = activeRubyDocument();
+  if (!doc) return;
+  const bundle = bundledTool(extensionContext, "opal-build.mjs");
+  if (!bundle) return;
+  const settings = { ...toolchainSettings(), ...serverSettings() };
+  const file = doc.uri.fsPath;
+  const sea = await seaNodeForBuild(settings);
+  if (!sea) return;
+  const root = outputRoot(file, settings);
+  fs.mkdirSync(root, { recursive: true }); // the CLI opens the output path as given
+  const out = exeOutputPath(file, { dir: root });
+  const argv = buildExeArgv({ bundle, file, out, args: settings.runArguments, settings });
+  const terminal = vscode.window.createTerminal({
+    name: `Opal: build exe ${path.basename(file)}`,
+    shell: sea.node,
+    shellArgs: argv,
+    cwd: workspaceCwd(file),
+    env: {
+      ...toolchainEnvFor({ ...settings, nodeDownload: "never" }, { kind: "setting", command: sea.node }),
+      OPAL_SEA_NODE: sea.node,
+    },
+  });
+  const watchClose = vscode.window.onDidCloseTerminal((t) => {
+    if (t !== terminal) return;
+    watchClose.dispose();
+    if (t.exitStatus === 0 && fs.existsSync(out)) offerToRunExecutable(out, settings);
+    else if (t.exitStatus !== 0) vscode.window.showWarningMessage(`Opal: the executable build exited with ${t.exitStatus}; see the terminal.`);
+  });
+  terminal.show(true);
+}
+
 function activate(context) {
   extensionContext = context;
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90);
@@ -554,6 +672,7 @@ function activate(context) {
     vscode.commands.registerCommand("opal.compileApp", compileApp),
     vscode.commands.registerCommand("opal.watchFile", watchFile),
     vscode.commands.registerCommand("opal.showSexp", showSexp),
+    vscode.commands.registerCommand("opal.buildExe", buildExe),
   );
 
   // The server never reads workspace/didChangeConfiguration (it is a stdio
