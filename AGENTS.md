@@ -140,6 +140,47 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   single-walk API gate the gates+publish add ~1.5x over parse (~40ms per
   keystroke at 640KB; the live re-index runs once per typing burst at the
   next index-reading request, not per key; 9-17x/~0.5s was the Ruby server).
+  didChange fixtures use the LSP field name `text`, not `newText`:
+  `Document#pushEdits` reads `change.text`, so a change built with `newText`
+  silently *deletes* the range (a gate-answers-nothing assertion then passes
+  because the file stopped parsing and the parse gate owns it).
+- The x-string JavaScript gate (`lib/opal/language-server/features/
+  xstring_lint.mjs`, plan of record in ACORN.md): every `%x{}` body of a
+  `# backtick_javascript: true` file is parsed as JavaScript, so broken JS
+  in an x-string answers a diagnostic at its Ruby position on the keystroke
+  path, on save/pull, and headlessly through `exe/lsp --check` (the
+  source-level sibling of the eslint-over-compiled-corelib lint). Parser is
+  **acorn**, imported by *path* (`../../../../node_modules/acorn/dist/
+  acorn.mjs` - js_linker resolves relative paths only; no new build
+  dependency, the lsp task already needs node_modules for terser). Never
+  vendor it under `stdlib/dependencies/` - that tree is embedded into the
+  drill/ruby/gem payloads; acorn belongs to the lsp graph alone. Not terser:
+  its parser is an old acorn fork that *accepts invalid regex literals*
+  (`/x(/`, `/x/q`) and is 3-4x slower per body, and terser is a build tool
+  only, never in exe/lsp at run time. Each body is parsed in BOTH shapes (a
+  statement list, and one expression) inside an **async** function wrapper
+  with `allowReturnOutsideFunction: true`, and only a body failing both is
+  flagged: the compiler's position decision (`returning` / `isRecv` /
+  `JS_STATEMENT_HEAD` in nodes/x_string.mjs) is not recoverable from the
+  Prism tree - `Binding.new %x{ function(js){…} }` (opal/corelib/binding.rb)
+  is an *argument*, not a tail - and the async wrapper is what makes the
+  `# await:` bodies' bare `await` legal. Mask interpolations with
+  same-length `_` runs (whitespace strands `#{x} + 1`) and assemble the body
+  by `slice`: `charCodeAt` re-encodes corelib's Japanese comments as decimal
+  digits, which next to a mask reads to acorn as "Numeric separator must be
+  exactly one underscore" - ~100 files of false positives until pinned.
+  Files without the magic comment stay silent (their backticks are shell
+  commands at run time; `stdlib/irb/command/irb_info.rb`'s `chcp` pins that
+  side). Cost is all acorn: `opal/corelib/string.rb`'s 230 bodies walk and
+  extract in 0.27 ms and parse in 11.4 ms, so verdicts are memoized per
+  Document keyed on the **body text** (a ParseResult-keyed memo saves
+  nothing - every keystroke makes a new parse result): keystroke there
+  6.7 ms without the gate, 14.1 ms cold, 7.4 ms memorized. Only a
+  heavy-corpus leg sees it (`tmp/lspbench/xcorpus`):
+  `benchmark/parser/corpus` carries no backtick file, so before/after there
+  is noise. `exe/lsp` grows +124 kB. Zero diagnostics over the repository's
+  own 4245 bodies is the corpus gate in `spec/lib/lsp/xstring_lint.test.mjs`
+  - the net for any shape change.
 - More x-string traps, each costing a debugging cycle: a **multiline**
   backtick body splices as a *statement* (in a method tail or assignment
   the value is silently dropped — `digest` returned undefined this way);

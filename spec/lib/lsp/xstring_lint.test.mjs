@@ -161,6 +161,15 @@ describe("broken JavaScript is reported once per body, at its position", () => {
     assert.match(flag.message, /Invalid regular expression flag/);
   });
 
+  test("acorn's own wrapper coordinates never reach the message", () => {
+    // acorn ends its message with `(line:col)` in the synthetic wrapper's
+    // frame; the diagnostic's range is the position, so that suffix would
+    // only read as a number matching nothing on screen.
+    const d = first(JS + "def m\n  %x{ var a = ( }\nend\n");
+    assert.equal(d.message, "Unexpected token (in x-string JavaScript)");
+    assert.doesNotMatch(d.message, /\(\d+:\d+\)/);
+  });
+
   test("each broken body answers its own diagnostic", () => {
     const src = JS + "%x{ foo( }\ny = 1\n%x{ bar( }\n";
     const list = diags(src);
@@ -173,6 +182,23 @@ describe("broken JavaScript is reported once per body, at its position", () => {
     const list = diags(src);
     assert.equal(list.length, 1);
     assert.equal(list[0].range.start.line, 5);
+  });
+
+  test("a body re-edited in place keeps being re-checked", () => {
+    // the verdict memo keys on the body text, so an edit must not leave a
+    // stale verdict behind: break a body, fix it, break it differently
+    const doc = new Document({ uri: "file:///m.rb", source: JS + "%x{ var a = 1 }\n" });
+    const rewrite = (line) => doc.pushEdits([{ range: { start: { line: 1, character: 0 },
+      end: { line: 1, character: 200 } }, text: line }]); // the offset clamps to the line end
+    assert.equal(xstringDiagnostics(doc).length, 0);
+    rewrite("%x{ var a = ( }");
+    const broken = xstringDiagnostics(doc);
+    assert.equal(broken.length, 1);
+    assert.equal(broken[0].code, "xstring-syntax");
+    rewrite("%x{ var a = (1) }");
+    assert.equal(xstringDiagnostics(doc).length, 0);
+    rewrite("%x{ var a = * }");
+    assert.equal(xstringDiagnostics(doc).length, 1);
   });
 });
 
