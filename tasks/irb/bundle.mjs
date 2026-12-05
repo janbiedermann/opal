@@ -17,7 +17,7 @@ export async function buildIrbBundle() {
   // dynamic_require_severity: IRB's load_modules loop (`require m` over
   // conf[:LOAD_MODULES]) and the -r option are meant to be dynamic, the
   // warning would only be noise.
-  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, warn: (msg) => process.stderr.write(msg + "\n") });
+  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, jsBundleUrl: true, warn: (msg) => process.stderr.write(msg + "\n") });
   // load: true puts them in the bundle's boot index, as the CLI does for
   // its requires, so they run before the program. IRB itself runs them
   // too (its top-level requires), but the boot index is what keeps the

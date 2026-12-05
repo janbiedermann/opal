@@ -274,6 +274,57 @@ describe("the opal-language-server command", () => {
     }
   });
 
+  test("--check parses the x-string JavaScript of the tree", () => {
+    const dir = mkdtempSync(join(tmpdir(), "opal-lsp-xcheck-"));
+    try {
+      writeFileSync(join(dir, "broken.rb"),
+        "# backtick_javascript: true\nclass C\n  def m\n    %x{ foo(bar }\n  end\nend\n");
+      writeFileSync(join(dir, "clean.rb"), "# backtick_javascript: true\nputs %x{ return 1 + 2 }\n");
+      writeFileSync(join(dir, "shell.rb"), "puts `def(`.b\n"); // no magic comment: no JavaScript rules
+      const run = spawnSync(process.execPath, [LSP, "--check", dir], { encoding: "utf8" });
+      assert.equal(run.status, 1);
+      assert.match(run.stdout, /broken\.rb:4:16: error: Unexpected token \(in x-string JavaScript\) \[xstring-syntax\]/);
+      assert.doesNotMatch(run.stdout, /clean\.rb|shell\.rb/);
+      assert.match(run.stdout, /3 files, 1 errors/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--check --json answers the machine form editors consume (S3)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "opal-lsp-jsoncheck-"));
+    try {
+      writeFileSync(join(dir, "bad.rb"), "def foo(\nputs 1\n");
+      writeFileSync(join(dir, "clean.rb"), "# backtick_javascript: true\nputs %x{ foo(bar }\n");
+      writeFileSync(join(dir, "good.rb"), "puts 1\n");
+      const run = spawnSync(process.execPath, [LSP, "--check", dir, "--json"], { encoding: "utf8" });
+      assert.equal(run.status, 1);
+      const payload = JSON.parse(run.stdout); // stdout is exactly one JSON document
+      assert.deepEqual(payload.summary, { files: 3, errors: 4, warnings: 1 });
+      const byPath = new Map(payload.files.map((f) => [f.path, f.diagnostics]));
+      assert.deepEqual([...byPath.keys()].sort(), [join(dir, "bad.rb"), join(dir, "clean.rb"), join(dir, "good.rb")]);
+      assert.deepEqual(byPath.get(join(dir, "good.rb")), []); // scanned, nothing found
+      const bad = byPath.get(join(dir, "bad.rb"));
+      assert.equal(bad.length, 4);
+      // LSP shapes, not the human 1-based text: 0-based positions, numeric
+      // severity, source, code.
+      const byCode = new Map(bad.map((d) => [d.code, d]));
+      assert.equal(byCode.get("void_statement").severity, 2);
+      for (const code of ["def_term", "def_params_term_paren", "unexpected_token_close_context"]) {
+        assert.equal(byCode.get(code).severity, 1);
+      }
+      for (const d of bad) assert.equal(d.source, "opal");
+      assert.deepEqual([byCode.get("def_term").range.start.line, byCode.get("def_term").range.start.character], [0, 0]);
+      assert.deepEqual([byCode.get("def_params_term_paren").range.start.line,
+        byCode.get("def_params_term_paren").range.start.character], [1, 5]);
+      const xstring = byPath.get(join(dir, "clean.rb"));
+      assert.deepEqual(xstring.map((d) => d.code), ["xstring-syntax"]);
+      assert.deepEqual([xstring[0].range.start.line, xstring[0].range.start.character], [1, 16]); // 0-based where the human line says 2:17
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // ---- P2: AST features ----
 
   const TREE_SRC = [
@@ -921,6 +972,52 @@ describe("the opal-language-server command", () => {
     // §8: the pull report answers the same set
     const pull = await request(client, 87, "textDocument/diagnostic", { textDocument: { uri: "file:///p5c_accept.rb" } });
     assert.deepEqual(pull.result.items.map((d) => d.code).sort(), codes);
+    client.send({ jsonrpc: "2.0", method: "exit" });
+  });
+
+  // ---- the x-string JavaScript gate (ACORN.md) ----
+
+  test("didOpen parses the x-string JavaScript of a backtick_javascript file", async () => {
+    const client = await handshake();
+    const published = await openDoc(client, "file:///xs_gate.rb",
+      "# backtick_javascript: true\nmodule M\n  def m\n    %x{ var a = ( }\n  end\nend\n");
+    const xs = published.params.diagnostics.filter((d) => d.code.startsWith("xstring-"));
+    assert.equal(xs.length, 1); // one diagnostic per broken body
+    assert.deepEqual(xs[0], {
+      range: { start: { line: 3, character: 17 }, end: { line: 3, character: 18 } },
+      severity: 1,
+      source: "opal",
+      code: "xstring-syntax",
+      message: "Unexpected token (in x-string JavaScript)",
+    });
+
+    // the pull report answers the same set (the gate belongs to every gate path)
+    const pull = await request(client, 94, "textDocument/diagnostic", { textDocument: { uri: "file:///xs_gate.rb" } });
+    assert.deepEqual(pull.result.items.filter((d) => d.code.startsWith("xstring-")).map((d) => d.code),
+      ["xstring-syntax"]);
+
+    // an edit is re-checked on the keystroke: fixing the body clears it
+    const fixed = await changeDoc(client, "file:///xs_gate.rb", 2,
+      [{ range: { start: { line: 3, character: 4 }, end: { line: 3, character: 18 } },
+        text: "%x{ var a = (1) }" }]);
+    assert.equal(fixed.method, "textDocument/publishDiagnostics");
+    assert.deepEqual(fixed.params.diagnostics.filter((d) => d.code.startsWith("xstring-")), []);
+    client.send({ jsonrpc: "2.0", method: "exit" });
+  });
+
+  test("the x-string gate is off without the magic comment and quiet on valid JS", async () => {
+    const client = await handshake();
+    // no `# backtick_javascript: true`: the body is a shell command at run
+    // time (stdlib/irb/command/irb_info.rb), so JavaScript rules do not apply
+    await openDoc(client, "file:///xs_shell.rb", "x = `def(`.b\n");
+    const shell = await request(client, 95, "textDocument/diagnostic", { textDocument: { uri: "file:///xs_shell.rb" } });
+    assert.deepEqual(shell.result.items.filter((d) => d.code.startsWith("xstring-")), []);
+
+    // a real body of the kind this repository carries stays silent
+    await openDoc(client, "file:///xs_ok.rb",
+      "# backtick_javascript: true\ndef m\n  %x{\n    var out = [];\n    function h(x) { return x * 2 }\n    for (var i = 0; i < 3; i++) out.push(h(i));\n    return out\n  }\nend\n");
+    const ok = await request(client, 96, "textDocument/diagnostic", { textDocument: { uri: "file:///xs_ok.rb" } });
+    assert.deepEqual(ok.result.items.filter((d) => d.code.startsWith("xstring-")), []);
     client.send({ jsonrpc: "2.0", method: "exit" });
   });
 

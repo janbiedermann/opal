@@ -22,42 +22,29 @@
 // (or opal-builder) into their own runtime need a checkout beside the exe.
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Builder } from "../../lib/opal/compiler/builder/builder.mjs";
 import { minifyJs } from "../../lib/opal/compiler/cli/minify.mjs";
 import { ROOT } from "../testing/common.mjs";
 import { compilerKey } from "../ruby/bundle.mjs";
+import { collectSources } from "../bundle/payload.mjs";
 
-// The tree beside the exe wins (lib/opal/drill/paths.mjs); this map only
-// answers when no tree is found. node_modules stays out: the vendored npm
-// packages under stdlib are JavaScript dependencies, not Ruby sources -
+// The tree beside the exe wins (lib/opal/compiler/paths.mjs's treeHome); this
+// map only answers when no tree is found. node_modules stays out: the vendored
+// npm packages under stdlib are JavaScript dependencies, not Ruby sources -
 // but the graph files under stdlib/dependencies do ride along, since the
 // Builder links those graphs at compile time and needs the files. The
-// dev/bench/doc trees of the vendored packages are never in a required
-// graph, and stay out of the payload.
-const PAYLOAD_PRUNE_DIRS = new Set(["test", "tests", "benchmark", "benchmarks", "doc", "docs", "example", "examples", "browser"]);
-
+// dev/bench/doc trees of the vendored packages are never in a required graph,
+// and stay out of the payload.
 function drillSources() {
-  const sources = {};
-  const walk = (dir, rel) => {
-    const entries = readdirSync(join(ROOT, dir), { withFileTypes: true });
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (entry.name === "node_modules") continue;
-      if (rel.startsWith("stdlib/dependencies/") && PAYLOAD_PRUNE_DIRS.has(entry.name)) continue;
-      if (entry.isDirectory()) walk(`${dir}/${entry.name}`, `${rel}${entry.name}/`);
-      else if (/\.(rb|mjs|cjs|js)$/.test(entry.name)) sources[`${rel}${entry.name}`] = readFileSync(join(ROOT, dir, entry.name), "utf8");
-    }
-  };
-  for (const dir of ["opal", "stdlib"]) walk(dir, `${dir}/`);
-  return sources;
+  return collectSources(ROOT, { dirs: ["opal", "stdlib"] });
 }
 
 export async function buildDrillBundle() {
   // dynamic_require_severity: the program's dynamic requires are the
   // harness's business, the warning would only be noise (as in exe/ruby's).
-  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, warn: (msg) => process.stderr.write(msg + "\n") });
+  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, jsBundleUrl: true, warn: (msg) => process.stderr.write(msg + "\n") });
   // The entry's own runtime: opal + opal/full + thread, booted like exe/ruby's.
   // The program drill *runs* never joins this boot - the runners build and
   // spawn it separately.
@@ -83,8 +70,8 @@ export async function buildDrillBundle() {
   const sourcesKey = createHash("sha256").update(sources).digest("base64url").slice(0, 32);
   const stamps = [
     `globalThis.OPAL_COMPILER_KEY=${JSON.stringify(compilerKey())};`,
-    `globalThis.OPAL_DRILL_SOURCES_KEY=${JSON.stringify(sourcesKey)};`,
-    `globalThis.OPAL_DRILL_SOURCES=${JSON.stringify(gzipSync(Buffer.from(sources, "utf8")).toString("base64"))};`,
+    `globalThis.OPAL_PAYLOAD_SOURCES_KEY=${JSON.stringify(sourcesKey)};`,
+    `globalThis.OPAL_PAYLOAD_SOURCES=${JSON.stringify(gzipSync(Buffer.from(sources, "utf8")).toString("base64"))};`,
   ].join("");
 
   // terser mangle-only: the compress pass doubles the build for ~5% of size

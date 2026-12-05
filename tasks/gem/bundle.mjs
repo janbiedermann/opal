@@ -20,7 +20,7 @@ export async function buildGemBundle() {
   // dynamic_require_severity: Gem::CommandManager loads a command with a
   // computed require path, and the file is already in the bundle (stdlib/rubygems.rb
   // requires the commands), so neither the warning nor the failure applies.
-  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, warn: (msg) => process.stderr.write(msg + "\n") });
+  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, jsBundleUrl: true, warn: (msg) => process.stderr.write(msg + "\n") });
   // load: true puts them in the bundle's boot index, as the CLI does for
   // its requires, so they run before the program.
   builder.build("opal", { requirable: true, load: true });

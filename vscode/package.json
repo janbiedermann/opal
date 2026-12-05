@@ -1,0 +1,58 @@
+{
+  "name": "opal-language-server-vscode",
+  "displayName": "Opal Language Server",
+  "description": "Launches the Opal Ruby language server (exe/lsp) for Ruby files.",
+  "version": "0.1.0",
+  "publisher": "opal",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:ruby"
+  ],
+  "main": "./client/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "ruby",
+        "aliases": ["Ruby", "ruby"],
+        "extensions": [".rb", ".rake", ".gemspec", ".opal"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configuration": {
+      "title": "Opal Language Server",
+      "properties": {
+        "opal.languageServer.command": {
+          "type": "string",
+          "default": "",
+          "description": "Absolute path to the opal-language-server executable (exe/lsp, built by `node tasks/lsp.mjs`)."
+        },
+        "opal.languageServer.opalHome": {
+          "type": "string",
+          "default": "",
+          "description": "Optional Opal checkout path: navigation into corelib/stdlib then lands in the checkout instead of dumped copies of the baked sources."
+        },
+        "opal.languageServer.formatter": {
+          "type": "string",
+          "default": "",
+          "description": "Optional external formatter command (e.g. \"st --baseline\"); the server pipes the document to it and applies its stdout. Leave empty to advertise no formatter."
+        },
+        "opal.languageServer.trace": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "description": "Log the JSON-RPC traffic in the \"Opal Language Server\" output channel: messages lists the requests, verbose includes the full payloads."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

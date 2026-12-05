@@ -23,7 +23,7 @@ export async function buildBundlerBundle() {
   // dependency by name, and the CLI reaches its command classes through
   // paths the scan cannot follow; those requires are deliberate, not
   // mistakes, and the files they ask for are the user's or already bundled.
-  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, warn: (msg) => process.stderr.write(msg + "\n") });
+  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, jsBundleUrl: true, warn: (msg) => process.stderr.write(msg + "\n") });
   // load: true puts them in the bundle's boot index, as the CLI does for
   // its requires, so they run before the program.
   builder.build("opal", { requirable: true, load: true });

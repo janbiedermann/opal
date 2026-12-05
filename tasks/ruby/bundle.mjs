@@ -65,7 +65,7 @@ export function treeRequireNames(dir, prefix = "") {
 export async function buildRubyBundle() {
   // dynamic_require_severity: the script's `require lib` for -r is meant to
   // be dynamic, the warning would only be noise.
-  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, warn: (msg) => process.stderr.write(msg + "\n") });
+  const builder = new Builder({ compilerOptions: { dynamic_require_severity: "ignore" }, jsBundleUrl: true, warn: (msg) => process.stderr.write(msg + "\n") });
   // load: true puts them in the bundle's boot index, as the CLI does for
   // its requires, so they run before the program.
   builder.build("opal", { requirable: true, load: true });
