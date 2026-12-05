@@ -41,9 +41,12 @@ inherited by toolchain processes; `opal.gemPaths` sets what Opal searches.
 `Opal: Show Syntax Tree` and `Opal: Compile to JavaScript` answer for the
 active Ruby file (editor context menu too); `Opal: Lint Workspace` runs the
 same parse + x-string JavaScript gate the editor uses over a whole folder and
-fills the Problems view. `Opal: Enable for this workspace`, `Opal: Disable`,
-`Opal: Restart Language Server` and `Opal: Menu` (the status-bar item) manage
-the choice.
+fills the Problems view. `Opal: Run File`, `Run Selection`, `Run Again`, `Run
+in Chrome`, `Run in Firefox`, `Compile File`, `Compile App`, `Watch File` and
+`Show Compiler S-Expression` drive the bundled toolchain in editor terminals
+with the right environment and `$0`. `Opal: Enable for this workspace`,
+`Opal: Disable`, `Opal: Restart Language Server` and `Opal: Menu` (the
+status-bar item) manage the choice.
 
 ## Settings
 
@@ -56,6 +59,10 @@ the choice.
 | `opal.node.path` | the Node.js that runs the toolchain |
 | `opal.node.download` | `ask` / `always` / `never` for the official-Node offer |
 | `opal.gemPaths` | gem directories searched (`GEM_PATH`) |
+| `opal.compiler.*` | run/compile options: `arityCheck`, `await`, `sourceLocation`, `dynamicRequire`, `missingRequire`, `gems` |
+| `opal.compile.*` | output shaping: `minify`, `mangle`, `dce`, `esm`, `library`, `noOpal`, `outputDirectory` (Compile App) |
+| `opal.run.arguments` | ARGV for Run File |
+| `opal.browser.chrome` / `.firefox` | browser binaries for the `-R` runners (empty searches PATH, as the runners do) |
 
 ## Building and running from the repository
 

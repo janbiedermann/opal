@@ -74,16 +74,62 @@
       {
         "command": "opal.lintWorkspace",
         "title": "Opal: Lint Workspace"
+      },
+      {
+        "command": "opal.runFile",
+        "title": "Opal: Run File"
+      },
+      {
+        "command": "opal.runSelection",
+        "title": "Opal: Run Selection"
+      },
+      {
+        "command": "opal.runAgain",
+        "title": "Opal: Run Again"
+      },
+      {
+        "command": "opal.runChrome",
+        "title": "Opal: Run in Chrome"
+      },
+      {
+        "command": "opal.runFirefox",
+        "title": "Opal: Run in Firefox"
+      },
+      {
+        "command": "opal.compileFile",
+        "title": "Opal: Compile File"
+      },
+      {
+        "command": "opal.compileApp",
+        "title": "Opal: Compile App"
+      },
+      {
+        "command": "opal.watchFile",
+        "title": "Opal: Watch File"
+      },
+      {
+        "command": "opal.showSexp",
+        "title": "Opal: Show Compiler S-Expression"
       }
     ],
     "menus": {
       "commandPalette": [
         { "command": "opal.syntaxTree", "when": "editorLangId == ruby" },
-        { "command": "opal.compileToJs", "when": "editorLangId == ruby" }
+        { "command": "opal.compileToJs", "when": "editorLangId == ruby" },
+        { "command": "opal.runFile", "when": "editorLangId == ruby" },
+        { "command": "opal.runSelection", "when": "editorLangId == ruby && editorHasSelection" },
+        { "command": "opal.runChrome", "when": "editorLangId == ruby" },
+        { "command": "opal.runFirefox", "when": "editorLangId == ruby" },
+        { "command": "opal.compileFile", "when": "editorLangId == ruby" },
+        { "command": "opal.compileApp", "when": "editorLangId == ruby" },
+        { "command": "opal.watchFile", "when": "editorLangId == ruby" },
+        { "command": "opal.showSexp", "when": "editorLangId == ruby" }
       ],
       "editor/context": [
         { "command": "opal.syntaxTree", "when": "editorLangId == ruby", "group": "opal@1" },
-        { "command": "opal.compileToJs", "when": "editorLangId == ruby", "group": "opal@2" }
+        { "command": "opal.compileToJs", "when": "editorLangId == ruby", "group": "opal@2" },
+        { "command": "opal.runFile", "when": "editorLangId == ruby", "group": "opal@3" },
+        { "command": "opal.runSelection", "when": "editorLangId == ruby && editorHasSelection", "group": "opal@4" }
       ]
     },
     "configuration": {
@@ -128,6 +174,94 @@
           },
           "default": [],
           "description": "Gem directories the toolchain searches (GEM_PATH). Empty uses Opal's own gem directory; the Ruby gem directories of the machine are never inherited."
+        },
+        "opal.compiler.arityCheck": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compile with -A (method arity checks)."
+        },
+        "opal.compiler.await": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compile with --await (async/await support)."
+        },
+        "opal.compiler.sourceLocation": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compile with --enable-source-location (Method#source_location for defs)."
+        },
+        "opal.compiler.dynamicRequire": {
+          "type": "string",
+          "enum": ["error", "warning", "ignore"],
+          "default": "error",
+          "description": "Severity for dynamic requires (-D)."
+        },
+        "opal.compiler.missingRequire": {
+          "type": "string",
+          "enum": ["error", "warning", "ignore"],
+          "default": "error",
+          "description": "Severity for missing requires (--missing-require)."
+        },
+        "opal.compiler.gems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Gems to activate when running or compiling (-g per name)."
+        },
+        "opal.compile.minify": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compress the compiled JavaScript (--minify; source maps are dropped)."
+        },
+        "opal.compile.mangle": {
+          "type": "boolean",
+          "default": false,
+          "description": "Mangle names in the compiled JavaScript (--mangle; source maps are dropped)."
+        },
+        "opal.compile.dce": {
+          "type": "boolean",
+          "default": false,
+          "description": "Dead code elimination (--dce, experimental)."
+        },
+        "opal.compile.esm": {
+          "type": "boolean",
+          "default": false,
+          "description": "Wrap the compiled bundle as an ES module (--esm)."
+        },
+        "opal.compile.library": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compile only the required libraries, no program boot (-L; Compile App shape)."
+        },
+        "opal.compile.noOpal": {
+          "type": "boolean",
+          "default": false,
+          "description": "Skip the implicit require \"opal\" (-O)."
+        },
+        "opal.compile.outputDirectory": {
+          "type": "string",
+          "default": "build",
+          "description": "Where Compile App writes (relative to the workspace folder, or absolute)."
+        },
+        "opal.run.arguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "ARGV for Run File (passed after -- so flags survive)."
+        },
+        "opal.browser.chrome": {
+          "type": "string",
+          "default": "",
+          "description": "Chrome binary for Opal: Run in Chrome (GOOGLE_CHROME_BINARY). Empty searches google-chrome-stable, chromium, chromium-freeworld, chromium-browser."
+        },
+        "opal.browser.firefox": {
+          "type": "string",
+          "default": "",
+          "description": "Firefox binary for Opal: Run in Firefox (MOZILLA_FIREFOX_BINARY). Empty searches firefox and firefox-esr."
         }
       }
     }

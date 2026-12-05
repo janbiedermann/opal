@@ -23,8 +23,9 @@ function defaultExists(path) {
   }
 }
 
-// A bare `node` on PATH: probe the PATH directories for an executable.
-function defaultWhich(name) {
+// A bare program name on PATH: probe the PATH directories for an executable.
+// Exported for the browser-presence check (toolchain.js#browserFound).
+function whichExecutable(name) {
   const { delimiter, sep } = require("node:path");
   const dirs = (process.env.PATH || "").split(delimiter);
   const exts = process.platform === "win32" ? (process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";") : [""];
@@ -40,7 +41,7 @@ function defaultWhich(name) {
 
 // Answer {kind, command, args, env} for spawning a bundle file, or null.
 // `file` is the vendor bundle path (argv after the binary).
-function nodeHost({ setting = "", execPath = process.execPath, versions = process.versions, platform = process.platform, exists = defaultExists, which = defaultWhich } = {}) {
+function nodeHost({ setting = "", execPath = process.execPath, versions = process.versions, platform = process.platform, exists = defaultExists, which = whichExecutable } = {}) {
   if (setting) {
     // (an explicit setting wins even if it is wrong, so the error lands on it)
     return { kind: exists(setting) ? "setting" : "setting-missing", command: setting, env: {} };
@@ -73,4 +74,4 @@ function toolchainEnv(host, { base = process.env, gemPaths = [], nodeDownload = 
   return env;
 }
 
-module.exports = { nodeHost, toolchainEnv, EDITOR_NODE_ENV };
+module.exports = { nodeHost, toolchainEnv, whichExecutable, EDITOR_NODE_ENV };

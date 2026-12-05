@@ -13,10 +13,14 @@ const EXT = join(ROOT, "vscode");
 const VENDOR = join(EXT, "vendor");
 
 // M2 ships the three bundles the editor needs; M6 adds the gem/bundler/up/irb
-// ones for the terminal commands.
+// ones for the terminal commands. The extension preserves each bundle's
+// module format: exe/lsp and exe/opal-bundle are ESM (.mjs), exe/drill is
+// CommonJS - it splices runtime JavaScript with raw `require`, and renaming
+// it .mjs would answer "require is not defined" at boot (the repo's
+// extensionless exe/* parse as CJS for want of a package.json "type").
 const BUNDLES = [
   ["exe/lsp", "opal-lsp.mjs"],
-  ["exe/drill", "opal-run.mjs"],
+  ["exe/drill", "opal-run.cjs"],
   ["exe/opal-bundle", "opal-build.mjs"],
 ];
 

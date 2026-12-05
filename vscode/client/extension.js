@@ -11,13 +11,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { LanguageClient, Trace } = require("vscode-languageclient/node");
-const { nodeHost, toolchainEnv } = require("./host.js");
+const { nodeHost, toolchainEnv, whichExecutable } = require("./host.js");
 const {
   effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, COMPATIBILITY_TEXT, detectOpalHome, statusText, statusTooltip,
 } = require("./state.js");
 const {
   syntaxTreeDocument, compileToJsDocument, lintCheckArgs, parseLintPayload, lintEntries, lintSummaryText,
 } = require("./features.js");
+const {
+  runArgv, compileArgv, sexpArgv, compiledPath, browserFound, BROWSER_ENV,
+} = require("./toolchain.js");
 
 const ENABLED_KEY = "opal.server.enabled";
 const ASKED_KEY = "opal.firstRunAsked";
@@ -26,6 +29,9 @@ let client = null;
 let status = null;
 let output = null;
 let lintCollection = null; // the `Opal: Lint Workspace` findings
+let lastRun = null; // the last Run command's spawn, for Run Again
+let watchTerminal = null; // one watch at a time
+let extensionContext = null; // activate()'s context, for the vendored bundles
 let restarting = null; // the in-flight restart, so settings bursts restart once
 
 function config() {
@@ -70,15 +76,61 @@ function resolveHost(settings) {
   return host;
 }
 
-function bundledServer(context) {
-  const bundle = context.asAbsolutePath(path.join("vendor", "opal-lsp.mjs"));
+function bundledTool(context, name) {
+  const bundle = context.asAbsolutePath(path.join("vendor", name));
   if (!fs.existsSync(bundle)) {
     vscode.window.showWarningMessage(
-      "Opal: the language server payload is missing (vendor/opal-lsp.mjs). In a development checkout, build it with `npm run build-vscode`.",
+      `Opal: the toolchain payload is missing (vendor/${name}). In a development checkout, build it with \`npm run build-vscode\`.`,
     );
     return null;
   }
   return bundle;
+}
+
+function bundledServer(context) {
+  return bundledTool(context, "opal-lsp.mjs");
+}
+
+// The opal.compiler.* / opal.compile.* / opal.run.* / opal.browser.* settings
+// as one flat record for toolchain.js (the argv mapping itself is pure and
+// unit-tested there).
+function toolchainSettings() {
+  const get = (key) => config().get(key);
+  return {
+    arityCheck: !!get("opal.compiler.arityCheck"),
+    await: !!get("opal.compiler.await"),
+    sourceLocation: !!get("opal.compiler.sourceLocation"),
+    dynamicRequire: get("opal.compiler.dynamicRequire") || "error",
+    missingRequire: get("opal.compiler.missingRequire") || "error",
+    gems: get("opal.compiler.gems") || [],
+    minify: !!get("opal.compile.minify"),
+    mangle: !!get("opal.compile.mangle"),
+    dce: !!get("opal.compile.dce"),
+    esm: !!get("opal.compile.esm"),
+    library: !!get("opal.compile.library"),
+    noOpal: !!get("opal.compile.noOpal"),
+    outputDirectory: get("opal.compile.outputDirectory") || "build",
+    runArguments: get("opal.run.arguments") || [],
+    browserChrome: get("opal.browser.chrome") || "",
+    browserFirefox: get("opal.browser.firefox") || "",
+  };
+}
+
+// opal.browser.* answer the runner's own env seams (AGENTS.md: the browser
+// runners find the system binary in PATH, these vars point elsewhere).
+function browserEnv(settings) {
+  const env = {};
+  if (settings.browserChrome) env[BROWSER_ENV.chrome] = settings.browserChrome;
+  if (settings.browserFirefox) env[BROWSER_ENV.firefox] = settings.browserFirefox;
+  return env;
+}
+
+function toolchainEnvFor(settings, host) {
+  return toolchainEnv(host, {
+    gemPaths: settings.gemPaths,
+    nodeDownload: settings.nodeDownload,
+    extra: browserEnv(settings),
+  });
 }
 
 function updateSetting(key, value, target) {
@@ -339,7 +391,144 @@ async function lintWorkspace(context) {
   }
 }
 
+// ---- T1 commands (M4): run, compile, watch, over the vendored bundles ----
+
+function workspaceCwd(file) {
+  const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file));
+  return folder ? folder.uri.fsPath : path.dirname(file);
+}
+
+function activeRubyDocument() {
+  const editor = rubyEditor();
+  if (!editor) { vscode.window.showInformationMessage("Opal: open a Ruby file first."); return null; }
+  const doc = editor.document;
+  if (doc.isUntitled() || doc.uri.scheme !== "file") {
+    vscode.window.showInformationMessage("Opal: save the file before running or compiling it.");
+    return null;
+  }
+  return doc;
+}
+
+// Run a toolchain command in a dedicated terminal: the editor binary (or the
+// configured Node) is the shell, argv goes through shellArgs untouched (no
+// quoting layer), and the env is the S12 policy.
+function spawnToolTerminal(label, argv, cwd) {
+  const settings = serverSettings();
+  const host = resolveHost(settings);
+  if (!host) return null;
+  const terminal = vscode.window.createTerminal({
+    name: label, shell: host.command, shellArgs: argv, cwd, env: toolchainEnvFor(settings, host),
+  });
+  terminal.show(true);
+  return { label, argv, cwd, terminal };
+}
+
+function runFile(runner = null) {
+  const doc = activeRubyDocument();
+  if (!doc) return;
+  const bundle = bundledTool(extensionContext, "opal-run.cjs");
+  if (!bundle) return;
+  const settings = toolchainSettings();
+  if (runner && !browserFound(runner, { env: browserEnv(settings), which: whichExecutable })) {
+    vscode.window.showWarningMessage(
+      `Opal: no ${runner} browser found to run the program - install it or point opal.browser.${runner} at it.`,
+    );
+    return;
+  }
+  const label = `Opal: run${runner ? ` (${runner})` : ""} ${path.basename(doc.uri.fsPath)}`;
+  lastRun = spawnToolTerminal(label,
+    runArgv({ bundle, runner, file: doc.uri.fsPath, args: settings.runArguments, settings }),
+    workspaceCwd(doc.uri.fsPath));
+}
+
+function runSelection() {
+  const editor = rubyEditor();
+  if (!editor) { vscode.window.showInformationMessage("Opal: open a Ruby file first."); return; }
+  const code = editor.document.getText(editor.selection);
+  if (!code) { vscode.window.showInformationMessage("Opal: select the code to run."); return; }
+  const bundle = bundledTool(extensionContext, "opal-run.cjs");
+  if (!bundle) return;
+  const file = editor.document.uri.scheme === "file" ? editor.document.uri.fsPath : null;
+  lastRun = spawnToolTerminal("Opal: run selection",
+    runArgv({ bundle, code, settings: toolchainSettings() }),
+    file ? workspaceCwd(file) : undefined);
+}
+
+function runAgain() {
+  if (!lastRun) { vscode.window.showInformationMessage("Opal: nothing to run again yet."); return; }
+  lastRun = spawnToolTerminal(lastRun.label, lastRun.argv, lastRun.cwd);
+}
+
+function compileFile() {
+  const doc = activeRubyDocument();
+  if (!doc) return;
+  const bundle = bundledTool(extensionContext, "opal-build.mjs");
+  if (!bundle) return;
+  const settings = toolchainSettings();
+  const file = doc.uri.fsPath;
+  lastRun = spawnToolTerminal(`Opal: compile ${path.basename(file)}`,
+    compileArgv({ bundle, file, out: compiledPath(file), settings }), workspaceCwd(file));
+}
+
+function compileApp() {
+  const doc = activeRubyDocument();
+  if (!doc) return;
+  const bundle = bundledTool(extensionContext, "opal-build.mjs");
+  if (!bundle) return;
+  const settings = toolchainSettings();
+  const file = doc.uri.fsPath;
+  const root = path.isAbsolute(settings.outputDirectory)
+    ? settings.outputDirectory
+    : path.join(workspaceCwd(file), settings.outputDirectory);
+  fs.mkdirSync(root, { recursive: true }); // the CLI opens the output path as given
+  lastRun = spawnToolTerminal(`Opal: compile app ${path.basename(file)}`,
+    compileArgv({
+      bundle, file,
+      out: compiledPath(file, { dir: root }),
+      mapFile: compiledPath(file, { dir: root, extension: ".js.map" }),
+      settings,
+    }), workspaceCwd(file));
+}
+
+function watchFile() {
+  const doc = activeRubyDocument();
+  if (!doc) return;
+  const bundle = bundledTool(extensionContext, "opal-build.mjs");
+  if (!bundle) return;
+  const settings = toolchainSettings();
+  const file = doc.uri.fsPath;
+  if (watchTerminal) watchTerminal.dispose(); // one watch at a time
+  const run = spawnToolTerminal(`Opal: watch ${path.basename(file)}`,
+    compileArgv({ bundle, file, out: compiledPath(file), watch: true, settings }), workspaceCwd(file));
+  watchTerminal = run ? run.terminal : null;
+}
+
+async function showSexp() {
+  const doc = activeRubyDocument();
+  if (!doc) return;
+  const bundle = bundledTool(extensionContext, "opal-build.mjs");
+  if (!bundle) return;
+  const settings = serverSettings();
+  const host = resolveHost(settings);
+  if (!host) return;
+  try {
+    let stdout;
+    try {
+      stdout = (await execFileP(host.command, sexpArgv({ bundle, file: doc.uri.fsPath }),
+        { env: toolchainEnvFor(settings, host), maxBuffer: 32 * 1024 * 1024 })).stdout;
+    } catch (e) {
+      if (!e.stdout) throw e; // the tree prints even when the parse has errors
+      stdout = e.stdout;
+    }
+    const opened = await vscode.workspace.openTextDocument({ language: "plaintext", content: stdout });
+    await vscode.window.showTextDocument(opened, { preview: true });
+  } catch (e) {
+    vscode.window.showErrorMessage(`Opal: the s-expression view failed: ${messageOf(e)}`);
+  }
+}
+
 function activate(context) {
+  extensionContext = context;
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90);
   status.command = "opal.menu";
   context.subscriptions.push(status);
@@ -356,6 +545,15 @@ function activate(context) {
     vscode.commands.registerCommand("opal.syntaxTree", showSyntaxTree),
     vscode.commands.registerCommand("opal.compileToJs", compileToJs),
     vscode.commands.registerCommand("opal.lintWorkspace", () => lintWorkspace(context)),
+    vscode.commands.registerCommand("opal.runFile", () => runFile()),
+    vscode.commands.registerCommand("opal.runSelection", runSelection),
+    vscode.commands.registerCommand("opal.runAgain", runAgain),
+    vscode.commands.registerCommand("opal.runChrome", () => runFile("chrome")),
+    vscode.commands.registerCommand("opal.runFirefox", () => runFile("firefox")),
+    vscode.commands.registerCommand("opal.compileFile", compileFile),
+    vscode.commands.registerCommand("opal.compileApp", compileApp),
+    vscode.commands.registerCommand("opal.watchFile", watchFile),
+    vscode.commands.registerCommand("opal.showSexp", showSexp),
   );
 
   // The server never reads workspace/didChangeConfiguration (it is a stdio
