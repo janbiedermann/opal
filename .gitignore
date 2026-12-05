@@ -31,6 +31,7 @@ spec/rubyspec
 /exe/irb
 /exe/drill
 /exe/up
+/exe/opal-bundle
 /lib/opal/parser/parser.mjs
 /lib/opal/parser/convert.mjs
 /lib/opal/parser/field_order.mjs
