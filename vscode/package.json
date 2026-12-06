@@ -134,6 +134,10 @@
       {
         "command": "opal.openPreview",
         "title": "Opal: Open Preview"
+      },
+      {
+        "command": "opal.coverageSummary",
+        "title": "Opal: Show Coverage Summary"
       }
     ],
     "menus": {
@@ -293,6 +297,32 @@
           "type": "string",
           "default": "config.ru",
           "description": "The rackup file for Opal: Serve (relative to the first workspace folder, or absolute)."
+        },
+        "opal.test.include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/*_test.rb",
+            "**/test_*.rb",
+            "spec/opal/**/*_spec.rb"
+          ],
+          "description": "Globs the Test Explorer scans for minitest and MSpec files."
+        },
+        "opal.test.exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/node_modules/**",
+            "**/vendor/**",
+            "spec/ruby/**",
+            "spec/mspec/**",
+            "vendored-minitest/**"
+          ],
+          "description": "Globs the Test Explorer skips."
         },
         "opal.browser.chrome": {
           "type": "string",

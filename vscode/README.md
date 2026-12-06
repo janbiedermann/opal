@@ -51,9 +51,23 @@ terminal closes. `Opal: Gem Command` and `Opal: Bundle Command` drive the
 bundled `gem` and `bundler` in a terminal (pick a subcommand or type your
 own arguments), `Opal: Open IRB Console` starts the REPL, and `Opal: Serve`
 runs the workspace's `config.ru` through the dev server - when the port
-answers, `Opal: Open preview` opens it in the editor browser. `Opal: Enable for this workspace`,
+answers, `Opal: Open preview` opens it in the editor browser. The **Testing**
+view runs discovered tests (below); `Opal: Show Coverage Summary` shows the
+coverage table. `Opal: Enable for this workspace`,
 `Opal: Disable`, `Opal: Restart Language Server` and `Opal: Menu` (the
 status-bar item) manage the choice.
+
+## Testing and coverage
+
+The **Testing** view (beaker icon) scans the `opal.test.include` globs for
+minitest files (`class X < Test::Unit::TestCase` with `def test_*` - the
+minitest framework ships inside the extension) and MSpec files (`describe` /
+`it`; running those needs the workspace's own `spec/mspec` tree, as in a
+ruby/spec checkout). Run a whole file or a single test - failures show with
+the file:line from the test report. The **Run with coverage** profile
+additionally decorates open files (green covered / red uncovered statement
+lines, overview ruler marks), puts the total in the status bar, and
+`Opal: Show Coverage Summary` opens the per-file table.
 
 ## Settings
 
@@ -71,6 +85,7 @@ status-bar item) manage the choice.
 | `opal.compile.*` | output shaping: `minify`, `mangle`, `dce`, `esm`, `library`, `noOpal`, `outputDirectory` (Compile App) |
 | `opal.run.arguments` | ARGV for Run File |
 | `opal.serve.port` / `opal.serve.configPath` | the port and rackup file for Opal: Serve |
+| `opal.test.include` / `opal.test.exclude` | globs the Testing view scans / skips |
 | `opal.browser.chrome` / `.firefox` | browser binaries for the `-R` runners (empty searches PATH, as the runners do) |
 
 ## Building and running from the repository

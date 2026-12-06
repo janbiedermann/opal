@@ -9,7 +9,8 @@
 const vscode = require("vscode");
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFile } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
+const os = require("node:os");
 const { LanguageClient, Trace } = require("vscode-languageclient/node");
 const { nodeHost, toolchainEnv, whichExecutable } = require("./host.js");
 const {
@@ -27,6 +28,10 @@ const {
 const {
   GEM_COMMANDS, BUNDLER_COMMANDS, gemArgv, bundlerArgv, irbArgv, serveArgv, serveUrl, waitForPort, resolveConfigPath,
 } = require("./projects.js");
+const {
+  scanTestFile, minitestArgv, mspecArgv, coverageArgv,
+  parseMinitestReport, parseMspecReport, mergeCoverage, coverageTotals, coverageSummaryHtml,
+} = require("./tests.js");
 
 const ENABLED_KEY = "opal.server.enabled";
 const ASKED_KEY = "opal.firstRunAsked";
@@ -40,6 +45,12 @@ let watchTerminal = null; // one watch at a time
 let extensionContext = null; // activate()'s context, for the vendored bundles
 let serveTerminal = null; // one `Opal: Serve` at a time
 let lastServe = null; // { port }, for `Opal: Open Preview`
+let testController = null; // the Test Explorer controller
+const testMeta = new Map(); // TestItem.id -> { fileUri, name, kind }
+let coverageTypes = null; // the coverage decoration types
+let coverageStatusItem = null; // status-bar entry after a --coverage run
+let lastCoverage = null; // mergeCoverage result of the last coverage run
+let coverageDir = null; // this session's OPAL_COVERAGE_OUTPUT directory
 let restarting = null; // the in-flight restart, so settings bursts restart once
 
 function config() {
@@ -737,6 +748,264 @@ function openPreview() {
   vscode.commands.executeCommand("vscode.open", vscode.Uri.parse(serveUrl(lastServe.port)));
 }
 
+// ---- T3b (M6): the Test Explorer and the coverage overlay ----
+
+const DEFAULT_TEST_GLOBS = ["**/*_test.rb", "**/test_*.rb", "spec/opal/**/*_spec.rb"];
+const DEFAULT_TEST_EXCLUDES = ["**/node_modules/**", "**/vendor/**", "spec/ruby/**", "spec/mspec/**", "vendored-minitest/**"];
+
+function ensureTestController() {
+  if (testController) return testController;
+  testController = vscode.tests.createTestController("opalTests", "Opal");
+  extensionContext.subscriptions.push(testController);
+  testController.resolveHandler = async (item) => { if (!item) await discoverTests(); };
+  testController.refreshHandler = () => discoverTests();
+  testController.createRunProfile("Run", vscode.TestRunProfileKind.Run,
+    (request, token) => runTests(request, token, false), true);
+  testController.createRunProfile("Run with coverage", vscode.TestRunProfileKind.Run,
+    (request, token) => runTests(request, token, true), false, 10);
+  return testController;
+}
+
+async function discoverTests() {
+  const controller = ensureTestController();
+  const include = config().get("opal.test.include") || DEFAULT_TEST_GLOBS;
+  const exclude = config().get("opal.test.exclude") || DEFAULT_TEST_EXCLUDES;
+  const uris = await vscode.workspace.findFiles(`{${include.join(",")}}`, `{${exclude.join(",")}}`, 1000);
+  const folders = vscode.workspace.workspaceFolders || [];
+  controller.items.replace([]);
+  testMeta.clear();
+  for (const uri of uris) {
+    const text = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8");
+    const scanned = scanTestFile(text);
+    if (!scanned.length) continue;
+    const rel = folders.length ? path.relative(folders[0].uri.fsPath, uri.fsPath) : path.basename(uri.fsPath);
+    const fileItem = controller.createTestItem(uri.toString(), rel, uri);
+    testMeta.set(fileItem.id, { fileUri: uri, kind: "file" });
+    fileItem.children.replace(scanned.map((s) => {
+      const child = controller.createTestItem(`${uri}#${s.name}`, s.name, uri);
+      child.location = new vscode.Location(uri, new vscode.Range(s.line, 0, s.line, 1e4));
+      testMeta.set(child.id, { fileUri: uri, name: s.name, kind: s.kind });
+      return child;
+    }));
+    controller.items.add(fileItem);
+  }
+}
+
+function spawnCapture(command, argv, { cwd, env, token }) {
+  return new Promise((resolve) => {
+    const child = spawn(command, argv, { env, cwd });
+    let stdout = "";
+    let stderr = "";
+    let killed = false;
+    child.stdout.on("data", (c) => { stdout += c; });
+    child.stderr.on("data", (c) => { stderr += c; });
+    const onCancel = token && token.onCancellationRequested(() => { killed = true; child.kill(); });
+    child.on("close", (code) => {
+      if (onCancel) onCancel.dispose();
+      resolve({ code, stdout, stderr, cancelled: killed });
+    });
+    child.on("error", (error) => resolve({ code: null, stdout, stderr: `${stderr}${error.message}`, cancelled: false }));
+  });
+}
+
+// Group the request's items by file: a whole file (all children) runs once
+// and reports every test; a subset runs one test per spawn (minitest -n,
+// MSpec -e).
+function groupRequest(request) {
+  const byFile = new Map();
+  const add = (item) => {
+    const meta = testMeta.get(item.id);
+    if (!meta) return;
+    if (meta.kind === "file") {
+      for (const [, child] of item.children) add(child);
+      return;
+    }
+    const key = meta.fileUri.toString();
+    if (!byFile.has(key)) byFile.set(key, { fileUri: meta.fileUri, children: [], total: 0 });
+    byFile.get(key).children.push({ item, meta });
+  };
+  const roots = request.include && request.include.length
+    ? request.include
+    : allControllerItems();
+  for (const item of roots) add(item);
+  for (const group of byFile.values()) group.total = testMetaChildren(group.fileUri).length;
+  return byFile;
+}
+
+function allControllerItems() {
+  const out = [];
+  for (const [, item] of testController.items) out.push(item);
+  return out;
+}
+
+function testMetaChildren(fileUri) {
+  const out = [];
+  for (const meta of testMeta.values()) if (meta.kind !== "file" && meta.fileUri.toString() === fileUri.toString()) out.push(meta);
+  return out;
+}
+
+async function runTests(request, token, withCoverage) {
+  const run = testController.createTestRun(request);
+  const runner = bundledTool(extensionContext, "opal-run.cjs");
+  if (!runner) { run.done(); return; }
+  const settings = serverSettings();
+  const host = resolveHost(settings);
+  if (!host) { run.done(); return; }
+  const minitestDir = extensionContext.asAbsolutePath(path.join("vendor", "minitest"));
+  const folder = (vscode.workspace.workspaceFolders || [])[0];
+  const cwd = folder ? folder.uri.fsPath : undefined;
+  const mspecDir = cwd ? path.join(cwd, "spec", "mspec") : null;
+  const envFor = () => {
+    const env = toolchainEnvFor(settings, host);
+    if (withCoverage) env.OPAL_COVERAGE_OUTPUT = coverageOutDir();
+    return env;
+  };
+  const groups = groupRequest(request);
+  for (const group of groups.values()) {
+    if (token.isCancellationRequested) break;
+    const kind = group.children[0].meta.kind;
+    const wholeFile = group.children.length === group.total;
+    const runs = wholeFile ? [null] : group.children.map((c) => c.meta.name);
+    for (const single of runs) {
+      if (token.isCancellationRequested) break;
+      const marked = wholeFile ? group.children : group.children.filter((c) => c.meta.name === single);
+      for (const c of marked) run.started(c.item);
+      const outcome = await runTestFile(group, kind, single, {
+        host, runner, minitestDir, mspecDir, cwd, envFor, withCoverage, token, run,
+      });
+      for (const c of marked) {
+        const result = outcome.get(c.meta.name);
+        if (!result) run.skipped(c.item);
+        else if (result.status === "passed") run.passed(c.item);
+        else if (result.status === "skipped") run.skipped(c.item);
+        else {
+          const message = new vscode.TestMessage(result.message || result.status);
+          if (result.file && result.line) {
+            message.location = new vscode.Location(vscode.Uri.file(result.file), new vscode.Position(result.line - 1, 0));
+          }
+          run.failed(c.item, message);
+        }
+      }
+    }
+  }
+  if (withCoverage) reportCoverage();
+  run.done();
+}
+
+async function runTestFile(group, kind, single, ctx) {
+  const file = group.fileUri.fsPath;
+  let argv;
+  if (kind === "mspec") {
+    if (!ctx.mspecDir || !fs.existsSync(path.join(ctx.mspecDir, "bin", "mspec-run"))) {
+      return new Map(group.children.map((c) => [c.meta.name, { status: "errored", message: "no spec/mspec tree in this workspace" }]));
+    }
+    argv = mspecArgv({ bundle: ctx.runner, mspecDir: ctx.mspecDir, file, example: single || undefined });
+  } else {
+    argv = minitestArgv({ bundle: ctx.runner, minitestDir: ctx.minitestDir, file, name: single || undefined });
+  }
+  if (ctx.withCoverage) argv = coverageArgv(argv);
+  const result = await spawnCapture(ctx.host.command, argv,
+    { cwd: ctx.cwd, env: ctx.envFor(), token: ctx.token });
+  const out = `${result.stdout}\n${result.stderr}`;
+  ctx.run.appendOutput(out.replace(/\n/g, "\r\n"));
+  const report = kind === "mspec" ? parseMspecReport(out) : parseMinitestReport(out);
+  if (!report.ran) {
+    const why = result.code === 0 ? "no test report" : `exit ${result.code}`;
+    return new Map(group.children.map((c) => [c.meta.name, { status: "errored", message: `the run answered ${why}` }]));
+  }
+  return new Map(report.results.map((r) => [r.name, r]));
+}
+
+function coverageOutDir() {
+  if (!coverageDir) {
+    coverageDir = fs.mkdtempSync(path.join(os.tmpdir(), "opal-vscode-coverage-"));
+  } else {
+    for (const name of fs.readdirSync(coverageDir)) fs.rmSync(path.join(coverageDir, name)); // fresh dumps per run
+  }
+  return coverageDir;
+}
+
+function workspaceCoverage(merged) {
+  const folders = vscode.workspace.workspaceFolders || [];
+  const roots = folders.map((f) => f.uri.fsPath + path.sep);
+  const inside = new Map([...merged].filter(([p]) => roots.some((r) => p.startsWith(r))));
+  return inside.size ? inside : merged;
+}
+
+function reportCoverage() {
+  const dumps = [];
+  if (coverageDir) {
+    for (const name of fs.readdirSync(coverageDir)) {
+      if (name.startsWith("dump-") && name.endsWith(".json")) {
+        try { dumps.push(JSON.parse(fs.readFileSync(path.join(coverageDir, name), "utf8"))); } catch { /* a partial dump is no coverage */ }
+      }
+    }
+  }
+  if (!dumps.length) return;
+  lastCoverage = workspaceCoverage(mergeCoverage(dumps));
+  applyCoverageDecorations(lastCoverage);
+  const totals = coverageTotals(lastCoverage);
+  if (!coverageStatusItem) {
+    coverageStatusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90);
+    coverageStatusItem.command = "opal.coverageSummary";
+    extensionContext.subscriptions.push(coverageStatusItem);
+  }
+  coverageStatusItem.text = `$(pass) Opal: coverage ${totals.percent}%`;
+  coverageStatusItem.tooltip = `${totals.covered}/${totals.registered} statement lines covered - click for the summary`;
+  coverageStatusItem.show();
+}
+
+function coverageTypesFor() {
+  if (!coverageTypes) {
+    coverageTypes = {
+      covered: vscode.window.createTextEditorDecorationType({
+        backgroundColor: "rgba(0, 160, 60, 0.13)",
+        overviewRulerColor: "rgba(0, 160, 60, 0.7)", overviewRulerLane: vscode.OverviewRulerLane.Left,
+      }),
+      uncovered: vscode.window.createTextEditorDecorationType({
+        backgroundColor: "rgba(220, 50, 50, 0.16)",
+        overviewRulerColor: "rgba(220, 50, 50, 0.8)", overviewRulerLane: vscode.OverviewRulerLane.Left,
+      }),
+    };
+    extensionContext.subscriptions.push({
+      dispose: () => { coverageTypes.covered.dispose(); coverageTypes.uncovered.dispose(); coverageTypes = null; },
+    });
+  }
+  return coverageTypes;
+}
+
+function applyCoverageDecorations(merged) {
+  const types = coverageTypesFor();
+  for (const editor of vscode.window.visibleTextEditors) {
+    const entry = merged.get(editor.document.uri.fsPath);
+    if (!entry) {
+      editor.setDecorations(types.covered, []);
+      editor.setDecorations(types.uncovered, []);
+      continue;
+    }
+    const covered = [];
+    const uncovered = [];
+    for (const line of entry.lines) { // dump lines are 1-based
+      (entry.covered.has(line) ? covered : uncovered).push(new vscode.Range(line - 1, 0, line - 1, 1e4));
+    }
+    editor.setDecorations(types.covered, covered);
+    editor.setDecorations(types.uncovered, uncovered);
+  }
+}
+
+let coveragePanel = null;
+function showCoverageSummary() {
+  if (!lastCoverage) {
+    vscode.window.showInformationMessage("Opal: no coverage data yet - use the Run with coverage profile in the Testing view.");
+    return;
+  }
+  if (!coveragePanel) {
+    coveragePanel = vscode.window.createWebviewPanel("opalCoverage", "Opal: Coverage", vscode.ViewColumn.One, {});
+    coveragePanel.onDidDispose(() => { coveragePanel = null; });
+  }
+  coveragePanel.webview.html = coverageSummaryHtml(lastCoverage);
+}
+
 function activate(context) {
   extensionContext = context;
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90);
@@ -770,6 +1039,7 @@ function activate(context) {
     vscode.commands.registerCommand("opal.openConsole", openConsole),
     vscode.commands.registerCommand("opal.serve", serve),
     vscode.commands.registerCommand("opal.openPreview", openPreview),
+    vscode.commands.registerCommand("opal.coverageSummary", showCoverageSummary),
   );
 
   // The server never reads workspace/didChangeConfiguration (it is a stdio

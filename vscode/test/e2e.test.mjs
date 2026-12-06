@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,6 +14,7 @@ const require = createRequire(import.meta.url);
 const { runArgv, compileArgv, sexpArgv } = require("../client/toolchain.js");
 const { resolveSeaNode, buildExeArgv, exeOutputPath } = require("../client/executables.js");
 const { toolchainEnv } = require("../client/host.js");
+const { minitestArgv, mspecArgv, coverageArgv, parseMinitestReport, parseMspecReport, mergeCoverage } = require("../client/tests.js");
 
 const HERE = import.meta.dirname;
 const RUN = join(HERE, "..", "vendor", "opal-run.cjs");
@@ -29,9 +30,9 @@ const t3Skip = skip || (existsSync(GEM) && existsSync(BUNDLER) && existsSync(IRB
 // The same env policy the terminals get (S12), over this process.
 const env = toolchainEnv({ kind: "path", command: process.execPath, env: {} }, { base: process.env });
 
-function spawnP(argv, command = process.execPath, { cwd, stdin = null } = {}) {
+function spawnP(argv, command = process.execPath, { cwd, stdin = null, extraEnv = {} } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(command, argv, { env, cwd });
+    const child = spawn(command, argv, { env: { ...env, ...extraEnv }, cwd });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (c) => { stdout += c; });
@@ -170,6 +171,119 @@ test("the vendored up bundle asks for its rackup file", { skip: t3Skip }, async 
     const run = await spawnP([], UP, { cwd: dir }); // no config.ru anywhere
     assert.notEqual(run.code, 0);
     assert.match(`${run.stdout}${run.stderr}`, /no rackup file/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- T3b e2e: the Test Explorer engines and the coverage overlay ----
+
+const MINITEST = join(HERE, "..", "vendor", "minitest");
+const MSPEC = join(HERE, "..", "..", "spec", "mspec");
+const engineSkip = skip || (existsSync(MINITEST) ? false : "vendor/minitest missing: re-assemble the vendor payload");
+const mspecSkip = engineSkip || (existsSync(join(MSPEC, "bin", "mspec-run")) ? false : "the spec/mspec submodule is not checked out");
+
+const MINI_SRC = `require "test/unit"
+
+class DemoTest < Test::Unit::TestCase
+  def test_good
+    assert_equal 1, 1
+  end
+
+  def test_bad
+    assert_equal 2, 3
+  end
+
+  def test_skipped
+    skip "not ready"
+  end
+
+  def test_boom
+    raise "boom"
+  end
+end
+`;
+
+test("the minitest engine reports every verdict through the vendored payload", { skip: engineSkip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opal-vscode-tests-"));
+  try {
+    const file = join(dir, "demo_test.rb");
+    writeFileSync(file, MINI_SRC);
+    const run = await spawnP(minitestArgv({ bundle: RUN, minitestDir: MINITEST, file }));
+    const report = parseMinitestReport(`${run.stdout}\n${run.stderr}`);
+    assert.equal(report.ran, true, `${run.stdout}\n${run.stderr}`);
+    assert.deepEqual([report.runs, report.failures, report.errors, report.skips], [4, 1, 1, 1]);
+    const byName = Object.fromEntries(report.results.map((r) => [r.name, r.status]));
+    assert.deepEqual(byName, {
+      "DemoTest#test_good": "passed",
+      "DemoTest#test_bad": "failed",
+      "DemoTest#test_skipped": "skipped",
+      "DemoTest#test_boom": "errored",
+    });
+    const bad = report.results.find((r) => r.name === "DemoTest#test_bad");
+    assert.equal(bad.file, file); // the failure points at the fixture line
+    assert.equal(bad.line, 9);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("one test at a time: minitest -n and the mspec -e filter", { skip: engineSkip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opal-vscode-tests-"));
+  try {
+    const file = join(dir, "demo_test.rb");
+    writeFileSync(file, MINI_SRC);
+    const single = await spawnP(minitestArgv({ bundle: RUN, minitestDir: MINITEST, file, name: "DemoTest#test_good" }));
+    const report = parseMinitestReport(`${single.stdout}\n${single.stderr}`);
+    assert.equal(report.runs, 1);
+    assert.deepEqual(report.results.map((r) => `${r.name}=${r.status}`), ["DemoTest#test_good=passed"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the mspec engine names every example through the vendored payload", { skip: mspecSkip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opal-vscode-mspec-"));
+  try {
+    const file = join(dir, "demo_spec.rb");
+    writeFileSync(file, `describe "Demo thing" do
+  it "passes" do
+    [1, 2].should == [1, 2]
+  end
+  it "fails" do
+    [1, 2].should == [1, 3]
+  end
+end
+`);
+    const run = await spawnP(mspecArgv({ bundle: RUN, mspecDir: MSPEC, file }));
+    const report = parseMspecReport(`${run.stdout}\n${run.stderr}`);
+    assert.equal(report.ran, true, `${run.stdout}\n${run.stderr}`);
+    assert.deepEqual(report.results.map((r) => `${r.name}=${r.status}`), [
+      "Demo thing passes=passed",
+      "Demo thing fails=failed",
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a --coverage run leaves line dumps the overlay can merge", { skip: engineSkip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opal-vscode-cov-"));
+  try {
+    const file = join(dir, "demo_test.rb");
+    writeFileSync(file, MINI_SRC);
+    const out = join(dir, "dumps");
+    const run = await spawnP(coverageArgv(minitestArgv({ bundle: RUN, minitestDir: MINITEST, file })),
+      process.execPath, { extraEnv: { OPAL_COVERAGE_OUTPUT: out } });
+    assert.match(`${run.stdout}${run.stderr}`, /4 runs/, run.stderr);
+    const dumps = readdirSync(out).filter((n) => n.startsWith("dump-")).map((n) => JSON.parse(readFileSync(join(out, n), "utf8")));
+    assert.ok(dumps.length >= 1);
+    const merged = mergeCoverage(dumps);
+    const entry = merged.get(file); // keyed by the file path as given
+    assert.ok(entry, `the fixture is in the dump: ${[...merged.keys()].join(", ")}`);
+    assert.ok(entry.registered >= 6);
+    assert.ok(entry.covered.has(5), "test_good's assert is covered");
+    assert.ok(entry.covered.has(9), "test_bad's assert ran too");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

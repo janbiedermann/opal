@@ -4,7 +4,7 @@
 // and packages the VSIX. The bundles are gitignored build outputs like the
 // other exe/* files: run `npm run build` first (or npm run build-vscode after
 // the individual bundle tasks). SEA outputs (*.exe) are never packaged.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT } from "./testing/common.mjs";
@@ -30,6 +30,14 @@ const BUNDLES = [
   ["exe/up", "opal-up.cjs"],
 ];
 
+// The Test Explorer runs user minitest files through opal-run.cjs, and the
+// drill payload carries no test frameworks - the repo's vendored-minitest
+// (the same tree tasks/testing/minitest.mjs runs) rides along as Ruby
+// sources behind an -I.
+const TREES = [
+  ["vendored-minitest", "minitest"],
+];
+
 function assemble() {
   rmSync(VENDOR, { recursive: true, force: true });
   mkdirSync(VENDOR, { recursive: true });
@@ -43,6 +51,16 @@ function assemble() {
     }
     copyFileSync(from, join(VENDOR, name));
     console.log(`vendored ${source} (${(statSync(from).size / 1024 / 1024).toFixed(1)} MB) -> vscode/vendor/${name}`);
+  }
+  for (const [source, name] of TREES) {
+    const from = join(ROOT, source);
+    if (!existsSync(from)) {
+      console.error(`opal: ${source} is missing (a vendored tree of the checkout)`);
+      missing = true;
+      continue;
+    }
+    cpSync(from, join(VENDOR, name), { recursive: true });
+    console.log(`vendored ${source}/ -> vscode/vendor/${name}/`);
   }
   return !missing;
 }
