@@ -49,13 +49,17 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `toolchain.test.mjs` and `e2e.test.mjs` drive the *vendored* payload for
   the Lint/Run/Compile contracts and skip when `vendor/` is not assembled),
   `vendor/` (gitignored: `tasks/vscode.mjs` copies the built `exe/lsp`,
-  `exe/drill`, `exe/opal-bundle` bundles in as `opal-lsp.mjs`/`opal-run.cjs`/
-  `opal-build.mjs`) and the `.vsix` (also gitignored) - `npm run build-vscode`
+  `exe/drill`, `exe/opal-bundle`, `exe/gem`, `exe/bundler`, `exe/irb` and
+  `exe/up` bundles in as `opal-lsp.mjs`/`opal-run.cjs`/`opal-build.mjs` plus
+  `opal-gem.cjs`/`opal-bundler.cjs`/`opal-irb.cjs`/`opal-up.cjs`) and the
+  `.vsix` (also gitignored) - `npm run build-vscode`
   (add `-- --assemble-only` to skip vsce packaging; run `npm run build` first).
-  The extensions there are load-bearing: `exe/drill` is CommonJS (it splices
-  runtime JavaScript with raw `require`, and the extensionless `exe/*` parse
-  as CJS for want of a package.json `type`), so shipping it as `.mjs` answers
-  "require is not defined" at boot; `exe/lsp` and `exe/opal-bundle` are ESM.
+  The extensions there are load-bearing: `exe/drill` and the four T3 bundles
+  are CommonJS (they splice runtime JavaScript with raw `require`, and the
+  extensionless `exe/*` parse as CJS for want of a package.json `type`), so
+  shipping one as `.mjs` answers "require is not defined" at boot, masked by
+  `$uncaught_exception`'s `e instanceof Opal.SystemExit` crash; only `exe/lsp`
+  and `exe/opal-bundle` are ESM.
   The T0/T1 commands ride the server's custom requests
   (`opalLsp/showSyntaxTree`, `opalLsp/compileToJs`), `exe/lsp
   --check DIR --json`, and the `runArgv`/`compileArgv` mapping of the
@@ -67,7 +71,12 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   skips a `.mjs` entry, which the vendored opal-build.mjs always is; the
   build terminal's shell is the found node, `--compile-to-exe node` writes
   the executable at `-o`, and the download lands in the CLI's own
-  `~/.cache/opal-node` entry.
+  `~/.cache/opal-node` entry. The T3 terminal commands (client/projects.js:
+  command tables + argv + the TCP `waitForPort` preview gate) drive the four
+  new bundles: Gem Command, Bundle Command (quick pick or free arguments),
+  Open IRB Console (the editor pty is a TTY, so reline's raw driver works),
+  and Serve/`-p` + Open Preview - exe/up prints no ready line, so the port
+  probe is the signal.
 - `docs/` provides documentation for contributors and users.
 - `tasks/` holds the development scripts (`tasks/*.mjs`, run with `node`).
 
