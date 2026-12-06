@@ -76,7 +76,17 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   new bundles: Gem Command, Bundle Command (quick pick or free arguments),
   Open IRB Console (the editor pty is a TTY, so reline's raw driver works),
   and Serve/`-p` + Open Preview - exe/up prints no ready line, so the port
-  probe is the signal.
+  probe is the signal. The Test Explorer (client/tests.js: static scan,
+  run argv, report parsers, coverage merge) runs minitest through
+  `vendor/minitest/` (tasks/vscode.mjs TREES copies `vendored-minitest/` in
+  - the drill payload carries no test framework) always with `--verbose`
+  (skip details are hidden otherwise; verdict lines + `N) Failure/Error`
+  blocks), and MSpec only against the workspace's `spec/mspec` tree with the
+  mspec task's build-time stubs (`fiddle`, the launchable formatter) plus
+  `-ropal-parser` (mspec loads spec files at run time). `--coverage` must
+  sit after the bundle and before the file (a trailing one reaches
+  minitest's parser); dumps ride `OPAL_COVERAGE_OUTPUT` and their
+  1-based line indices feed the editor decorations + summary webview.
 - `docs/` provides documentation for contributors and users.
 - `tasks/` holds the development scripts (`tasks/*.mjs`, run with `node`).
 
