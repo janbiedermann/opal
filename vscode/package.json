@@ -114,6 +114,26 @@
       {
         "command": "opal.buildExe",
         "title": "Opal: Build Executable"
+      },
+      {
+        "command": "opal.gemCommand",
+        "title": "Opal: Gem Command"
+      },
+      {
+        "command": "opal.bundlerCommand",
+        "title": "Opal: Bundle Command"
+      },
+      {
+        "command": "opal.openConsole",
+        "title": "Opal: Open IRB Console"
+      },
+      {
+        "command": "opal.serve",
+        "title": "Opal: Serve"
+      },
+      {
+        "command": "opal.openPreview",
+        "title": "Opal: Open Preview"
       }
     ],
     "menus": {
@@ -263,6 +283,16 @@
           },
           "default": [],
           "description": "ARGV for Run File (passed after -- so flags survive)."
+        },
+        "opal.serve.port": {
+          "type": "number",
+          "default": 3000,
+          "description": "TCP port for Opal: Serve (exe/up -p)."
+        },
+        "opal.serve.configPath": {
+          "type": "string",
+          "default": "config.ru",
+          "description": "The rackup file for Opal: Serve (relative to the first workspace folder, or absolute)."
         },
         "opal.browser.chrome": {
           "type": "string",

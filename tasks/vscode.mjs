@@ -14,14 +14,20 @@ const VENDOR = join(EXT, "vendor");
 
 // M2 ships the three bundles the editor needs; M6 adds the gem/bundler/up/irb
 // ones for the terminal commands. The extension preserves each bundle's
-// module format: exe/lsp and exe/opal-bundle are ESM (.mjs), exe/drill is
-// CommonJS - it splices runtime JavaScript with raw `require`, and renaming
-// it .mjs would answer "require is not defined" at boot (the repo's
+// module format: only exe/lsp and exe/opal-bundle are ESM (.mjs) - pure
+// js_linker graphs. exe/drill and the four T3 bundles carry spliced runtime
+// JavaScript with raw `require`, so they are CommonJS (.cjs); renaming one of
+// those .mjs answers "require is not defined" at boot, masked by
+// $uncaught_exception's `e instanceof Opal.SystemExit` crash (the repo's
 // extensionless exe/* parse as CJS for want of a package.json "type").
 const BUNDLES = [
   ["exe/lsp", "opal-lsp.mjs"],
   ["exe/drill", "opal-run.cjs"],
   ["exe/opal-bundle", "opal-build.mjs"],
+  ["exe/gem", "opal-gem.cjs"],
+  ["exe/bundler", "opal-bundler.cjs"],
+  ["exe/irb", "opal-irb.cjs"],
+  ["exe/up", "opal-up.cjs"],
 ];
 
 function assemble() {

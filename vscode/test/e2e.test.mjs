@@ -18,20 +18,26 @@ const { toolchainEnv } = require("../client/host.js");
 const HERE = import.meta.dirname;
 const RUN = join(HERE, "..", "vendor", "opal-run.cjs");
 const BUILD = join(HERE, "..", "vendor", "opal-build.mjs");
+const GEM = join(HERE, "..", "vendor", "opal-gem.cjs");
+const BUNDLER = join(HERE, "..", "vendor", "opal-bundler.cjs");
+const IRB = join(HERE, "..", "vendor", "opal-irb.cjs");
+const UP = join(HERE, "..", "vendor", "opal-up.cjs");
 const FIXTURE = join(HERE, "..", "..", "examples", "exe", "simple.rb");
 const skip = existsSync(RUN) && existsSync(BUILD) ? false : "vendor payload missing: npm run build-vscode -- --assemble-only";
+const t3Skip = skip || (existsSync(GEM) && existsSync(BUNDLER) && existsSync(IRB) && existsSync(UP) ? false : "the T3 bundles are not vendored yet");
 
 // The same env policy the terminals get (S12), over this process.
 const env = toolchainEnv({ kind: "path", command: process.execPath, env: {} }, { base: process.env });
 
-function spawnP(argv, command = process.execPath) {
+function spawnP(argv, command = process.execPath, { cwd, stdin = null } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(command, argv, { env });
+    const child = spawn(command, argv, { env, cwd });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (c) => { stdout += c; });
     child.stderr.on("data", (c) => { stderr += c; });
     child.on("close", (code) => resolve({ code, stdout, stderr }));
+    if (stdin !== null) child.stdin.end(stdin);
   });
 }
 
@@ -131,6 +137,39 @@ test("Build Executable produces a standalone program", { skip: exeSkip }, async 
     const run = await spawnP([], out); // the exe needs no node beside it
     assert.equal(run.code, 0, run.stderr);
     assert.match(run.stdout, /It works! Very cool app!/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- T3 e2e: the vendored gem / bundler / irb / up bundles ----
+
+test("the vendored gem bundle answers the CLI", { skip: t3Skip }, async () => {
+  const version = await spawnP(["--version"], GEM);
+  assert.equal(version.code, 0, version.stderr);
+  assert.match(version.stdout, /^\d+\.\d+\.\d+/);
+  const list = await spawnP(["list"], GEM); // offline: the local gem directory only
+  assert.equal(list.code, 0, list.stderr);
+});
+
+test("the vendored bundler bundle answers the CLI", { skip: t3Skip }, async () => {
+  const version = await spawnP(["--version"], BUNDLER);
+  assert.equal(version.code, 0, version.stderr);
+  assert.match(version.stdout, /^\d+\.\d+\.\d+/);
+});
+
+test("the vendored irb bundle evaluates a piped session", { skip: t3Skip }, async () => {
+  const session = await spawnP([], IRB, { stdin: 'puts "console: #{40 + 2}"\n' });
+  assert.equal(session.code, 0, session.stderr);
+  assert.match(session.stdout, /console: 42/);
+});
+
+test("the vendored up bundle asks for its rackup file", { skip: t3Skip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opal-vscode-up-"));
+  try {
+    const run = await spawnP([], UP, { cwd: dir }); // no config.ru anywhere
+    assert.notEqual(run.code, 0);
+    assert.match(`${run.stdout}${run.stderr}`, /no rackup file/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

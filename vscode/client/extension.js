@@ -24,6 +24,9 @@ const {
 const {
   resolveSeaNode, downloadPlan, downloadSeaNode, exeOutputPath, buildExeArgv, DIST_URL, SEA_NODE_MAJOR,
 } = require("./executables.js");
+const {
+  GEM_COMMANDS, BUNDLER_COMMANDS, gemArgv, bundlerArgv, irbArgv, serveArgv, serveUrl, waitForPort, resolveConfigPath,
+} = require("./projects.js");
 
 const ENABLED_KEY = "opal.server.enabled";
 const ASKED_KEY = "opal.firstRunAsked";
@@ -35,6 +38,8 @@ let lintCollection = null; // the `Opal: Lint Workspace` findings
 let lastRun = null; // the last Run command's spawn, for Run Again
 let watchTerminal = null; // one watch at a time
 let extensionContext = null; // activate()'s context, for the vendored bundles
+let serveTerminal = null; // one `Opal: Serve` at a time
+let lastServe = null; // { port }, for `Opal: Open Preview`
 let restarting = null; // the in-flight restart, so settings bursts restart once
 
 function config() {
@@ -645,6 +650,93 @@ async function buildExe() {
   terminal.show(true);
 }
 
+// ---- T3 commands (M6): gems, Bundler, the console, serve ----
+
+function cwdForTool() {
+  const folders = vscode.workspace.workspaceFolders || [];
+  return folders.length ? folders[0].uri.fsPath : undefined;
+}
+
+function splitArgs(text) {
+  return text.trim().length ? text.trim().split(/\s+/) : [];
+}
+
+// A known subcommand or free arguments - the quick pick keeps the whole CLI
+// reachable without a wall of commands.
+async function pickSubcommand(commands, placeHolder) {
+  const picked = await vscode.window.showQuickPick(
+    [{ label: "Other arguments\u2026", sub: null }, ...commands.map((c) => ({ label: c, sub: c }))],
+    { placeHolder },
+  );
+  if (!picked) return null;
+  if (picked.sub !== null) return picked.sub;
+  const text = await vscode.window.showInputBox({ prompt: placeHolder });
+  return text === undefined ? null : text;
+}
+
+async function toolTerminal(bundleName, commands, name, argvFor) {
+  const bundle = bundledTool(extensionContext, bundleName);
+  if (!bundle) return;
+  const choice = await pickSubcommand(commands, `Opal: ${name} command (a subcommand, or arguments of your own)`);
+  if (choice === null) return;
+  const args = splitArgs(choice);
+  spawnToolTerminal(`Opal: ${name} ${args.join(" ")}`.trim(), argvFor({ bundle, args }), cwdForTool());
+}
+
+function gemCommand() {
+  return toolTerminal("opal-gem.cjs", GEM_COMMANDS, "gem", gemArgv);
+}
+
+function bundlerCommand() {
+  return toolTerminal("opal-bundler.cjs", BUNDLER_COMMANDS, "bundle", bundlerArgv);
+}
+
+// The REPL: a terminal whose shell is the host Node running the vendored
+// irb - the editor's pty is a TTY, so reline takes its raw-mode driver.
+function openConsole() {
+  const bundle = bundledTool(extensionContext, "opal-irb.cjs");
+  if (!bundle) return;
+  spawnToolTerminal("Opal: IRB console", irbArgv({ bundle }), cwdForTool());
+}
+
+function serveSettings() {
+  return {
+    port: Number(config().get("opal.serve.port")) || 3000,
+    configPath: config().get("opal.serve.configPath") || "config.ru",
+  };
+}
+
+// `Opal: Serve`: exe/up on opal.serve.port, one server at a time. exe/up
+// prints no ready line, so waitForPort is the signal that the preview can
+// open; rack itself arrives through `Opal: bundle install` (examples/up).
+async function serve() {
+  const bundle = bundledTool(extensionContext, "opal-up.cjs");
+  if (!bundle) return;
+  const { port, configPath } = serveSettings();
+  const cwd = cwdForTool();
+  const ru = resolveConfigPath(configPath, { cwd, exists: fs.existsSync });
+  if (!fs.existsSync(ru)) {
+    vscode.window.showWarningMessage(`Opal: nothing to serve: no ${ru}. Open the application's folder or set opal.serve.configPath.`);
+    return;
+  }
+  if (serveTerminal) serveTerminal.dispose(); // one server at a time
+  const run = spawnToolTerminal(`Opal: serve :${port}`, serveArgv({ bundle, port, configPath: ru }), cwd);
+  serveTerminal = run ? run.terminal : null;
+  lastServe = { port };
+  if (await waitForPort(port)) {
+    const answer = await vscode.window.showInformationMessage(`Opal: serving ${ru} at ${serveUrl(port)}`, "Open preview");
+    if (answer === "Open preview") openPreview();
+  }
+}
+
+function openPreview() {
+  if (!lastServe) {
+    vscode.window.showInformationMessage("Opal: nothing is being served yet - run Opal: Serve.");
+    return;
+  }
+  vscode.commands.executeCommand("vscode.open", vscode.Uri.parse(serveUrl(lastServe.port)));
+}
+
 function activate(context) {
   extensionContext = context;
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90);
@@ -673,6 +765,11 @@ function activate(context) {
     vscode.commands.registerCommand("opal.watchFile", watchFile),
     vscode.commands.registerCommand("opal.showSexp", showSexp),
     vscode.commands.registerCommand("opal.buildExe", buildExe),
+    vscode.commands.registerCommand("opal.gemCommand", gemCommand),
+    vscode.commands.registerCommand("opal.bundlerCommand", bundlerCommand),
+    vscode.commands.registerCommand("opal.openConsole", openConsole),
+    vscode.commands.registerCommand("opal.serve", serve),
+    vscode.commands.registerCommand("opal.openPreview", openPreview),
   );
 
   // The server never reads workspace/didChangeConfiguration (it is a stdio

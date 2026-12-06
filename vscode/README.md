@@ -47,7 +47,11 @@ in Chrome`, `Run in Firefox`, `Compile File`, `Compile App`, `Watch File` and
 with the right environment and `$0`; `Opal: Build Executable` turns the
 active file into a standalone program (finding or downloading a suitable
 Node.js first, as in "How it runs") and offers to run it when the build
-terminal closes. `Opal: Enable for this workspace`,
+terminal closes. `Opal: Gem Command` and `Opal: Bundle Command` drive the
+bundled `gem` and `bundler` in a terminal (pick a subcommand or type your
+own arguments), `Opal: Open IRB Console` starts the REPL, and `Opal: Serve`
+runs the workspace's `config.ru` through the dev server - when the port
+answers, `Opal: Open preview` opens it in the editor browser. `Opal: Enable for this workspace`,
 `Opal: Disable`, `Opal: Restart Language Server` and `Opal: Menu` (the
 status-bar item) manage the choice.
 
@@ -66,6 +70,7 @@ status-bar item) manage the choice.
 | `opal.compiler.*` | run/compile options: `arityCheck`, `await`, `sourceLocation`, `dynamicRequire`, `missingRequire`, `gems` |
 | `opal.compile.*` | output shaping: `minify`, `mangle`, `dce`, `esm`, `library`, `noOpal`, `outputDirectory` (Compile App) |
 | `opal.run.arguments` | ARGV for Run File |
+| `opal.serve.port` / `opal.serve.configPath` | the port and rackup file for Opal: Serve |
 | `opal.browser.chrome` / `.firefox` | browser binaries for the `-R` runners (empty searches PATH, as the runners do) |
 
 ## Building and running from the repository

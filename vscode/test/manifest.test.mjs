@@ -33,7 +33,7 @@ describe("the manifest", () => {
 
   test("every opal.* key the client reads is declared", () => {
     const declared = Object.keys(manifest.contributes.configuration.properties).sort();
-    const read = new Set([...extensionSource.matchAll(/"(opal\.(?:server|node|compiler|compile|run|browser)\.[a-zA-Z]+|opal\.gemPaths)"/g)].map((m) => m[1]));
+    const read = new Set([...extensionSource.matchAll(/"(opal\.(?:server|node|compiler|compile|run|browser|serve)\.[a-zA-Z]+|opal\.gemPaths)"/g)].map((m) => m[1]));
     // ENABLED_KEY is read through a constant: include what it names
     read.add("opal.server.enabled");
     assert.deepEqual([...read].sort(), declared);
