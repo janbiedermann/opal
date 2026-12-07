@@ -33,7 +33,7 @@ describe("the manifest", () => {
 
   test("every opal.* key the client reads is declared", () => {
     const declared = Object.keys(manifest.contributes.configuration.properties).sort();
-    const read = new Set([...extensionSource.matchAll(/"(opal\.(?:server|node|compiler|compile|run|browser|serve|test)\.[a-zA-Z]+|opal\.gemPaths)"/g)].map((m) => m[1]));
+    const read = new Set([...extensionSource.matchAll(/"(opal\.(?:server|node|compiler|compile|run|browser|serve|test|debug)\.[a-zA-Z]+|opal\.gemPaths)"/g)].map((m) => m[1]));
     // ENABLED_KEY is read through a constant: include what it names
     read.add("opal.server.enabled");
     assert.deepEqual([...read].sort(), declared);
@@ -43,6 +43,19 @@ describe("the manifest", () => {
     assert.deepEqual(manifest.extensionKind, ["workspace"]);
     assert.equal(manifest.main, "./client/extension.js");
     assert.match(manifest.engines.vscode, /^\^1\.(9[0-9]|[1-9][0-9]{2,})\./);
+  });
+
+  test("the launch.json snippets point at the debug artifact (M-A)", () => {
+    const contributed = manifest.contributes.debuggers.find((d) => d.type === "node");
+    const snippet = contributed.configurationSnippets.find((s) => s.label.startsWith("Opal:"));
+    assert.match(snippet.body.program, /\$\{workspaceFolder\}\/\.opal-debug\/.*\/index\.js/);
+    assert.equal(snippet.body.stopOnEntry, true);
+    assert.deepEqual(snippet.body.skipFiles, ["**/opal/*/corelib/**", "**/opal/*/runtime/**", "**/opal/*/opal.js"]);
+    // the context menu keeps its order: Debug File sits right after Run File
+    const context = manifest.contributes.menus["editor/context"];
+    const order = context.filter((m) => m.group && m.group.startsWith("opal@")).map((m) => m.command);
+    const at = order.indexOf("opal.runFile");
+    assert.ok(at >= 0 && order[at + 1] === "opal.debugFile", order.join(", "));
   });
 
   test("the Marketplace presentation carries the Opal logo, not new artwork", () => {

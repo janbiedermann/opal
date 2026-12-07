@@ -2,10 +2,12 @@
 // dir-mode debug build through the vendored opal-build.mjs, the dir-mode
 // artifact layout, and the inline js-debug launch config. The §6 traps are
 // avoided by construction here: the artifact lives inside the workspace (so
-// js-debug's default resolveSourceMapLocations covers it), the maps'
-// sourceRoot already resolves the copied source tree, and neither
-// resolveSourceMapLocations nor sourceMapPathOverrides is ever emitted
-// (traps 3 and 5 never fire).
+// js-debug's default resolveSourceMapLocations covers it), and the dir-mode
+// map of an absolute entry bridges both languages by itself - the Ruby
+// source is the editor file's own path (clicks bind, frames name the real
+// file) and the x-string mirrors resolve through sourceRoot onto the copied
+// tree (builder.mjs writeDirectory). Neither resolveSourceMapLocations nor
+// sourceMapPathOverrides is ever emitted (traps 3 and 5 never fire).
 "use strict";
 
 const path = require("node:path");
@@ -41,6 +43,15 @@ function debugArtifactLayout({ out, opalEntries = [] }) {
   };
 }
 
+// The artifact directory for one entry file: <workspaceFolder>/<outputDir>/
+// <entry-basename>/ (outputDir is opal.debug.outputDir, absolute paths used
+// as given). Disposable output; each entry gets its own directory so
+// debugging a second file never disturbs the first.
+function debugOutPath({ workspaceFolder, outputDir = ".opal-debug", file }) {
+  const name = path.basename(file).replace(/\.rb$/, "");
+  return path.join(path.isAbsolute(outputDir) ? outputDir : path.join(workspaceFolder, outputDir), name);
+}
+
 // js-debug skipFiles: corelib and runtime are the runtime's own machinery -
 // stepped over by default, clickable through in the UI. The `*` slot matches
 // both halves of the tree at once: opal/<version>/ (the compiled modules)
@@ -65,4 +76,4 @@ function launchConfig({ name, out, stopOnEntry = true, skipCorelib = true }) {
   };
 }
 
-module.exports = { debugBuildArgv, debugArtifactLayout, launchConfig, SKIP_FILES };
+module.exports = { debugBuildArgv, debugOutPath, debugArtifactLayout, launchConfig, SKIP_FILES };

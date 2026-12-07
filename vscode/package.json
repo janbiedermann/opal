@@ -106,6 +106,16 @@
         "title": "Opal: Run in Firefox"
       },
       {
+        "command": "opal.debugFile",
+        "title": "Opal: Debug File",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "opal.debugAgain",
+        "title": "Opal: Debug Again",
+        "icon": "$(debug-restart)"
+      },
+      {
         "command": "opal.compileFile",
         "title": "Opal: Compile File"
       },
@@ -177,6 +187,13 @@
           "when": "editorLangId == ruby"
         },
         {
+          "command": "opal.debugFile",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.debugAgain"
+        },
+        {
           "command": "opal.compileFile",
           "when": "editorLangId == ruby"
         },
@@ -214,14 +231,19 @@
           "group": "opal@3"
         },
         {
+          "command": "opal.debugFile",
+          "when": "editorLangId == ruby",
+          "group": "opal@4"
+        },
+        {
           "command": "opal.runSelection",
           "when": "editorLangId == ruby && editorHasSelection",
-          "group": "opal@4"
+          "group": "opal@5"
         },
         {
           "command": "opal.buildExe",
           "when": "editorLangId == ruby",
-          "group": "opal@5"
+          "group": "opal@6"
         }
       ]
     },
@@ -415,9 +437,54 @@
           "type": "string",
           "default": "",
           "description": "Firefox binary for Opal: Run in Firefox (MOZILLA_FIREFOX_BINARY). Empty searches firefox and firefox-esr."
+        },
+        "opal.debug.stopOnEntry": {
+          "type": "boolean",
+          "default": true,
+          "description": "Pause at the artifact entry line when a debug session starts, so breakpoints bind while the source maps parse. Turn it off for programs you only resume and inspect."
+        },
+        "opal.debug.xstringSourceMaps": {
+          "type": "boolean",
+          "default": true,
+          "description": "Build debug artifacts with x-string mirror sources: the JavaScript inside `x-strings` breaks and steps at its own lines, in the same session as the Ruby. Costs map size on big builds."
+        },
+        "opal.debug.skipCorelib": {
+          "type": "boolean",
+          "default": true,
+          "description": "Step over corelib/runtime frames by default; the call stack can still click into them."
+        },
+        "opal.debug.outputDir": {
+          "type": "string",
+          "default": ".opal-debug",
+          "description": "Where Opal: Debug File writes its artifacts (relative to the file's workspace folder, or absolute). Disposable output - gitignore it."
         }
       }
-    }
+    },
+    "debuggers": [
+      {
+        "type": "node",
+        "configurationSnippets": [
+          {
+            "label": "Opal: Debug directory build",
+            "description": "Debug the .opal-debug directory build of an Opal program: Ruby sources and x-string mirror sources, via the artifact's source maps.",
+            "body": {
+              "type": "node",
+              "request": "launch",
+              "name": "Opal: ${1:app}",
+              "program": "^\"\\${workspaceFolder}/.opal-debug/${1:app}/index.js\"",
+              "cwd": "^\"\\${workspaceFolder}/.opal-debug/${1:app}\"",
+              "console": "integratedTerminal",
+              "stopOnEntry": true,
+              "skipFiles": [
+                "**/opal/*/corelib/**",
+                "**/opal/*/runtime/**",
+                "**/opal/*/opal.js"
+              ]
+            }
+          }
+        ]
+      }
+    ]
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

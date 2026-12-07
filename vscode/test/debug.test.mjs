@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { debugBuildArgv, debugArtifactLayout, launchConfig, SKIP_FILES } = require("../client/debug.js");
+const { debugBuildArgv, debugOutPath, debugArtifactLayout, launchConfig, SKIP_FILES } = require("../client/debug.js");
 
 describe("the debug build argv", () => {
   test("dir mode + mirror sources, the compiler options, then -o and the file", () => {
@@ -38,6 +38,17 @@ describe("the debug build argv", () => {
     for (const forbidden of ["--minify", "--mangle", "--esm", "--library", "--no-opal", "-P", "--no-source-map"]) {
       assert.ok(!argv.includes(forbidden), `${forbidden} must not reach the debug build`);
     }
+  });
+});
+
+describe("the artifact directory", () => {
+  test("one directory per entry under the output dir", () => {
+    assert.equal(debugOutPath({ workspaceFolder: "/ws", outputDir: ".opal-debug", file: "/ws/app.rb" }), join("/ws", ".opal-debug", "app"));
+    assert.equal(debugOutPath({ workspaceFolder: "/ws", file: "/outside/deep/entry.rb" }), join("/ws", ".opal-debug", "entry"));
+  });
+
+  test("an absolute outputDir is used as given", () => {
+    assert.equal(debugOutPath({ workspaceFolder: "/ws", outputDir: "/tmp/opal-dbg", file: "/ws/app.rb" }), join("/tmp/opal-dbg", "app"));
   });
 });
 

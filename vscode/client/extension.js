@@ -18,7 +18,7 @@ const {
   effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, COMPATIBILITY_TEXT, detectOpalHome, statusText, statusTooltip,
 } = require("./state.js");
 const {
-  syntaxTreeDocument, compileToJsDocument, lintCheckArgs, parseLintPayload, lintEntries, lintSummaryText,
+  syntaxTreeDocument, compileToJsDocument, lintCheckArgs, parseLintPayload, lintEntries, lintSummaryText, unsavedDocument,
 } = require("./features.js");
 const {
   runArgv, compileArgv, sexpArgv, compiledPath, browserFound, BROWSER_ENV,
@@ -33,6 +33,7 @@ const {
   scanTestFile, minitestArgv, mspecArgv, coverageArgv,
   parseMinitestReport, parseMspecReport, mergeCoverage, coverageTotals, coverageSummaryHtml,
 } = require("./tests.js");
+const { debugBuildArgv, debugOutPath, launchConfig } = require("./debug.js");
 
 const ENABLED_KEY = "opal.server.enabled";
 const ASKED_KEY = "opal.firstRunAsked";
@@ -45,6 +46,8 @@ let restartCount = 0; // restarts since activation (S4: settings bursts)
 let lastNotice = null; // { text, detail, items } of the first-run notice
 let lintCollection = null; // the `Opal: Lint Workspace` findings
 let lastRun = null; // the last Run command's spawn, for Run Again
+let lastDebug = null; // the last debug entry { file }, for `Opal: Debug Again`
+let debugOutput = null; // the "Opal Debug" output channel, created on first failure
 let watchTerminal = null; // one watch at a time
 let extensionContext = null; // activate()'s context, for the vendored bundles
 let serveTerminal = null; // one `Opal: Serve` at a time
@@ -457,7 +460,7 @@ function activeRubyDocument() {
   const editor = rubyEditor();
   if (!editor) { vscode.window.showInformationMessage("Opal: open a Ruby file first."); return null; }
   const doc = editor.document;
-  if (doc.isUntitled() || doc.uri.scheme !== "file") {
+  if (unsavedDocument(doc)) {
     vscode.window.showInformationMessage("Opal: save the file before running or compiling it.");
     return null;
   }
@@ -512,6 +515,88 @@ function runSelection() {
 function runAgain() {
   if (!lastRun) { vscode.window.showInformationMessage("Opal: nothing to run again yet."); return; }
   lastRun = spawnToolTerminal(lastRun.label, lastRun.argv, lastRun.cwd);
+}
+
+// The opal.debug.* settings for the debug flow (the argv/config decisions
+// are pure and unit-tested in client/debug.js, VSDEBUG.md §10).
+function debugSettings() {
+  const get = (key) => config().get(key);
+  return {
+    stopOnEntry: get("opal.debug.stopOnEntry") !== false,
+    xstringSourceMaps: get("opal.debug.xstringSourceMaps") !== false,
+    skipCorelib: get("opal.debug.skipCorelib") !== false,
+    outputDir: get("opal.debug.outputDir") || ".opal-debug",
+  };
+}
+
+// The build is headless - unlike the Compile commands, a typed terminal
+// would race the debugger launch against the build. On failure the previous
+// artifact stays and the CLI's own output lands in the Opal Debug channel.
+async function buildDebugArtifact({ file, out }) {
+  const bundle = bundledTool(extensionContext, "opal-build.mjs");
+  if (!bundle) return false;
+  const server = serverSettings();
+  const host = resolveHost(server);
+  if (!host) return false;
+  const debug = debugSettings();
+  const argv = debugBuildArgv({
+    bundle, file, out,
+    settings: { ...toolchainSettings(), debugXstringSourceMaps: debug.xstringSourceMaps },
+  });
+  try {
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Opal: building ${path.basename(file)} for debugging` },
+      () => execFileP(host.command, argv, {
+        cwd: workspaceCwd(file), env: toolchainEnvFor(server, host), maxBuffer: 32 * 1024 * 1024,
+      }),
+    );
+    return true;
+  } catch (e) {
+    const channel = debugOutput || (debugOutput = vscode.window.createOutputChannel("Opal Debug"));
+    channel.clear();
+    channel.appendLine([host.command, ...argv].join(" "));
+    channel.appendLine(String(e.stdout || "").trim());
+    channel.appendLine(String(e.stderr || "").trim());
+    channel.show(true);
+    vscode.window.showWarningMessage("Opal: the debug build failed - the Opal Debug output shows why. The previous artifact stays.");
+    return false;
+  }
+}
+
+async function debugFileAt(file) {
+  if (!fs.existsSync(file)) {
+    vscode.window.showInformationMessage(`Opal: ${path.basename(file)} is gone - open a Ruby file to debug instead.`);
+    return;
+  }
+  const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file));
+  const out = debugOutPath({
+    workspaceFolder: folder ? folder.uri.fsPath : path.dirname(file),
+    outputDir: debugSettings().outputDir,
+    file,
+  });
+  if (!(await buildDebugArtifact({ file, out }))) return;
+  lastDebug = { file }; // recorded even when the launch itself fails: Debug Again retries
+  const debug = debugSettings();
+  const started = await vscode.debug.startDebugging(folder, launchConfig({
+    name: `Opal: debug ${path.basename(file)}`,
+    out,
+    stopOnEntry: debug.stopOnEntry,
+    skipCorelib: debug.skipCorelib,
+  }));
+  if (!started) {
+    vscode.window.showWarningMessage("Opal: the debugger did not start - js-debug reports the reason (it needs a node on PATH for the debug session).");
+  }
+}
+
+function debugFile() {
+  const doc = activeRubyDocument();
+  if (!doc) return;
+  return debugFileAt(doc.uri.fsPath);
+}
+
+function debugAgain() {
+  if (!lastDebug) { vscode.window.showInformationMessage("Opal: nothing to debug again yet."); return; }
+  return debugFileAt(lastDebug.file);
 }
 
 function compileFile() {
@@ -1064,6 +1149,8 @@ function activate(context) {
     vscode.commands.registerCommand("opal.runAgain", runAgain),
     vscode.commands.registerCommand("opal.runChrome", () => runFile("chrome")),
     vscode.commands.registerCommand("opal.runFirefox", () => runFile("firefox")),
+    vscode.commands.registerCommand("opal.debugFile", () => debugFile()),
+    vscode.commands.registerCommand("opal.debugAgain", () => debugAgain()),
     vscode.commands.registerCommand("opal.compileFile", compileFile),
     vscode.commands.registerCommand("opal.compileApp", compileApp),
     vscode.commands.registerCommand("opal.watchFile", watchFile),
