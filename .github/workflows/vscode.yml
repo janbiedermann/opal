@@ -1,0 +1,76 @@
+name: vscode
+
+# The extension's publish pipeline (VS CODE.md §7 M7): every run builds the
+# toolchain, packages the VSIX and drives a real editor through the extension;
+# tags and manual runs then publish to the Visual Studio Marketplace and Open
+# VSX. A daily schedule keeps both stores current: the extension's version is
+# the engine version (tasks/vscode.mjs), so most dailies find the stores
+# already current and tasks/vscode/publish.mjs says so instead of failing.
+
+on:
+  push:
+    tags:
+      - 'vscode-v*'
+  schedule:
+    # daily; schedules only run on the default branch
+    - cron: '37 6 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  # Marketplace trusted publishing: vsce --oidc mints the credential from this
+  # job's GitHub OIDC token (global Azure DevOps PATs were retired 2026-12-01).
+  # One-time setup: the publisher's Marketplace page names this repo/workflow.
+  id-token: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ./node_modules
+            ./vscode/node_modules
+            ./tmp/vscode-test
+          key: ${{ runner.os }}-vscode-${{ hashFiles('package-lock.json', 'vscode/package.json', 'vscode/test/editor.test.mjs') }}
+          restore-keys: |
+            ${{ runner.os }}-vscode-
+            ${{ runner.os }}-npm-master
+            ${{ runner.os }}-npm-
+      - run: npm install
+      - run: npm install --prefix vscode
+      - run: npm run build
+      # the version gate + vendor/ + the VSIX
+      - run: npm run build-vscode
+      # the extension suite, editor leg included (headless launch: ozone
+      # headless + --disable-gpu, no Xvfb); OPAL_VSCODE_CACHE parks the
+      # downloaded VS Code in the cache above
+      - run: OPAL_VSCODE_CACHE=tmp/vscode-test node tasks/test.mjs vscode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opal-vsix
+          path: vscode/*.vsix
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: opal-vsix
+          path: vscode
+      - name: Publish to the stores
+        env:
+          # Open VSX has no federated path (an open-vsx.org publisher token);
+          # the Marketplace goes through OIDC, so it needs no secret.
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: node tasks/vscode/publish.mjs

@@ -50,6 +50,12 @@ jobs:
             os: 'macos-latest'
           - name: lint
             command: node tasks/lint.mjs
+          - name: vscode-extension
+            # the extension leg: client dev dependencies + the vendored payload,
+            # then the `vscode` suite including the @vscode/test-electron editor
+            # leg (it launches headless - ozone headless + no GPU - so no Xvfb)
+            setup: npm install --prefix vscode && npm run build-vscode -- --assemble-only
+            command: node tasks/test.mjs vscode
           - name: timezone
             command: node tasks/test.mjs mspec
             tz: 'Pacific/Fiji'
@@ -93,6 +99,9 @@ jobs:
             ${{ runner.os }}-npm-
       - run: npm install
       - run: npm run build
+      - name: suite setup
+        if: ${{ matrix.combo.setup }}
+        run: ${{ matrix.combo.setup }}
       - name: set environment variables USE_STRICT
         if: ${{ matrix.combo.strict == 'true' }}
         run: |

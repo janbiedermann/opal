@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFile, spawn } = require("node:child_process");
 const os = require("node:os");
+const extensionPackage = require("../package.json");
 const { LanguageClient, Trace } = require("vscode-languageclient/node");
 const { nodeHost, toolchainEnv, whichExecutable } = require("./host.js");
 const {
@@ -39,6 +40,9 @@ const ASKED_KEY = "opal.firstRunAsked";
 let client = null;
 let status = null;
 let output = null;
+let serverEngineVersion = null; // serverInfo.version of the running server
+let restartCount = 0; // restarts since activation (S4: settings bursts)
+let lastNotice = null; // { text, detail, items } of the first-run notice
 let lintCollection = null; // the `Opal: Lint Workspace` findings
 let lastRun = null; // the last Run command's spawn, for Run Again
 let watchTerminal = null; // one watch at a time
@@ -160,13 +164,25 @@ function updateSetting(key, value, target) {
 function refreshStatus(running) {
   const current = choice();
   status.text = statusText({ choice: current, running });
-  status.tooltip = statusTooltip(current);
+  status.tooltip = statusTooltip(current, serverEngineVersion);
   status.show();
 }
 
 // Start the language client over the bundled server (vendor/opal-lsp.mjs,
-// assembled by tasks/vscode.mjs). Answers true when it connected.
+// assembled by tasks/vscode.mjs). Answers true when it connected. The guard
+// matters: a settings write and the command that made it both reach here (the
+// onDidChangeConfiguration arm above and the command's .then), and a second
+// client would mean a second server process and doubled diagnostics.
+let starting = null;
+
 async function startServer(context) {
+  if (client) return true;
+  if (starting) return starting;
+  starting = startServerOnce(context).finally(() => { starting = null; });
+  return starting;
+}
+
+async function startServerOnce(context) {
   const settings = serverSettings();
   const bundle = bundledServer(context);
   if (!bundle) return false;
@@ -194,6 +210,9 @@ async function startServer(context) {
   }
   applyTrace(settings.trace);
   output = client.outputChannel || output;
+  // The version the bundled server reports (serverInfo.version, from the same
+  // version.mjs the extension's own version tracks - VS CODE.md §7 M7).
+  serverEngineVersion = (client.initializeResult && client.initializeResult.serverInfo && client.initializeResult.serverInfo.version) || null;
   refreshStatus(true);
   return true;
 }
@@ -205,6 +224,15 @@ function applyTrace(trace) {
 }
 
 async function stopServer() {
+  if (starting) {
+    // A start in flight must finish before it can be stopped (the settings
+    // burst and the disable command both land here).
+    try {
+      await starting;
+    } catch {
+      // its own message already reached the user
+    }
+  }
   if (client) {
     try {
       await client.stop(2000);
@@ -213,11 +241,13 @@ async function stopServer() {
     }
     client = null;
   }
+  serverEngineVersion = null;
   refreshStatus(false);
 }
 
 async function restartServer(context) {
   if (restarting) return restarting;
+  restartCount += 1;
   restarting = (async () => {
     await stopServer();
     if (choice().enabled === true) await startServer(context);
@@ -226,14 +256,19 @@ async function restartServer(context) {
 }
 
 // The one non-modal notice (the plan's §8.2 text): buttons record the choice
-// where each says, and the asked flag keeps it to a single appearance.
+// where each says, and the asked flag keeps it to a single appearance. The
+// text and its buttons are kept in `lastNotice` so the editor leg can assert
+// on what the user was told without reaching into the notification UI.
 function askFirstRun(context) {
   context.globalState.update(ASKED_KEY, true);
+  const text = "Opal: enable Opal's analysis of Ruby files here?";
+  const items = ["Enable everywhere", "Enable here", "Not now"];
+  lastNotice = { text, detail: COMPATIBILITY_TEXT, items };
   return vscode.window
     .showInformationMessage(
-      "Opal: enable Opal's analysis of Ruby files here?",
+      text,
       { detail: COMPATIBILITY_TEXT, modal: false },
-      "Enable everywhere", "Enable here", "Not now",
+      ...items,
     )
     .then((answer) => {
       const action = answer === "Enable everywhere" ? NOTICE_ACTIONS.everywhere
@@ -1063,9 +1098,34 @@ function activate(context) {
   }));
 
   refreshStatus(false);
-  if (choice().enabled === true) return startServer(context);
+  const started = choice().enabled === true ? startServer(context) : null;
+
+  // What the extension exports: read-only state, so the M7 editor leg
+  // (test/integration) - and any other extension - can see what was decided
+  // without poking at internals. Changing any of it goes through the
+  // contributed commands and settings.
+  const api = {
+    // The extension's own version and the engine version the server reports:
+    // the same core, by the version policy (tasks/vscode.mjs).
+    version: extensionPackage.version,
+    engineVersion: () => serverEngineVersion,
+    serverRunning: () => !!client,
+    // ...and connected: the client has its initializeResult (the handshake the
+    // commands and the gates need).
+    serverReady: () => !!(client && client.initializeResult),
+    restarts: () => restartCount,
+    choice: () => choice(),
+    // The activation design's two flags (§8.2): the notice and its once-only
+    // asked flag.
+    lastNotice: () => lastNotice,
+    askedFirstRun: () => !!context.globalState.get(ASKED_KEY),
+  };
+
+  if (started) {
+    return started.then(() => api);
+  }
   if (vscode.window.visibleTextEditors.some((editor) => editor.document.languageId === "ruby")) maybeAskFirstRun(context);
-  return undefined;
+  return api;
 }
 
 function deactivate() {

@@ -4,10 +4,12 @@
 // and packages the VSIX. The bundles are gitignored build outputs like the
 // other exe/* files: run `npm run build` first (or npm run build-vscode after
 // the individual bundle tasks). SEA outputs (*.exe) are never packaged.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { ROOT } from "./testing/common.mjs";
+import { OPAL_VERSION } from "../opal/corelib/version.mjs";
 
 const EXT = join(ROOT, "vscode");
 const VENDOR = join(EXT, "vendor");
@@ -37,6 +39,52 @@ const BUNDLES = [
 const TREES = [
   ["vendored-minitest", "minitest"],
 ];
+
+// The version policy (VS CODE.md §7 M7): the extension's version is the Opal
+// version it bundles - the same `opal/corelib/version.mjs` answer the server
+// reports as serverInfo.version / RUBY_ENGINE_VERSION. The Marketplace only
+// accepts `major.minor.patch` (no semver labels), so the `dev` of a development
+// engine version cannot ride in the number: a dev line packages as a
+// *pre-release* VSIX (--pre-release) of the core version, and the release of
+// that core is what drops the `dev` marker. Keeping the number in the manifest
+// (rather than stamping it at build time) is what lets the manifest, the
+// CHANGELOG and the store listing stay readable; the gate below is what keeps
+// them honest.
+const ENGINE_CORE = /^(\d+\.\d+\.\d+)/;
+
+function engineVersionCore(engineVersion = OPAL_VERSION) {
+  const match = ENGINE_CORE.exec(engineVersion);
+  return match ? match[1] : null;
+}
+
+// "3.2.0dev" / "3.2.0.dev" / "3.2.0-dev" - the development lines of the engine.
+function engineIsDevelopment(engineVersion = OPAL_VERSION) {
+  const core = engineVersionCore(engineVersion);
+  return core !== null && /dev/i.test(engineVersion.slice(core.length));
+}
+
+// The packaging gate: manifest version vs the engine version.
+function checkVersion({ manifestVersion, engineVersion = OPAL_VERSION } = {}) {
+  const core = engineVersionCore(engineVersion);
+  if (core === null) {
+    return { ok: false, message: `opal: cannot read a version out of the engine version "${engineVersion}"` };
+  }
+  if (!/^\d+\.\d+\.\d+$/.test(manifestVersion)) {
+    return { ok: false, message: `opal: vscode/package.json version "${manifestVersion}" is not major.minor.patch - the Marketplace rejects anything else` };
+  }
+  if (manifestVersion !== core) {
+    return {
+      ok: false,
+      message: `opal: the extension version ${manifestVersion} does not track the engine version ${engineVersion} (${core}) - ` +
+        "set vscode/package.json's version to it (or pass --allow-version-drift)",
+    };
+  }
+  return {
+    ok: true,
+    message: `opal: extension ${manifestVersion} tracks the engine ${engineVersion}` +
+      (engineIsDevelopment(engineVersion) ? " (a development line: package with --pre-release)" : ""),
+  };
+}
 
 function assemble() {
   rmSync(VENDOR, { recursive: true, force: true });
@@ -80,5 +128,17 @@ function packageVsix({ allowPreRelease = false } = {}) {
 }
 
 const args = process.argv.slice(2);
-if (!assemble()) process.exitCode = 1;
-else if (!args.includes("--assemble-only")) process.exitCode = packageVsix({ allowPreRelease: args.includes("--pre-release") });
+
+// Only a direct run packages; importing the module (the `vscode` leg pins the
+// version policy) must not.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const version = checkVersion({
+    manifestVersion: JSON.parse(readFileSync(join(EXT, "package.json"), "utf8")).version,
+  });
+  console.log(version.message);
+  if (!version.ok && !args.includes("--allow-version-drift")) process.exitCode = 1;
+  else if (!assemble()) process.exitCode = 1;
+  else if (!args.includes("--assemble-only")) process.exitCode = packageVsix({ allowPreRelease: args.includes("--pre-release") });
+}
+
+export { engineVersionCore, engineIsDevelopment, checkVersion, BUNDLES, TREES };

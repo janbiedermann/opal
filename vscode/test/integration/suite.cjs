@@ -1,0 +1,156 @@
+// The M7 editor leg (VS CODE.md §7.0): a real VS Code running the real
+// extension over the vendored payload, asserting the behaviour the unit legs
+// can only decide - the first-run notice, the gating of the server, the
+// diagnostics that arrive while typing, the quickfix, the settings restart and
+// the custom request. @vscode/test-electron loads this file inside the
+// extension host and calls run(); the node-side half (test/editor.test.mjs)
+// reads the summary below.
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vscode = require("vscode");
+
+const EXTENSION_ID = "opal.opal";
+const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "package.json"), "utf8"));
+
+const passed = [];
+const failed = [];
+
+async function test(name, body) {
+  try {
+    await body();
+    passed.push(name);
+    console.log(`ok - ${name}`);
+  } catch (e) {
+    failed.push(name);
+    const where = e && e.stack ? e.stack.split("\n").slice(0, 3).join(" | ") : String(e);
+    console.log(`not ok - ${name}: ${where}`);
+  }
+}
+
+async function waitFor(what, predicate, ms = 30000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const value = await predicate();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+function workspaceDir() {
+  const folder = (vscode.workspace.workspaceFolders || [])[0];
+  assert.ok(folder, "the session has a workspace folder");
+  return folder.uri.fsPath;
+}
+
+function write(name, text) {
+  const file = path.join(workspaceDir(), name);
+  fs.writeFileSync(file, text);
+  return vscode.Uri.file(file);
+}
+
+async function open(uri) {
+  const document = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(document);
+  return document;
+}
+
+function findDiagnostic(uri, code) {
+  return vscode.languages.getDiagnostics(uri).find((d) => d.code === code) || false;
+}
+
+module.exports.run = async function run() {
+  const extension = vscode.extensions.getExtension(EXTENSION_ID);
+  assert.ok(extension, `the extension is installed as ${EXTENSION_ID}`);
+  const api = await extension.activate();
+
+  await test("every contributed command is registered", async () => {
+    const commands = new Set(await vscode.commands.getCommands(true));
+    for (const contributed of manifest.contributes.commands) {
+      assert.ok(commands.has(contributed.command), `${contributed.command} is contributed but not registered`);
+    }
+  });
+
+  await test("with no choice recorded the notice runs and the server stays down", async () => {
+    await open(write("clean.rb", "puts 1\n"));
+    const notice = await waitFor("the first-run notice", () => api.lastNotice());
+    assert.match(notice.text, /enable Opal/);
+    assert.deepEqual(notice.items, ["Enable everywhere", "Enable here", "Not now"]);
+    assert.match(notice.detail, /Opal's own semantics, not CRuby's/);
+    assert.equal(api.askedFirstRun(), true, "the notice is asked once");
+    assert.equal(api.choice().enabled, null, "the notice does not decide for the user");
+    assert.equal(api.serverRunning(), false, "no server until a choice exists");
+  });
+
+  await test("Opal: Enable for this workspace starts the vendored server", async () => {
+    await vscode.commands.executeCommand("opal.enableWorkspace");
+    await waitFor("the initialize handshake", () => api.serverReady());
+    assert.equal(api.serverRunning(), true);
+    // The version pairing (VS CODE.md §7 M7): the manifest version is the core
+    // of the engine version the bundled server reports.
+    const engine = await waitFor("serverInfo.version", () => api.engineVersion());
+    assert.equal(manifest.version, String(engine).match(/^\d+\.\d+\.\d+/)[0],
+      `extension ${manifest.version} vs server ${engine}`);
+  });
+
+  await test("a parse error typed into the editor lands as an Opal diagnostic", async () => {
+    const uri = write("typing.rb", "x = 42\nputs x\n");
+    await open(uri);
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(uri, new vscode.Position(0, 7), "("); // `x = 42(`
+    assert.ok(await vscode.workspace.applyEdit(edit), "the keystroke applied");
+    const found = await waitFor("a parse diagnostic", () => {
+      const diagnostic = vscode.languages.getDiagnostics(uri).find((d) => d.source === "opal");
+      return diagnostic || false;
+    });
+    assert.ok(found.code, "the parse gate names the Prism diagnostic type");
+    assert.equal(found.range.start.line, 0, "the finding points at the edited line");
+  });
+
+  await test("Thread.new answers the Opal-API diagnostic with its quickfix", async () => {
+    const uri = write("thread.rb", "puts Thread.new { 1 }\n");
+    await open(uri);
+    const found = await waitFor("the unsupported.thread diagnostic", () => findDiagnostic(uri, "unsupported.thread"));
+    // The built-in bridge wants a CodeActionKind string ("quickfix"), not a
+    // context object - the server's own `only` filter then narrows the same way.
+    const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, found.range, "quickfix");
+    const titles = (actions || []).map((action) => action.title);
+    assert.ok(titles.some((title) => /Remove this call/.test(title)), `no Opal quickfix among ${JSON.stringify(titles)}`);
+  });
+
+  await test("an opal.server.* change restarts the server (S4)", async () => {
+    const before = api.restarts();
+    await vscode.workspace.getConfiguration().update("opal.server.trace", "messages", vscode.ConfigurationTarget.Workspace);
+    await waitFor("the restart", () => api.restarts() > before);
+    await waitFor("the server back up", () => api.serverReady());
+    assert.equal(api.serverRunning(), true);
+  });
+
+  await test("Opal: Compile to JavaScript shows the server's compilation", async () => {
+    await open(write("compile.rb", "puts 6 * 7\n"));
+    await vscode.commands.executeCommand("opal.compileToJs");
+    const editor = await waitFor("a JavaScript editor with the compiled code", () =>
+      vscode.window.visibleTextEditors.find((e) => e.document.languageId === "javascript" && e.document.getText().length > 0) || false);
+    assert.match(editor.document.getText(), /Opal/);
+  });
+
+  await test("Opal: Lint Workspace fills the Problems view", async () => {
+    const uri = write("workspace-bad.rb", "def oops(\n");
+    await vscode.commands.executeCommand("opal.lintWorkspace");
+    const found = await waitFor("the workspace gate's findings", () => {
+      const diagnostic = vscode.languages.getDiagnostics(uri).find((d) => d.source === "opal");
+      return diagnostic || false;
+    });
+    assert.ok(found.message, "the finding carries the parser's message");
+  });
+
+  console.log(`[opal-e2e] ${passed.length} passed, ${failed.length} failed`);
+  if (failed.length) {
+    console.log(`[opal-e2e] failed: ${failed.join("; ")}`);
+    process.exitCode = 1;
+  }
+  return failed.length ? 1 : 0;
+};
