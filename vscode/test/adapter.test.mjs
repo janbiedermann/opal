@@ -199,6 +199,19 @@ describe("the debug session end to end", () => {
       const vars = await wait("variables", () => responses.get(seq));
       assert.ok(vars.body.variables.length > 0, "no variables");
 
+      // B2 (VSDEBUG.md §11): the Ruby-ified call stack at this stop - the
+      // raw CDP stack is ~20 frames (probe: 30 inside corelib each); the
+      // adapter hides send/yield/Module/runtime machinery, collapses the
+      // break-IIFE duplicates, labels the loop block "block in <main>"
+      // and the corelib def "Klass#loop" (class from the receiver).
+      request("stackTrace", { threadId: 1, startFrame: 0, levels: 20 });
+      const st2 = await wait("stackTrace 2", () => responses.get(seq));
+      const names = st2.body.stackFrames.map((f) => f.name);
+      assert.equal(names[0], "block in <main>", `top frame: ${JSON.stringify(names)}`);
+      assert.ok(names.some((n) => /#loop$/.test(n)), `no class-qualified loop frame: ${JSON.stringify(names)}`);
+      assert.ok(st2.body.stackFrames.length <= 6, `too many frames: ${JSON.stringify(names)}`);
+      assert.ok(!names.some((n) => /send|yield|\$\$\d|Module|Opal\./.test(n)), `machinery leaked: ${JSON.stringify(names)}`);
+
       mark = events.length;
       request("terminate", {});
       await wait("terminated", () => events.slice(mark).find((e) => e.event === "terminated"));

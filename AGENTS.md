@@ -223,7 +223,17 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    manifest's `program` field sees everything, but it must relay whole
    frames (header + body) or both endpoints die; and `pkill -f <path>`
    matches your own shell when another argument of the same command
-   names that path - run the kills in their own invocation.
+   names that path - run the kills in their own invocation. B2 (stack
+   Ruby-ification) learned: runtime dispatch frames map to
+   `.rb.x<N>.js` MIRRORS, so hide machinery on the SCRIPT url
+   (`opal/<v>/runtime/`, `opal.js`, `node:*`, the dir-mode launcher)
+   before any map lookup - the map cannot tell a `$send2` x-string body
+   from app code; the compiler names a def's function expression ONLY
+   when the body uses its identity (`$$each`, corelib-heavy; app defs
+   are anonymous - recover the name by scanning the mapped Ruby line up
+   for its `def`); and a block's DAP label follows the LEXICAL ancestor
+   in the same source ("block in <main>" for the program's `loop` block,
+   never "block in Kernel#loop").
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

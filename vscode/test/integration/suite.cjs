@@ -303,6 +303,10 @@ module.exports.run = async function run() {
       const rbFrame = (await session.customRequest("stackTrace", { threadId: rbStop.body.threadId, startFrame: 0, levels: 1 })).stackFrames[0];
       assert.equal(rbFrame.source && rbFrame.source.path, uri.fsPath, "the Ruby frame names the editor file");
       assert.equal(rbFrame.line, 12, "the frame stops on the loop line");
+      // B2: the stack is Ruby-ified - this stop sits in the top-level loop
+      // block, and the frame says so (the raw CDP stack is ~20 frames of
+      // $send/yield machinery; those are hidden).
+      assert.equal(rbFrame.name, "block in <main>", `frame label: ${rbFrame.name}`);
       const scopes = await session.customRequest("scopes", { frameId: rbFrame.id });
       assert.ok(scopes.scopes.length > 0, "the adapter serves scopes");
 

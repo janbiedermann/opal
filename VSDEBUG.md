@@ -610,7 +610,7 @@ bridge in `builder.mjs` that the editor leg forced (§10 status).
 
 ## 11. Implementation plan — M-B: the `opal` DAP adapter
 
-Status: **M-B.0 + B1 COMPLETE** (Dec 7): the productized adapter lives in
+Status: **M-B.0 + B1 + B2 COMPLETE** (Dec 7): the productized adapter lives in
 `vscode/adapter/` (`framing`, `source_index`, `cdp`, `session`, `main`),
 bundled to `vendor/opal-dap.mjs` at vendor-assembly time
 (`npm run build-vscode` / `npm run build-vscode-adapter`), contributed as
@@ -672,11 +672,26 @@ so none of M-A is throwaway.
   Acceptance: suites 1/2/6 assertions replayed with `type: "opal"` - the
   editor leg drives `Opal: Debug File (Ruby Adapter)` and replays the
   M-A.4 gutter-breakpoint/frames/scopes assertions end to end.
-* **B2 — call-stack Ruby-ification (2-3 d):** hide dispatch frames
+* **B2 — call-stack Ruby-ification — DONE:** hide dispatch frames
   (`send2`, `yield*`, `$$<n>`, `Opal.send`) from `stackTrace`, label frames
   `Array#each` / `block in main` from the compiler's function names, keep
   x-string frames attributed to their mirror source. Acceptance: a loop
-  through corelib `each` shows 2 frames, not 6.
+  through corelib `each` shows 2 frames, not 6. Implementation (probe:
+  `tmp/dbg/b2_frames.mjs`, 30 raw CDP frames inside `each`): machinery is
+  judged on the SCRIPT URL (`opal/<v>/runtime/`, `opal.js`, `node:*`, the
+  dir-mode launcher) before any map lookup - runtime x-string bodies map
+  to `.rb.x<N>.js` mirrors, so the map can never tell them from app code -
+  plus a name net for bare `$send2`/`yieldX` shapes; consecutive frames on
+  one Ruby line (the break/return IIFEs) collapse. Labels: `$$N` ->
+  "block in X" with X the nearest non-block ancestor in the SAME source
+  (a block belongs lexically: the program's loop block is "block in
+  <main>", not "block in Kernel#loop"); `$$each`-style compiled defs (the
+  compiler names a def's function only when its body uses its identity,
+  AGENTS.md) get "Klass#name" with the class from one value-returning
+  `evaluateOnCallFrame` on the receiver's `$$class`; anonymous app defs are
+  read back by scanning the mapped Ruby line up for its enclosing `def`.
+  Pinned in the session e2e (top frame "block in <main>", a `#loop`
+  frame, <=6 frames, no machinery names) and in the editor leg.
 * **B3 — Ruby values (3-5 d):** `variables` via
   `Debugger.evaluateOnCallFrame` running an Opal-aware serializer: `#inspect`
   with depth/size caps for leaves, lazily expanded Hash/Array trees keyed by

@@ -8,7 +8,7 @@
 // Debugger.paused `data.description` (state "uncaught" is dead under
 // Opal - the queue boundary catches everything).
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CdpSession, inspectUrlFrom } from "./cdp.mjs";
 import { SourceIndex } from "./source_index.mjs";
@@ -47,6 +47,45 @@ function globToRegExp(glob) {
 const urlToPath = (url) => {
   try { return decodeURIComponent(new URL(url).pathname); } catch { return url; }
 };
+
+// B2 (VSDEBUG.md §11): the Opal dispatch machinery, judged on the SCRIPT
+// url before any map lookup. Raw probe (tmp/dbg/b2_frames.mjs): a block
+// inside corelib `each` shows 30 CDP frames, of which the runtime scripts
+// (send/send2/yield*/proc/boot under opal/<v>/runtime/, plus opal.js) are
+// pure dispatch - they map to .rb.x<N>.js mirrors, so the map can never
+// tell them from app code; the script URL can. node internals, the
+// dir-mode index.js launcher, and leftover name shapes (the bare
+// $send2/$yieldX when a future bundle inlines them) go too.
+const MACHINERY_URL = /\/opal\/[^/]+\/(runtime\/|opal\.js$)/;
+const MACHINERY_NAME = /^(\$\$?(send2?|find_super|yield\w*|block_ac\w*|arity_check\w*|ac\d*)|Opal\.\$?(send2?|find_super|yield\w*|block_ac\w*|arity_check\w*)\.\w+|Opal\.queue|require|wrapModuleLoad|executeUserEntryPoint|Module[.\w]*)$/;
+
+// Ruby-label helpers (B2): compiled defs whose bodies use their identity
+// carry `$$each`-style names; blocks are `$$1` (named function
+// expressions); anonymous app defs are recovered by scanning the mapped
+// Ruby line up for its enclosing `def` (the source is already on disk -
+// dir mode copies it under opal/src, and the entry rides its editor path).
+const BLOCK_NAME = /^\$\$\d+$/;
+const DEF_NAME = /^\$+([A-Za-z_]\w*)$/;
+
+const SOURCE_LINES = new Map(); // path -> lines, for the def scan
+
+function defNameAt(filePath, line1) {
+  let lines = SOURCE_LINES.get(filePath);
+  if (lines === undefined) {
+    try { lines = readFileSync(filePath, "utf8").split("\n"); }
+    catch { lines = null; }
+    SOURCE_LINES.set(filePath, lines);
+  }
+  if (!lines) return "<main>";
+  for (let i = line1 - 1; i >= 0; i -= 1) {
+    const line = lines[i];
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    const def = line.match(/^\s*def\s+([A-Za-z_]\w*[?!=]?)/);
+    if (def) return def[1];
+    if (!/^\s/.test(line)) return "<main>"; // zero-indent non-def line: top level
+  }
+  return "<main>";
+}
 
 export class OpalSession {
   // event/respond/exit are the adapter's outward half (the entry point
@@ -251,7 +290,7 @@ export class OpalSession {
         break;
 
       case "stackTrace": {
-        this.response(request, { stackFrames: this.framesFor(request.arguments), totalFrames: this.frames.length });
+        this.response(request, { stackFrames: await this.framesFor(), totalFrames: this.frames.length });
         break;
       }
 
@@ -336,24 +375,92 @@ export class OpalSession {
     return out;
   }
 
-  framesFor() {
+  // B2 (VSDEBUG.md §11): the Ruby-ified call stack. Dispatch machinery is
+  // HIDDEN by script URL (runtime scripts, node internals, the dir-mode
+  // launcher) and by leftover dispatch names; consecutive frames mapping
+  // to one Ruby line (the break/return IIFEs) collapse to the innermost.
+  // Names: `$$N` blocks become "block in <nearest named ancestor>",
+  // `$$each`-style compiled defs get "Array#each" class-qualified via one
+  // evaluateOnCallFrame per stop (the receiver's $$class, cheap, and the
+  // B5 probes pinned evaluate at ~23 ms), and anonymous app defs are read
+  // back from the Ruby source around the mapped line. x-string frames keep
+  // their JavaScript names, attributed to the mirror source.
+  async framesFor() {
     this.frames = [];
     if (!this.paused || !this.cdp) return this.frames;
-    this.paused.callFrames.forEach((f, index) => {
+    const kept = [];
+    let prev = null;
+    for (const [index, f] of this.paused.callFrames.entries()) {
       const url = this.cdp.scriptUrlFor(f);
+      if (!url || url.startsWith("node:") || MACHINERY_URL.test(url) || MACHINERY_NAME.test(f.functionName)) continue;
+      if (urlToPath(url) === join(this.out, "index.js")) continue;
       const orig = url && this.sourceIndex && this.sourceIndex.originalFor(url, f.location.lineNumber, f.location.columnNumber);
-      const path = orig ? orig.path : (url ? urlToPath(url) : null);
-      this.frames.push({
-        id: this.frames.length + 1,
-        index,
-        name: f.functionName || "(anonymous)",
-        line: orig ? orig.line : f.location.lineNumber + 1,
-        column: f.location.columnNumber + 1,
-        source: path ? { path, presentationHint: this.isSkipped(path) ? "subtle" : "normal" } : undefined,
-        presentationHint: this.isSkipped(path) ? "deemphasize" : "normal",
-      });
+      const path = orig ? orig.path : urlToPath(url);
+      const line = orig ? orig.line : f.location.lineNumber + 1;
+      if (!orig && !f.functionName) continue; // anonymous JS with no Ruby story
+      if (orig && prev && prev.path === path && prev.line === line) continue; // IIFE duplicate
+      prev = { path, line };
+      kept.push({ index, frame: f, url, orig, path, line });
+    }
+
+    const labels = kept.map((k) => {
+      if (!k.orig || /\.rb\.x\d+\.js$/.test(k.path)) return k.frame.functionName || "(x-string)";
+      if (BLOCK_NAME.test(k.frame.functionName)) return null; // filled from the ancestor below
+      const m = k.frame.functionName.match(DEF_NAME);
+      return m ? { base: m[1], klass: /\/corelib\//.test(k.url) } : defNameAt(k.path, k.line);
     });
+    const pick = (j) => {
+      const l = labels[j];
+      if (l == null || (typeof l === "string" && l.startsWith("block in "))) return null;
+      return typeof l === "object" ? l.base : l;
+    };
+    const named = (i) => { // nearest non-block ancestor label, for "block in X"
+      // A block belongs LEXICALLY to its method: prefer the nearest
+      // ancestor in the same source file (the loop block of a program is
+      // "block in <main>", not "block in Kernel#loop").
+      for (let j = i + 1; j < labels.length; j += 1) {
+        if (kept[j].path === kept[i].path) { const b = pick(j); if (b) return b; }
+      }
+      for (let j = i + 1; j < labels.length; j += 1) { const b = pick(j); if (b) return b; }
+      return "<main>";
+    };
+    await Promise.all(kept.map(async (k, i) => {
+      const l = labels[i];
+      if (l && typeof l === "object") {
+        const klass = l.klass ? await this.classOf(k.index) : null;
+        labels[i] = klass ? `${klass}#${l.base}` : l.base;
+      } else if (l === null) {
+        labels[i] = `block in ${named(i)}`;
+      }
+    }));
+
+    this.frames = kept.map((k, i) => ({
+      id: i + 1,
+      index: k.index,
+      name: labels[i],
+      line: k.line,
+      column: k.frame.location.columnNumber + 1,
+      source: { path: k.path, presentationHint: this.isSkipped(k.path) ? "subtle" : "normal" },
+      presentationHint: this.isSkipped(k.path) ? "deemphasize" : "normal",
+    }));
     return this.frames;
+  }
+
+  // The receiver's Ruby class for "Array#each" labels - one value-return
+  // evaluateOnCallFrame; null on any hiccup (the bare name stays).
+  async classOf(cdpFrameIndex) {
+    const frame = this.paused && this.paused.callFrames[cdpFrameIndex];
+    if (!frame) return null;
+    try {
+      const r = await this.cdpCall("Debugger.evaluateOnCallFrame", {
+        callFrameId: frame.callFrameId,
+        expression: `(function () { try { var s = (typeof self !== "undefined" && self) || this; ` +
+          `return s && s.$$class && s.$$class.$name ? s.$$class.$name() : null; } catch (e) { return null; } })()`,
+        returnByValue: true,
+      });
+      const value = r.result && r.result.result && r.result.result.value;
+      return typeof value === "string" && value ? value : null;
+    } catch { return null; }
   }
 
   isSkipped(path) {
