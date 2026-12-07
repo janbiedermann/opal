@@ -5,7 +5,7 @@
 // silently otherwise.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 
@@ -43,5 +43,25 @@ describe("the manifest", () => {
     assert.deepEqual(manifest.extensionKind, ["workspace"]);
     assert.equal(manifest.main, "./client/extension.js");
     assert.match(manifest.engines.vscode, /^\^1\.(9[0-9]|[1-9][0-9]{2,})\./);
+  });
+
+  test("the Marketplace presentation carries the Opal logo, not new artwork", () => {
+    // vsce: the icon is a relative PNG of at least 128x128 (and never an SVG).
+    assert.equal(manifest.icon, "images/icon.png");
+    const png = readFileSync(join(HERE, "..", "images", "icon.png"));
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", "a PNG");
+    const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+    assert.ok(width >= 128 && height >= 128, `the icon is ${width}x${height}, the Marketplace wants >= 128x128`);
+    // The listing renders README.md and CHANGELOG.md, and the notices travel
+    // with the bundles; the banner is a colour, not a second image.
+    for (const file of ["README.md", "CHANGELOG.md", "NOTICE.md", "LICENSE", "images/README.md"]) {
+      assert.ok(existsSync(join(HERE, "..", file)), `${file} is missing`);
+    }
+    assert.match(manifest.galleryBanner.color, /^#[0-9a-f]{6}$/);
+    assert.equal(manifest.markdown, "gfm");
+    assert.equal(manifest.homepage, "https://opalrb.com");
+    assert.match(manifest.bugs.url, /^https:\/\//);
+    assert.match(readFileSync(join(HERE, "..", "images", "README.md"), "utf8"), /Opal logo by Elia Schito/);
+    assert.match(readFileSync(join(HERE, "..", "README.md"), "utf8"), /no telemetry/i);
   });
 });

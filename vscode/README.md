@@ -1,4 +1,8 @@
-# Opal for VS Code
+<h1 align="center">
+  <img src="https://secure.gravatar.com/avatar/88298620949a6534d403da2e356c9339?s=256"
+  align="center" title="Opal logo by Elia Schito" width="96" height="96" alt="The Opal logo" />
+  <br/>Opal for VS Code
+</h1>
 
 The [Opal](https://opalrb.com) toolchain in your editor: Ruby analysis with
 Opal's own semantics (diagnostics with one-keystroke quickfixes, completion,
@@ -88,16 +92,35 @@ lines, overview ruler marks), puts the total in the status bar, and
 | `opal.test.include` / `opal.test.exclude` | globs the Testing view scans / skips |
 | `opal.browser.chrome` / `.firefox` | browser binaries for the `-R` runners (empty searches PATH, as the runners do) |
 
+## Privacy, licensing and versions
+
+The extension collects **no telemetry** and sends nothing anywhere on its own:
+the only network traffic in a session is one you start - a gem or Bundler
+command talking to its gem source, or the Node.js download you consent to
+(`opal.node.download`).
+
+MIT licensed like the rest of Opal; `NOTICE.md` lists the third-party code the
+bundled toolchain carries (terser, source-map, acorn, ws, js-yaml, seedrandom,
+bignumber.js, minitest, the vendored IRB/Reline).
+
+The extension's `version` tracks the Opal version the bundled server reports
+(`RUBY_ENGINE_VERSION`): `3.2.0` here means "the toolchain of the Opal 3.2.0
+line". `npm run build-vscode` refuses to package when the two drift apart.
+
 ## Building and running from the repository
 
 The payload under `vendor/` and the `.vsix` are generated build outputs, like
 the `exe/*` bundles they copy:
 
 ```sh
+npm install --prefix vscode       # the client's vscode-languageclient (and the editor leg's test tools)
 npm run build                     # the exe bundles first
 npm run build-vscode              # assembles vscode/vendor/ and packages the VSIX (needs npx)
 npm run build-vscode -- --assemble-only   # vendor/ only (F5 development host)
 ```
 
 Then `F5` (Run Extension) or install the produced `.vsix`. The pure logic is
-unit-tested with the repository suite (`npm test`, the `vscode` leg).
+unit-tested with the repository suite (`npm test`, the `vscode` leg); that same
+leg also drives a real editor through `@vscode/test-electron` - it runs when the
+dev dependencies above are installed and a display is available (`xvfb-run -a
+npm test`, as CI does), and skips with a hint otherwise.

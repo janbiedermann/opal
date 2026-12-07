@@ -46,4 +46,11 @@ describe("the status bar", () => {
     assert.match(statusTooltip(effectiveChoice({ workspace: true })), /on \(for this workspace\)/);
     assert.match(statusTooltip(effectiveChoice({ user: true })), /on \(everywhere\)/);
   });
+
+  test("the tooltip carries the engine version the server reports", () => {
+    // The extension's version tracks it (tasks/vscode.mjs), so the pairing is
+    // visible where the toolchain state is shown.
+    assert.match(statusTooltip(effectiveChoice({ user: true }), "3.2.0"), /Server: Opal 3\.2\.0/);
+    assert.doesNotMatch(statusTooltip(effectiveChoice({ user: true })), /Server:/); // not started yet
+  });
 });

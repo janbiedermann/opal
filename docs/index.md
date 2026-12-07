@@ -12,6 +12,12 @@ The guides for earlier releases are [available here](/docs).
 
 Everything you need to know to install Opal and create your first application.
 
+#### [Opal for VS Code](vscode.html)
+
+The editor extension: bundled toolchain, live diagnostics and quickfixes for
+Opal's semantics, run/compile/gem/IRB/dev-server commands, and a Test
+Explorer - installing it is the only step.
+
 ---
 
 ## Using JavaScript Features from Ruby
@@ -111,6 +117,12 @@ suite's coverage of the library from going down.
 #### [Using the Opal parser inside a JavaScript environment](opal_parser.html)
 
 This guide documents how to parse and run Ruby scripts within a browser or any supported JavaScript environment
+
+#### [The Language Server](LSP.html)
+
+`exe/lsp` as built: the protocol surface, the four gates (parse, x-string
+JavaScript, compile, API), the build-time corelib/stdlib index, and the
+feature spec behind the VS Code extension.
 
 #### [Encoding](encoding.html)
 

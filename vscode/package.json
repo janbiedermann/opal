@@ -2,10 +2,20 @@
   "name": "opal",
   "displayName": "Opal",
   "description": "Opal for VS Code: Ruby analysis with Opal's own semantics (diagnostics, quickfixes, completion), running programs, compiling to JavaScript and building executables - with the Opal toolchain bundled.",
-  "version": "0.1.0",
+  "version": "3.2.0",
   "publisher": "opal",
   "private": true,
   "license": "MIT",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#6b5d10",
+    "theme": "dark"
+  },
+  "markdown": "gfm",
+  "homepage": "https://opalrb.com",
+  "bugs": {
+    "url": "https://github.com/opal/opal/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/opal/opal.git",
@@ -142,31 +152,87 @@
     ],
     "menus": {
       "commandPalette": [
-        { "command": "opal.syntaxTree", "when": "editorLangId == ruby" },
-        { "command": "opal.compileToJs", "when": "editorLangId == ruby" },
-        { "command": "opal.runFile", "when": "editorLangId == ruby" },
-        { "command": "opal.runSelection", "when": "editorLangId == ruby && editorHasSelection" },
-        { "command": "opal.runChrome", "when": "editorLangId == ruby" },
-        { "command": "opal.runFirefox", "when": "editorLangId == ruby" },
-        { "command": "opal.compileFile", "when": "editorLangId == ruby" },
-        { "command": "opal.compileApp", "when": "editorLangId == ruby" },
-        { "command": "opal.watchFile", "when": "editorLangId == ruby" },
-        { "command": "opal.showSexp", "when": "editorLangId == ruby" },
-        { "command": "opal.buildExe", "when": "editorLangId == ruby" }
+        {
+          "command": "opal.syntaxTree",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.compileToJs",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.runFile",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.runSelection",
+          "when": "editorLangId == ruby && editorHasSelection"
+        },
+        {
+          "command": "opal.runChrome",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.runFirefox",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.compileFile",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.compileApp",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.watchFile",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.showSexp",
+          "when": "editorLangId == ruby"
+        },
+        {
+          "command": "opal.buildExe",
+          "when": "editorLangId == ruby"
+        }
       ],
       "editor/context": [
-        { "command": "opal.syntaxTree", "when": "editorLangId == ruby", "group": "opal@1" },
-        { "command": "opal.compileToJs", "when": "editorLangId == ruby", "group": "opal@2" },
-        { "command": "opal.runFile", "when": "editorLangId == ruby", "group": "opal@3" },
-        { "command": "opal.runSelection", "when": "editorLangId == ruby && editorHasSelection", "group": "opal@4" },
-        { "command": "opal.buildExe", "when": "editorLangId == ruby", "group": "opal@5" }
+        {
+          "command": "opal.syntaxTree",
+          "when": "editorLangId == ruby",
+          "group": "opal@1"
+        },
+        {
+          "command": "opal.compileToJs",
+          "when": "editorLangId == ruby",
+          "group": "opal@2"
+        },
+        {
+          "command": "opal.runFile",
+          "when": "editorLangId == ruby",
+          "group": "opal@3"
+        },
+        {
+          "command": "opal.runSelection",
+          "when": "editorLangId == ruby && editorHasSelection",
+          "group": "opal@4"
+        },
+        {
+          "command": "opal.buildExe",
+          "when": "editorLangId == ruby",
+          "group": "opal@5"
+        }
       ]
     },
     "configuration": {
       "title": "Opal",
       "properties": {
         "opal.server.enabled": {
-          "type": ["boolean", "null"],
+          "type": [
+            "boolean",
+            "null"
+          ],
           "default": null,
           "description": "Start the Opal language server and its diagnostics. Opal answers a different Ruby than CRuby: set this in a workspace that builds with Opal, or leave it disabled elsewhere. The first Ruby file opened offers the choice."
         },
@@ -182,7 +248,11 @@
         },
         "opal.server.trace": {
           "type": "string",
-          "enum": ["off", "messages", "verbose"],
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
           "default": "off",
           "description": "Log the JSON-RPC traffic in the \"Opal\" output channel: messages lists the requests, verbose includes the full payloads."
         },
@@ -193,7 +263,11 @@
         },
         "opal.node.download": {
           "type": "string",
-          "enum": ["ask", "always", "never"],
+          "enum": [
+            "ask",
+            "always",
+            "never"
+          ],
           "default": "ask",
           "description": "Offer to download an official Node.js build (from nodejs.org, checksum-verified) when building a single-file executable needs one and no SEA-capable Node.js is installed."
         },
@@ -227,13 +301,21 @@
         },
         "opal.compiler.dynamicRequire": {
           "type": "string",
-          "enum": ["error", "warning", "ignore"],
+          "enum": [
+            "error",
+            "warning",
+            "ignore"
+          ],
           "default": "error",
           "description": "Severity for dynamic requires (-D)."
         },
         "opal.compiler.missingRequire": {
           "type": "string",
-          "enum": ["error", "warning", "ignore"],
+          "enum": [
+            "error",
+            "warning",
+            "ignore"
+          ],
           "default": "error",
           "description": "Severity for missing requires (--missing-require)."
         },
@@ -339,5 +421,8 @@
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "^3.1.0"
   }
 }

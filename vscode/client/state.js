@@ -62,9 +62,13 @@ function statusText({ choice, running }) {
   return running ? "$(ruby) Opal" : "$(ruby) Opal: starting";
 }
 
-function statusTooltip(choice) {
+function statusTooltip(choice, engineVersion) {
   const where = choice.scope === "workspace" ? "for this workspace" : choice.scope === "user" ? "everywhere" : "not chosen yet";
-  return `Opal: ${choice.enabled === true ? `on (${where})` : choice.enabled === false ? `off (${where})` : `no choice recorded (${where})`} - click for the menu`;
+  const base = `Opal: ${choice.enabled === true ? `on (${where})` : choice.enabled === false ? `off (${where})` : `no choice recorded (${where})`} - click for the menu`;
+  // The engine version the running server reports (serverInfo.version, the one
+  // number the extension's own version tracks - tasks/vscode.mjs) so the
+  // pairing is visible where the toolchain state is shown.
+  return engineVersion ? `${base}. Server: Opal ${engineVersion}` : base;
 }
 
 module.exports = { effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, COMPATIBILITY_TEXT, detectOpalHome, statusText, statusTooltip };
