@@ -131,6 +131,45 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   with `rubocop` and `rubocop-performance` (optional).
 
 ## Notes
+- Debug research (branch `embrace_and_debug`, plan of record `VSDEBUG.md`): visual
+  debugging = **build→debug the compiled artifact under `node` with js-debug** — V8
+  never resolves original-source URLs for breakpoints (raw CDP `setBreakpointByUrl`
+  on a `.rb` URL answers `locations: []`); all Ruby binding is js-debug's
+  source-map math, verified end-to-end in headless VS Code for BOTH artifact
+  shapes: directory mode (`exe/opal --directory`, copied `out/opal/src` tree) and
+  the single-file bundle (data-URI **index map**, `sourceRoot ""` → section sources
+  resolve against the *script's directory*, so run it from the repo root — with
+  drill's `debug:true` runner option that's the kept `opal-system-runner.js` in
+  cwd). js-debug's `resolveSourceMapLocations` defaults to the workspace folder:
+  an artifact in drill's `/tmp/opal-system-runner-*` gets NO map resolution
+  (set it to `null`). Debugging *through* `exe/drill` (auto-attach grandchild)
+  leaves Ruby breakpoints unbound — the adapter parses the map and creates the
+  source but never issues the CDP setBreakpoint; don't chase it, launch the
+  artifact. Short apps outrun map parsing (~1-3 s for the 95-section bundle map):
+  use `stopOnEntry`/entry-pause, not racing. x-strings debug from BOTH sides:
+  the map gives a Ruby view of the body (display only — not enough to debug
+  the JS), while the JS view (native bp/step/locals/REPL in the dir-mode
+  generated `<name>.js` script, maps excluded with
+  `resolveSourceMapLocations: ["!**/out/**"]`) debugs the body as real
+  JavaScript (verified; Ruby locals compile to plain JS locals so they read
+  identically). The polished form is now implemented: the compiler option
+  `xstring_source_maps` (CLI `--xstring-source-maps`, opal + drill) adds an
+  x-string **mirror source** `<file>.rb.x<N>.js` per body — a map source
+  (and in dir mode a real file beside the copied source, under
+  `opal/src/`) holding the body verbatim in a 2-line
+  `function opal_xstr_N() {}` shell; body fragments map to mirror line
+  2+body-line at body-relative columns, `#{}` interpolations keep mapping
+  to the `.rb`, so ONE session with maps ON breaks in the `.rb` and in the
+  body as JS (locals/REPL/stepping verified, VSDEBUG.md §5a(ii), suite 6).
+  Generated JS is byte-identical to the flag-off output; the option stays
+  OFF by default because mapped x-string frames would move Ruby backtraces
+  (the matrix pins those). Single-line bodies still map as one segment
+  (their bps snap to the body start). What js-debug can't do is Ruby
+  semantics (values render as JS internals, console evaluates JS, every `rescue`
+  trips pause-on-caught) → the custom-DAP-adapter option in VSDEBUG.md §7B; the
+  TracePoint/instrumentation option is rejected (main-thread pause would starve
+  the same-thread transport; `trace_point.rb` is partial). exe/ruby and SEA exes
+  are not debug targets (in-process `eval`).
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is
@@ -3340,3 +3379,44 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   line: in a two-assertion example it blamed the first line while the
   second one was the one that didn't raise — split or annotate
   assertions before bisecting.
+- The extension's version policy (M7): `vscode/package.json`'s `version` is
+  the CORE of `OPAL_VERSION` (`3.2.0dev` → `3.2.0`), enforced by
+  `checkVersion` in `tasks/vscode.mjs` (which now imports
+  `opal/corelib/version.mjs` and runs its gate only under a direct run -
+  `vscode/test/packaging.test.mjs` imports it). The Marketplace accepts only
+  `major.minor.patch` and refuses a pre-release sharing a number with a
+  release, so a `dev` engine line packages as a **pre-release** of the core
+  (`--pre-release`, what `vscode/CHANGELOG.md` and the README say).
+- Publishing (`tasks/vscode/publish.mjs`, CI `.github/workflows/vscode.yml`
+  on tag `vscode-v*` / dispatch / daily): pure plan helpers
+  (`publishPlan`: skip when a store already carries the version, refuse a
+  lower one) over live store reads - Marketplace
+  `POST /_apis/public/gallery/extensionquery` (flags 2, `versions[0]`) and
+  `open-vsx.org/api/<ns>/<name>` (404 until published). Global Azure DevOps
+  PATs were retired 2026-12-01: publish with `vsce publish --oidc`
+  (`permissions: id-token: write`; vsce 4 has NO `--org` flag - the GitHub
+  OIDC token, audience `marketplace.visualstudio.com`, is exchanged for a
+  publisher credential), Open VSX needs `OVSX_PAT`. The VSIX's vendor
+  payloads deflate to 11.35 MB with **zero** cross-file saving (gzip's 32KB
+  window); xz sees ~43% shared - the single-bundle decision of VS CODE.md §16.
+- The M7 editor leg (`vscode/test/editor.test.mjs` + `test/integration/
+  suite.cjs`): @vscode/test-electron **3** renamed `runTest` to `runTests`;
+  VS Code 1.149 runs fully **without Xvfb** under
+  `--ozone-platform=headless --disable-gpu --no-sandbox` with a fresh
+  `--user-data-dir` (that fresh profile is what makes the first-run notice
+  testable); pass `cachePath` or test-electron parks ~1 GB of VS Code in a
+  `.vscode-test/` under the *cwd* (the repo root). `vscode.commands.
+  executeCommand("vscode.executeCodeActionProvider", uri, range, kind)`
+  wants the CodeActionKind *string* - a context object answers "Invalid
+  argument 'kind'". `activate()` returns the extension's read-only API
+  (`serverReady()`, `lastNotice()`, ...); the suite asserts through it.
+  `build.yml` runs it as the `vscode-extension` matrix entry (a `setup:`
+  combo field runs `npm install --prefix vscode` + assemble-only first).
+- `docs/LSP.md` is the as-built language-server spec and KEEPS the deleted
+  root `LSP.md`'s section numbering (§0-§13) - 12+ comments in
+  `lib/opal/language-server/`, `tasks/lsp*` and `spec/lib/lsp` cite
+  `docs/LSP.md §2/§5/§9 P7/§10.6/§13`; the full original plan is
+  `git show '2df68e512^:LSP.md'`. License hygiene shipped the texts at
+  `vendored-minitest/LICENSE` (minitest 5.5.1's MIT text lives in the
+  published gem's `README.txt`, not the upstream repo),
+  `stdlib/bigdecimal/LICENSE.md` and the VSIX's `NOTICE.md`.
