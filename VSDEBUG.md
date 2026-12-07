@@ -227,7 +227,11 @@ by default):
   the dir-mode artifact grows (5.0 MB → 18 MB on the probe: mirrors +
   bigger maps); and the option stays OFF by default because mapped
   x-string frames would change Ruby backtraces, which the runtime matrix
-  pins.
+  pins (probed with `--enable-source-maps`: the frame
+  `runtime/misc.rb:104:in 'klass.run_end_procs_and_exit'` — that method
+  tops an x-string — reads `runtime/misc.rb.x10.js:3` with the flag on;
+  drill formats its Ruby backtraces from the same maps via
+  source-map-support).
 
 An extension-only variant was possible (a virtual document plus a
 DebugAdapterTracker rewriting breakpoints from a build-time manifest — the

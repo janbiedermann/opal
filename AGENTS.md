@@ -163,8 +163,10 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   body as JS (locals/REPL/stepping verified, VSDEBUG.md §5a(ii), suite 6).
   Generated JS is byte-identical to the flag-off output; the option stays
   OFF by default because mapped x-string frames would move Ruby backtraces
-  (the matrix pins those). Single-line bodies still map as one segment
-  (their bps snap to the body start). What js-debug can't do is Ruby
+  (the matrix pins those; probed: an uncaught trace's frame
+  `runtime/misc.rb:104:in 'klass.run_end_procs_and_exit'` reads
+  `runtime/misc.rb.x10.js:3` with the flag on). Single-line bodies still map
+  as one segment (their bps snap to the body start). What js-debug can't do is Ruby
   semantics (values render as JS internals, console evaluates JS, every `rescue`
   trips pause-on-caught) → the custom-DAP-adapter option in VSDEBUG.md §7B; the
   TracePoint/instrumentation option is rejected (main-thread pause would starve
