@@ -610,6 +610,14 @@ bridge in `builder.mjs` that the editor leg forced (§10 status).
 
 ## 11. Implementation plan — M-B: the `opal` DAP adapter
 
+Status: **OPENED — both prerequisite spikes are green** (Dec 7): the B0
+spine (`tmp/dbg/opal_dap.mjs` adapter + `tmp/dbg/dap_client_probe.mjs`
+client, 12/12: entry stop, Ruby-line + mirror breakpoints bound through
+`decodeMappings`, frames mapped to Ruby/mirror paths, scopes/variables JS
+pass-through, bp replace/clear, `next` stepping, stdout→DAP output,
+terminate) and the B5 feasibility probe (`b5_probe.mjs`, `b5_probe2.mjs` —
+verdict below). What B0 already proved also covers most of B1.
+
 Scope: everything js-debug cannot do (§1, §5a): Ruby value rendering, Ruby
 REPL/watch/hover, Ruby-class exception filters, cleaned call stacks. The
 adapter consumes exactly what M-A produces (dir artifact + mirror sources),
@@ -675,10 +683,25 @@ so none of M-A is throwaway.
 
 ### M-B.2 Risks
 
-* **B5 feasibility** — spike it inside B0 (a raw-CDP probe already exists in
-  Appendix A; extend it with `Debugger.setPauseOnExceptions` + frame-scope
-  peeks). If the caught-noise cannot be filtered, ship B with an
-  allow-list-by-class filter only.
+* **B5 feasibility — SPIKED, FEASIBLE** (spike done inside the B0 session):
+  * `Debugger.setPauseOnExceptions {state:"all"}` pauses every JS throw;
+    an app with 8 Ruby raises (2 per loop iteration) produced 11 pauses —
+    ~1.4x noise (block `break`/return/throw-flow exceptions ride the same
+    channel), so filtering is mandatory but bounded.
+  * **The class name arrives for free**: `Debugger.paused.params.data`
+    carries `{className:"Error", description:"MyError: noise 0\n at
+    Opal.$send2..."}` — the first line is `<Ruby class>: <message>`, no
+    `evaluateOnCallFrame` round trip needed (and the raising frame's
+    scope often cannot see `Opal.exceptions` anyway).
+  * `state:"uncaught"` is DEAD for Opal: its queue/at-exit boundary catches
+    everything, so a truly uncaught Ruby raise never registers as V8
+    uncaught (probe: 0 pauses). "Raised-uncaught" filtering must be an
+    adapter-level rule (reached `Opal.queue`'s handler frame), not a V8 state.
+  * Cost: a bare filter-out `Debugger.resume` round trip is ~0-3 ms; an
+    inspect round trip ~23 ms. With the filter OFF (the default) the cost
+    is zero; ON, every throw pays a pause+resume.
+  * Verdict: ship class-prefix filtering over `data.description`; keep the
+    allow-list default = no pauses.
 * Dual maintenance of source-map math vs js-debug — accepted: the map
   format is stable, the consumer is ~200 lines, and Ruby semantics force a
   separate adapter anyway.
@@ -694,7 +717,27 @@ Build M-A first; open M-B when (a) real use hits the value/REPL/exception
 wall, or (b) the "Ruby debugger for Opal" product story is picked up. Sizing
 if opened: **~3-4 weeks** (B0-B6), staged so each merged stage is usable.
 Two one-day spikes (B0 spine, B5 feasibility) must land before the rest is
-scheduled.
+scheduled. **Both landed green** — scheduling from B1 is open.
+
+B0/B5 CDP traps the real adapter must keep (each cost a probe cycle):
+
+1. **`--inspect-brk` order is fixed**: `Debugger.enable` alone does not
+   deliver the entry pause, and `Debugger.resume` cannot release the start
+   wait. The sequence is `configurationDone` → `Runtime.runIfWaitingFor-
+   Debugger` → `Debugger.paused reason:"Break on start"` (the DAP entry
+   stop) → the first `Debugger.resume` runs the program
+   (`tmp/dbg/cdp_enable_probe.mjs` proves each leg).
+2. **node CJS callFrames carry `url:""`** — resolve scripts only through
+   `location.scriptId` against the `Debugger.scriptParsed` table.
+3. **CDP step pauses report `reason:"step"`**, breakpoint pauses `"other"`,
+   and pending `setBreakpointByUrl` against not-yet-parsed scripts answers
+   `locations: []` yet IS the verified state (the entry hold parses only
+   `index.js`; app modules parse after release).
+4. **source-map resolution is URL math**: resolve `sourceRoot` against the
+   map file's own directory *as a directory* (`new URL(rel, dirURL+"/")`) —
+   a base URL without the trailing slash drops the last segment and buries
+   every mirror one level off (js-debug gets this right; a hand-rolled
+   adapter gets it wrong exactly once).
 
 ## Appendix A — probe harnesses (scratch, recreate as needed)
 
@@ -735,7 +778,19 @@ All under `tmp/dbg/` (throwaway per AGENTS.md):
   binds, `evaluate msg` answers);
 * `editor_debug_smoke.cjs` + `run_editor_debug_smoke.mjs` — the 11/11 M-A
   end-to-end smoke through the real extension (`opal.debugFile`, gutter-API
-  breakpoints, mirror stop, `evaluate doubled`, clean terminate).
+  breakpoints, mirror stop, `evaluate doubled`, clean terminate);
+* the M-B spike arc (raw DAP/CDP, no VS Code):
+  `opal_dap.mjs` (minimal "opal" DAP adapter: launch `--inspect-brk`,
+  entry stop, `decodeMappings`-based Ruby-line + mirror breakpoints,
+  scriptId→url frame mapping, scopes/variables JS pass-through, bp
+  replace/clear, step-over, stdout→output, terminate) driven by
+  `dap_client_probe.mjs` (12/12 green, `node tmp/dbg/dap_client_probe.mjs`
+  after `node exe/opal --directory --xstring-source-maps -o
+  tmp/dbg/b0_out tmp/dbg/b0_app.rb`);
+  `cdp_enable_probe.mjs` (the `runIfWaitingForDebugger`→"Break on start"→
+  resume order); `b5_app.rb`/`b5_probe.mjs` + `b5b_app.rb`/`b5_probe2.mjs`
+  (the B5 exception-filter verdict: state=all + `data.description`
+  class-name filter; state=uncaught is dead under Opal).
 
 ## Appendix B — versions used
 
