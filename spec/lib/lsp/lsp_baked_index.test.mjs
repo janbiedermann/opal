@@ -1,5 +1,5 @@
 // The freshness gate for the two committed generated modules of P3
-// (LSP.md §5): lib/opal/language-server/baked_index.mjs and
+// (docs/LSP.md §5): lib/opal/language-server/baked_index.mjs and
 // corelib_sources.mjs. They are rebuilt by
 // node tasks/language-server/update_baked_index.mjs; this spec catches a
 // checkout where corelib/stdlib changed but the bake was not re-run, in

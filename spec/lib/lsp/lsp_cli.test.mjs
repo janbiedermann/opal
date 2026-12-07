@@ -11,13 +11,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { OPAL_ROOT } from "../../../lib/opal/compiler/paths.mjs";
 
-// The parity scoreboard of LSP.md §13: LSP_EXE points the suite at another
+// The parity scoreboard of docs/LSP.md §13: LSP_EXE points the suite at another
 // server entry (the JS port's dev tree) while the bundle-shape case stays
 // pinned to the committed exe/lsp below.
 const LSP_BUNDLE = join(OPAL_ROOT, "exe", "lsp");
 const LSP = process.env.LSP_EXE ? resolve(OPAL_ROOT, process.env.LSP_EXE) : LSP_BUNDLE;
 
-// The version the server must answer comes from the single source (LSP.md §0).
+// The version the server must answer comes from the single source (docs/LSP.md §0).
 const OPAL_VERSION = /OPAL_VERSION = "([^"]+)"/.exec(
   readFileSync(join(OPAL_ROOT, "opal", "corelib", "version.mjs"), "utf8"))[1];
 
@@ -103,7 +103,7 @@ async function handshake(opts = {}) {
 
 describe("the opal-language-server command", () => {
   before(() => {
-    if (process.env.LSP_EXE) return; // the substitute is run as-is (LSP.md §13)
+    if (process.env.LSP_EXE) return; // the substitute is run as-is (docs/LSP.md §13)
     const build = spawnSync(process.execPath, [join(OPAL_ROOT, "tasks", "lsp.mjs")], { encoding: "utf8" });
     assert.equal(build.status, 0, build.stderr);
   });
@@ -606,7 +606,7 @@ describe("the opal-language-server command", () => {
       textDocument: { uri: "file:///p3_gsub.rb" },
       position: { line: 0, character: 4 }, // inside the gsub message
     });
-    // the LSP.md §2 heuristic: a String literal receiver resolves against
+    // the docs/LSP.md §2 heuristic: a String literal receiver resolves against
     // String and its ancestors, no type inference - the P3 exit criterion
     assert.equal(answer.result.length, 1);
     assert.ok(answer.result[0].uri.endsWith("/opal/corelib/string.rb"));

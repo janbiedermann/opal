@@ -173,7 +173,7 @@ async function main() {
 
     // Navigate: the first index-reading request after the last edit pays
     // the index catch-up (index-on-idle moved it off the keystroke path,
-    // LSP.md §13 follow-up); the immediate second request shows the work
+    // docs/LSP.md §13 follow-up); the immediate second request shows the work
     // happens once per burst, not per keystroke. The position needs no
     // resolvable target - the catch-up runs at dispatch, before locate.
     const navRuns = big ? 3 : 7;
