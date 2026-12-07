@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// LSP.md §10.6: the record-representation decision for the baked index,
+// docs/LSP.md §10.6: the record-representation decision for the baked index,
 // measured on the real payload. Three boot-time shapes of the same data
 // (update_baked_index.mjs emits all three into tmp/lsp_bake):
 //   bench_pojo.mjs   - nested object literals (what ships)

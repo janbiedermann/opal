@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Regenerates the committed baked index modules (LSP.md §5):
+// Regenerates the committed baked index modules (docs/LSP.md §5):
 //   lib/opal/language-server/baked_index.mjs     - the corelib/stdlib record graph
 //   lib/opal/language-server/corelib_sources.mjs - path -> source
 //

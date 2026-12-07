@@ -1,67 +1,103 @@
-# Opal Language Server - VS Code client
+# Opal for VS Code
 
-A minimal client extension that launches the Opal language server
-(`exe/lsp`) over stdio. The server answers exactly Opal's Ruby (see
-`LSP.md`); this extension only configures and starts it.
+The [Opal](https://opalrb.com) toolchain in your editor: Ruby analysis with
+Opal's own semantics (diagnostics with one-keystroke quickfixes, completion,
+hover, navigation), running programs, compiling to JavaScript and building
+single-file executables. The language server, the compiler and the runner ship
+inside the extension - nothing to install, nothing to point at.
 
-## Build the server
+## Compatibility - read this first
+
+Opal analyzes Ruby with **Opal's semantics, not CRuby's**: its diagnostics and
+quickfixes (`String` is immutable, there is no `Thread`, no `fork`) appear in
+every Ruby file. The widely installed Ruby extensions - Ruby LSP, rebornix
+Ruby, Solargraph, Sorbet - can answer the same file with CRuby semantics at the
+same time, and VS Code merges their results. Enable Opal where the project
+builds with Opal; leave it off elsewhere.
+
+Because there is no reliable way to tell an Opal project from any other Ruby
+project, the extension asks once: the first Ruby file you open shows a notice
+with **Enable everywhere** / **Enable here** / **Not now**. The choice is
+stored in `opal.server.enabled` (user scope, with a workspace override) and
+never re-asked; `Opal: Enable for this workspace`, `Opal: Disable` and the
+status-bar item let you revisit it.
+
+## How it runs
+
+Every toolchain process - the language server today, the compiler and the
+runner next - runs on a Node.js chosen in this order:
+
+1. `opal.node.path`,
+2. the editor's own Node.js (VS Code's Electron, `ELECTRON_RUN_AS_NODE=1`),
+3. the `node` on `PATH`,
+4. otherwise the extension offers to download an official Node.js build
+   (nodejs.org, checksum-verified) - `opal.node.download` controls that.
+
+The machine's CRuby gem environment (`GEM_HOME`, `GEM_PATH`, `IRBRC`) is never
+inherited by toolchain processes; `opal.gemPaths` sets what Opal searches.
+
+## Commands
+
+`Opal: Show Syntax Tree` and `Opal: Compile to JavaScript` answer for the
+active Ruby file (editor context menu too); `Opal: Lint Workspace` runs the
+same parse + x-string JavaScript gate the editor uses over a whole folder and
+fills the Problems view. `Opal: Run File`, `Run Selection`, `Run Again`, `Run
+in Chrome`, `Run in Firefox`, `Compile File`, `Compile App`, `Watch File` and
+`Show Compiler S-Expression` drive the bundled toolchain in editor terminals
+with the right environment and `$0`; `Opal: Build Executable` turns the
+active file into a standalone program (finding or downloading a suitable
+Node.js first, as in "How it runs") and offers to run it when the build
+terminal closes. `Opal: Gem Command` and `Opal: Bundle Command` drive the
+bundled `gem` and `bundler` in a terminal (pick a subcommand or type your
+own arguments), `Opal: Open IRB Console` starts the REPL, and `Opal: Serve`
+runs the workspace's `config.ru` through the dev server - when the port
+answers, `Opal: Open preview` opens it in the editor browser. The **Testing**
+view runs discovered tests (below); `Opal: Show Coverage Summary` shows the
+coverage table. `Opal: Enable for this workspace`,
+`Opal: Disable`, `Opal: Restart Language Server` and `Opal: Menu` (the
+status-bar item) manage the choice.
+
+## Testing and coverage
+
+The **Testing** view (beaker icon) scans the `opal.test.include` globs for
+minitest files (`class X < Test::Unit::TestCase` with `def test_*` - the
+minitest framework ships inside the extension) and MSpec files (`describe` /
+`it`; running those needs the workspace's own `spec/mspec` tree, as in a
+ruby/spec checkout). Run a whole file or a single test - failures show with
+the file:line from the test report. The **Run with coverage** profile
+additionally decorates open files (green covered / red uncovered statement
+lines, overview ruler marks), puts the total in the status bar, and
+`Opal: Show Coverage Summary` opens the per-file table.
+
+## Settings
+
+| key | meaning |
+|---|---|
+| `opal.server.enabled` | run the language server (`null` = not chosen yet) |
+| `opal.server.opalHome` | an Opal checkout, so navigation into corelib/stdlib lands there |
+| `opal.server.formatter` | external formatter command (empty = no formatter advertised) |
+| `opal.server.trace` | `off` / `messages` / `verbose` JSON-RPC logging in the Opal output channel |
+| `opal.node.path` | the Node.js that runs the toolchain |
+| `opal.node.download` | `ask` / `always` / `never` for the official-Node offer |
+| `opal.node.seaPath` | the Node.js used to build single-file executables (empty searches the host, nvm and the download cache) |
+| `opal.gemPaths` | gem directories searched (`GEM_PATH`) |
+| `opal.compiler.*` | run/compile options: `arityCheck`, `await`, `sourceLocation`, `dynamicRequire`, `missingRequire`, `gems` |
+| `opal.compile.*` | output shaping: `minify`, `mangle`, `dce`, `esm`, `library`, `noOpal`, `outputDirectory` (Compile App) |
+| `opal.run.arguments` | ARGV for Run File |
+| `opal.serve.port` / `opal.serve.configPath` | the port and rackup file for Opal: Serve |
+| `opal.test.include` / `opal.test.exclude` | globs the Testing view scans / skips |
+| `opal.browser.chrome` / `.firefox` | browser binaries for the `-R` runners (empty searches PATH, as the runners do) |
+
+## Building and running from the repository
+
+The payload under `vendor/` and the `.vsix` are generated build outputs, like
+the `exe/*` bundles they copy:
 
 ```sh
-npm run build-lsp         # produces exe/lsp in this checkout
+npm run build                     # the exe bundles first
+npm run build-vscode              # assembles vscode/vendor/ and packages the VSIX (needs npx)
+npm run build-vscode -- --assemble-only   # vendor/ only (F5 development host)
 ```
 
-## Run it
-
-1. `npm install` in this folder (pulls `vscode-languageclient`).
-2. Open **this folder** (`examples/vscode`) in VS Code and press F5
-   ("Run Extension"): the launch config pre-sets `OPAL_LSP_COMMAND` to
-   this checkout's `exe/lsp`, so the Extension Development Host starts
-   the server with no settings at all.
-3. In the Development Host open any `*.rb` file (the extension registers
-   the Ruby language id so bare VS Code recognizes it): go to
-   definition, references, rename, completion, hover and the
-   diagnostics gates are live. Try typing `Thread.new { }` or
-   `"a".gsub!` to see the unsupported-API warnings with quickfixes.
-4. To use the real checkout as workspace, in the Development Host do
-   File > Open Folder and pick the Opal checkout; optionally set
-   `opal.languageServer.opalHome` to it so "go to definition" into
-   corelib lands in `opal/corelib/*.rb` instead of dumped copies.
-5. To watch the server's traffic: View > Output > "Opal Language
-   Server". The channel prints a "Connected: ..." line once the
-   server answers `initialize` (it also catches start-up failures).
-   Set `opal.languageServer.trace` to `messages` or `verbose` to see
-   every JSON-RPC request/response there. The server's stderr lands
-   in that channel too — the `DEP0169 url.parse()` warning an F5
-   session prints in the Debug Console comes from VS Code's own
-   extension host (microsoft/vscode#328548), not from exe/lsp: the
-   bundle contains no `require("url")` at all.
-
-## Verify it is really parsing
-
-- View > Output > "Opal Language Server" shows `Connected: <path> --stdio`.
-- Type `def foo` with no `end`: a red error squiggle appears while
-  typing (the parse gate runs on every keystroke). With trace on,
-  the `textDocument/didOpen` + `textDocument/didChange` requests and
-  the `textDocument/publishDiagnostics` notification scroll past.
-- `Ctrl+Shift+O` lists the file's classes/methods (document symbols);
-  `F12` jumps to a definition; `Thread.new { }` or `"a".gsub!`
-  produce unsupported-API warnings with quickfixes (`Ctrl+.`).
-- In a terminal: `pgrep -af "exe/lsp --stdio"` shows the server
-  process the extension spawned.
-
-To install it for real instead of F5: `npx @vscode/vsce package`
-(adjust the `publisher` first, vsce rejects the placeholder) and install
-the produced VSIX.
-
-## Notes
-
-- The extension forwards `.rb` file-system events; the server keeps its
-  workspace index current from them (`workspace/didChangeWatchedFiles`).
-- Diagnostics: parse errors and unsupported-API warnings appear as you
-  type; the deeper compile gate (`/o` regexp flags and friends) runs on
-  save. Quickfixes are offered for the gated patterns (drop the bang,
-  `msg << x` -> `msg += x`, drop `/o`, remove the unsupported require/call).
-- No built-in formatter: the server deliberately ships none (LSP.md §9
-  P7). Set `opal.languageServer.formatter` to an external command (e.g.
-  `st --baseline` or a `rubocop -a`-style runner): the document goes to
-  its stdin and its stdout replaces the buffer on Format Document.
+Then `F5` (Run Extension) or install the produced `.vsix`. The pure logic is
+unit-tested with the repository suite (`npm test`, the `vscode` leg).

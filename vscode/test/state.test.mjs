@@ -1,0 +1,49 @@
+// The enablement decision (client/state.js): the recorded choice, the
+// workspace override, the once-only first-run notice, and the status text.
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, statusText, statusTooltip } = require("../client/state.js");
+
+describe("the choice", () => {
+  test("no stored value means no choice", () => {
+    assert.deepEqual(effectiveChoice({ user: undefined, workspace: undefined }), { enabled: null, scope: null });
+    assert.deepEqual(effectiveChoice({ user: null, workspace: null }), { enabled: null, scope: null });
+  });
+
+  test("the workspace value overrides the user value", () => {
+    assert.deepEqual(effectiveChoice({ user: true, workspace: false }), { enabled: false, scope: "workspace" });
+    assert.deepEqual(effectiveChoice({ user: false, workspace: true }), { enabled: true, scope: "workspace" });
+    assert.deepEqual(effectiveChoice({ user: true, workspace: null }), { enabled: true, scope: "user" });
+  });
+});
+
+describe("the first-run notice", () => {
+  test("once, and only while the choice is open", () => {
+    const open = effectiveChoice({});
+    assert.equal(shouldAskFirstRun({ choice: open, asked: undefined }), true);
+    assert.equal(shouldAskFirstRun({ choice: open, asked: true }), false); // (never re-asked)
+    for (const chosen of [effectiveChoice({ user: true }), effectiveChoice({ workspace: false })]) {
+      assert.equal(shouldAskFirstRun({ choice: chosen, asked: undefined }), false);
+    }
+  });
+
+  test("the buttons write where the plan says", () => {
+    assert.deepEqual(NOTICE_ACTIONS.everywhere, { scope: "user", value: true });
+    assert.deepEqual(NOTICE_ACTIONS.here, { scope: "workspace", value: true });
+    assert.equal(NOTICE_ACTIONS.notNow.scope, null); // (only marks it asked)
+  });
+});
+
+describe("the status bar", () => {
+  test("reads on / off / pending and running", () => {
+    assert.match(statusText({ choice: effectiveChoice({ user: true }), running: true }), /\$\(ruby\) Opal$/);
+    assert.match(statusText({ choice: effectiveChoice({ user: true }), running: false }), /starting/);
+    assert.match(statusText({ choice: effectiveChoice({ workspace: false }), running: false }), /off$/);
+    assert.match(statusText({ choice: effectiveChoice({}), running: false }), /not set/);
+    assert.match(statusTooltip(effectiveChoice({ workspace: true })), /on \(for this workspace\)/);
+    assert.match(statusTooltip(effectiveChoice({ user: true })), /on \(everywhere\)/);
+  });
+});

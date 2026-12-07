@@ -44,3 +44,23 @@ with its source map embedded.
 `new Compiler(source, { file }).sourceMap` is the source map of a single
 compiled file (`map()` gives the JSON object, `toDataUriComment()` the
 comment to append).
+
+## X-string mirror sources
+
+By default the JavaScript inside an x-string (`` `...` `` or `%x{...}`)
+maps back to the Ruby line it was written on, so the debugger's Ruby
+view is faithful but the body has no coordinates of its own. The
+compiler option `xstring_source_maps` (CLI `--xstring-source-maps`, on
+both `opal` and `drill`) adds a **mirror source** per x-string: a map
+source named `<file>.rb.x<N>.js` holding the body verbatim inside a
+two-line `function opal_xstr_N() { … }` shell. Body fragments then map
+to the mirror — line = 2 + body-line index, column = body-relative
+column — while `#{}` interpolations keep mapping to the `.rb`. The
+generated JavaScript is unchanged; mirrors are map sources only, and
+in [directory mode](directory_mode.md) they are written beside the
+copied Ruby sources (`opal/src/<file>.rb.x<N>.js`) so an editor can
+open and debug them as real files. This is what makes x-string bodies
+debuggable as JavaScript under js-debug — see `VSDEBUG.md` §5a(ii).
+
+The option is off by default: mapped x-string frames would change Ruby
+backtraces, and the runtime suite pins those.

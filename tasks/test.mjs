@@ -34,13 +34,14 @@ const SUITES = {
   lsp: () => nodeTest("spec/lib/lsp/*.test.mjs"),
   gems: () => nodeTest("spec/lib/gems/*.test.mjs"),
   up: () => nodeTest("spec/lib/up/*.test.mjs"),
+  vscode: () => nodeTest("vscode/test/*.test.mjs"),
   mspec_opal: (platform) => mspec("opal", platform),
   mspec_ruby: (platform) => mspec("ruby", platform),
   minitest_cruby: (platform) => minitestCruby(platform),
   minitest_node: () => minitestNode(),
 };
 const GROUPS = { mspec: ["mspec_opal", "mspec_ruby"], minitest: ["minitest_cruby", "minitest_node"] };
-const ALL = ["parser", "compiler", "drill", "ruby", "irb", "lsp", "gems", "up", "mspec_opal", "mspec_ruby", "minitest_cruby", "minitest_node"];
+const ALL = ["parser", "compiler", "drill", "ruby", "irb", "lsp", "gems", "up", "vscode", "mspec_opal", "mspec_ruby", "minitest_cruby", "minitest_node"];
 
 function usage(status) {
   console.log("usage: node tasks/test.mjs [-R platform] [--coverage] [suite | file | directory]...");
