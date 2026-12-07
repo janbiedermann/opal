@@ -419,6 +419,13 @@ M-A/M-B.
 
 ## 10. Implementation plan — M-A: editor debug integration (js-debug)
 
+Status: **M-A.1 implemented** (`vscode/client/debug.js` +
+`vscode/test/debug.test.mjs`, 9/9 green; the module-built argv was also run
+against the real CLI: the artifact boots and carries the app's mirrors).
+A full debug build mirrors EVERY corelib/stdlib x-string too (thousands of
+mirror files under `opal/src/`) — that is the 18 MB artifact size, and it is
+why `opal.debug.xstringSourceMaps` can be switched off for big builds.
+
 Inputs: M-A2 is DONE (mirror sources, `--xstring-source-maps`); the flow is
 VERIFIED by hand (suites 1/2/4/6, Appendix A); the extension already vendors
 `opal-build.mjs` (exe/opal-bundle) and has the command/argv/settings
@@ -450,12 +457,14 @@ Same split as `toolchain.js`/`executables.js` (the vscode API stays out):
   belongs before `-o`; `--no-source-map` must never reach this argv —
   a unit test pins the absence, and `settings.debugXstringSourceMaps ===
   false` drops only the mirror flag).
-* `debugArtifactLayout(out)` → `{ entry: out/index.js, modules:
-  out/opal/<ver>/**, sources: out/opal/src/** }` — the version directory is
-  read from the listing, not hardcoded; `skipFilesFor(out)` →
+* `debugArtifactLayout({ out, opalEntries })` → `{ entry: <out>/index.js,
+  modulesDir: <out>/opal/<ver>, sourcesDir: <out>/opal/src, version }` —
+  the version directory comes from the caller's `readdir` of `<out>/opal`
+  (kept out of the module), never hardcoded; `SKIP_FILES` →
   `["**/opal/*/corelib/**", "**/opal/*/runtime/**", "**/opal/*/opal.js"]`
-  (step-over corelib by default, click-through with the VS Code "skipFiles"
-  affordance).
+  (the `*` slot matches `opal/<ver>/` and `opal/src/` at once; step-over
+  corelib by default, click-through with the VS Code "skipFiles"
+  affordance; mirror sources are deliberately NOT skipped).
 * `launchConfig({ name, out, stopOnEntry, skipCorelib })` → the inline
   js-debug config: `{ type: "node", request: "launch", name, program:
   "<out>/index.js", cwd: "<out>", console: "integratedTerminal",
