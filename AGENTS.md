@@ -195,6 +195,17 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    `continue` (its response arrives at the next pause, so a looping program
    hangs the suite). `timeout`-killed editor runs can leak a js-debug adapter
    + target that poison the next run's binding - kill strays first.
+ - M-B DAP-adapter spikes (VSDEBUG.md §11, both green in tmp/dbg/): the
+   `--inspect-brk` entry pause only materializes AFTER
+   `Runtime.runIfWaitingForDebugger` (Debugger.resume cannot release it),
+   node CJS callFrames carry `url:""` and resolve only through
+   `location.scriptId` vs the `Debugger.scriptParsed` table, step pauses
+   report reason "step" (breakpoints "other"), pending setBreakpointByUrl
+   answers `locations: []` yet is the verified state, and CDP
+   setPauseOnExceptions state "uncaught" never fires under Opal (the queue
+   boundary catches everything) - Ruby-class exception filters ride
+   Debugger.paused `data.description`, whose first line is exactly
+   "<RubyClass>: <message>", filterable for a ~0-3 ms resume round trip.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is
