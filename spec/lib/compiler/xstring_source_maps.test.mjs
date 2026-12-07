@@ -4,8 +4,8 @@
 // in (lib/opal/compiler/source_map/xstring.mjs, VSDEBUG.md §5a(ii)).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join, dirname, normalize } from "node:path";
 import { tmpdir } from "node:os";
 import { Compiler } from "../../../lib/opal/compiler/compiler.mjs";
 import { Builder } from "../../../lib/opal/compiler/builder/builder.mjs";
@@ -159,5 +159,46 @@ describe("the builder writes the mirrors beside the sources", () => {
     assert.deepEqual(sections[0].map.sources, ["probe.rb", "probe.rb.x0.js", "probe.rb.x1.js"]);
     assert.match(sections[0].map.sourcesContent[2], /var p = #\{path\};/);
     assert.ok(compiled.length > 0);
+  });
+});
+
+// The debugger contract for absolute entries (VSDEBUG.md §10 M-A): the tool
+// gets the entry path exactly as the user sees it, so the map's Ruby source
+// must BE that absolute path (editor breakpoints bind with no path overrides),
+// while the mirrors - which only exist in the copied tree - must be named
+// relative to sourceRoot so they resolve onto their files.
+describe("a directory build of an absolute entry bridges editor and copy", () => {
+  const dir = mkdtempSync(join(tmpdir(), "opal-xstr-abs-out-"));
+  const srcDir = mkdtempSync(join(tmpdir(), "opal-xstr-abs-src-"));
+  const entry = join(srcDir, "probe.rb");
+  writeFileSync(entry, SOURCE);
+  const stripped = srcDir.replace(/^\/+/, "");
+
+  const builder = new Builder({ cache: new NullCache(), compilerOptions: { xstring_source_maps: true } });
+  builder.build(entry);
+  builder.compileToDirectory(dir);
+
+  const mapFile = join(dir, "opal", "3.2", stripped, "probe.map");
+  const map = JSON.parse(readFileSync(mapFile, "utf8"));
+
+  test("the Ruby source stays absolute, the mirrors hang off sourceRoot", () => {
+    assert.deepEqual(map.sources, [
+      entry,
+      `${stripped}/probe.rb.x0.js`,
+      `${stripped}/probe.rb.x1.js`,
+    ]);
+  });
+
+  test("sourceRoot climbs the module path (no phantom segment) to opal/src", () => {
+    assert.equal(normalize(join(dirname(mapFile), map.sourceRoot)), join(dir, "opal", "src"));
+  });
+
+  test("every resolved source is a file that exists", () => {
+    const root = normalize(join(dirname(mapFile), map.sourceRoot));
+    for (const source of map.sources) {
+      const path = source.startsWith("/") ? source : join(root, source);
+      assert.ok(readFileSync(path).length > 0, `${path} unreadable`);
+    }
+    assert.equal(readFileSync(join(dir, "opal", "src", stripped, "probe.rb"), "utf8"), SOURCE);
   });
 });
