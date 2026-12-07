@@ -27,6 +27,7 @@ const compilerFiles = [
   "tasks/*.mjs",
   "tasks/testing/**/*.mjs",
   "tasks/vscode/**/*.mjs",
+  "vscode/adapter/**/*.mjs",
   "vscode/test/**/*.mjs",
 ];
 

@@ -246,6 +246,97 @@ module.exports.run = async function run() {
     }
   });
 
+  // M-B.0/B1 (VSDEBUG.md §11): the contributed `opal` debug type - VS Code
+  // spawns vendor/opal-dap.mjs itself (manifest program+runtime), no
+  // js-debug in the loop. The adapter session is a single session (no
+  // auto-attached child): breakpoints, frames and scopes all ride its own
+  // DAP connection, and the map math is the adapter's, not js-debug's.
+  await test("the opal adapter type breaks in Ruby and stops on mapped frames", async () => {
+    const name = "opal_type_app";
+    const uri = write(`${name}.rb`, [
+      "# backtick_javascript: true",
+      "def greet(name)",
+      "  msg = \"hello #{name}\"",
+      "  `console.log(String(#{msg}))`",
+      "  %x{",
+      "    var doubled = #{msg} + #{msg};",
+      "    return doubled;",
+      "  }",
+      "end",
+      "",
+      "loop do",
+      "  puts greet('hi').length",
+      "  sleep 0.2",
+      "end",
+      "",
+    ].join("\n"));
+    const out = path.join(workspaceDir(), ".opal-debug", name);
+    const build = require("node:child_process").spawnSync(process.execPath,
+      [path.join(__dirname, "..", "..", "vendor", "opal-build.mjs"), "--directory", "--xstring-source-maps", "-o", out, uri.fsPath],
+      { encoding: "utf8" });
+    assert.equal(build.status, 0, `artifact build: ${build.stderr}`);
+
+    const events = [];
+    const seenMessages = new Set();
+    const tracker = vscode.debug.registerDebugAdapterTrackerFactory("opal", {
+      createDebugAdapterTracker: () => ({ onDidSendMessage: (m) => { if (m && !seenMessages.has(m)) { seenMessages.add(m); events.push(m); } } }),
+    });
+    const sessions = [];
+    const watchStart = vscode.debug.onDidStartDebugSession((s) => sessions.push(s));
+    const terminated = [];
+    const watchEnd = vscode.debug.onDidTerminateDebugSession((s) => terminated.push(s));
+    try {
+      const folder = vscode.workspace.workspaceFolders[0];
+      const started = await vscode.debug.startDebugging(folder, {
+        type: "opal", request: "launch", name: "opal adapter", program: out, stopOnEntry: true, debugPort: 9423,
+      });
+      assert.ok(started, "startDebugging reported a start failure");
+      const session = await waitFor("the opal session", () => sessions.find((s) => s.type === "opal") || null, 60000);
+      const entry = await waitFor("the entry stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "entry") || false, 30000);
+      assert.ok(entry, "the adapter announced the entry stop");
+
+      // A gutter breakpoint on the Ruby loop line, through VS Code's own
+      // setBreakpoints plumbing; the stop's top frame names the EDITOR file.
+      const rbBp = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(11, 2)));
+      await vscode.debug.addBreakpoints([rbBp]);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      session.customRequest("continue", {}).catch(() => {});
+      const rbStop = await waitFor("the Ruby breakpoint stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "breakpoint") || false, 25000);
+      const rbFrame = (await session.customRequest("stackTrace", { threadId: rbStop.body.threadId, startFrame: 0, levels: 1 })).stackFrames[0];
+      assert.equal(rbFrame.source && rbFrame.source.path, uri.fsPath, "the Ruby frame names the editor file");
+      assert.equal(rbFrame.line, 12, "the frame stops on the loop line");
+      const scopes = await session.customRequest("scopes", { frameId: rbFrame.id });
+      assert.ok(scopes.scopes.length > 0, "the adapter serves scopes");
+
+      // The x-string mirror through the adapter: the stop lands inside the
+      // body as JavaScript, on the mirror's own line.
+      const mirror = path.join(out, "opal", "src", workspaceDir().replace(/^\/+/, ""), `${name}.rb.x1.js`);
+      assert.ok(fs.existsSync(mirror), `the artifact mirror exists (${mirror})`);
+      const mirrorLine = fs.readFileSync(mirror, "utf8").split("\n").findIndex((l) => l.includes("return doubled")) + 1;
+      await session.customRequest("setBreakpoints", { source: { path: mirror }, breakpoints: [{ line: mirrorLine }] });
+      const earlierStops = events.filter((e) => e.event === "stopped" && e.body.reason === "breakpoint").slice();
+      session.customRequest("continue", {}).catch(() => {});
+      const jsStop = await waitFor("the mirror breakpoint stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "breakpoint" && !earlierStops.includes(e)) || false, 25000);
+      assert.ok(jsStop);
+      const jsFrame = (await session.customRequest("stackTrace", { threadId: jsStop.body.threadId, startFrame: 0, levels: 1 })).stackFrames[0];
+      assert.ok(String((jsFrame.source && jsFrame.source.path) || "").endsWith(`${name}.rb.x1.js`), "the stop is inside the mirror");
+      assert.equal(jsFrame.line, mirrorLine, "the mirror frame names the mirror line");
+
+      await vscode.debug.removeBreakpoints([rbBp]);
+      session.customRequest("terminate", {}).catch(() => {});
+      await waitFor("the adapter session to end", () => terminated.includes(session) || !vscode.debug.activeDebugSession, 20000);
+    } finally {
+      tracker.dispose();
+      watchStart.dispose();
+      watchEnd.dispose();
+      const active = vscode.debug.activeDebugSession;
+      if (active) await vscode.debug.stopDebugging(active).catch(() => {});
+    }
+  });
+
   console.log(`[opal-e2e] ${passed.length} passed, ${failed.length} failed`);
   if (failed.length) {
     console.log(`[opal-e2e] failed: ${failed.join("; ")}`);

@@ -206,6 +206,24 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    boundary catches everything) - Ruby-class exception filters ride
    Debugger.paused `data.description`, whose first line is exactly
    "<RubyClass>: <message>", filterable for a ~0-3 ms resume round trip.
+   Productized M-B.0 (`vscode/adapter/` -> `vendor/opal-dap.mjs`,
+   contributed `type: "opal"`) cost two more traps: VS Code spawns stdio
+   adapters from its own binary, so the adapter's `process.execPath` is
+   the Electron executable (the path contains NO "electron" to test) and
+   any child it spawns needs `ELECTRON_RUN_AS_NODE=1` unconditionally
+   (real Node.js ignores it; otherwise the child opens a GUI and dies
+   `FATAL electron_main_delegate` while the adapter reports only "no
+   inspect URL"); and VS Code 1.149 gates `configurationDone` on the
+   protocol object's capabilities, where the initialize RESPONSE-body
+   merge lands nested under a `capabilities` key - only the DAP
+   Capabilities EVENT merges unwrapped into the store the gate reads, so
+   an adapter that does not also emit that event never receives
+   configurationDone (the session stalls before the entry stop, with no
+   error anywhere). For editor-leg bring-up: a stdio wire proxy in the
+   manifest's `program` field sees everything, but it must relay whole
+   frames (header + body) or both endpoints die; and `pkill -f <path>`
+   matches your own shell when another argument of the same command
+   names that path - run the kills in their own invocation.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

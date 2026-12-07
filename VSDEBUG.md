@@ -610,13 +610,24 @@ bridge in `builder.mjs` that the editor leg forced (§10 status).
 
 ## 11. Implementation plan — M-B: the `opal` DAP adapter
 
-Status: **OPENED — both prerequisite spikes are green** (Dec 7): the B0
+Status: **M-B.0 COMPLETE** (Dec 7): the productized adapter lives in
+`vscode/adapter/` (`framing`, `source_index`, `cdp`, `session`, `main`),
+bundled to `vendor/opal-dap.mjs` at vendor-assembly time
+(`npm run build-vscode` / `npm run build-vscode-adapter`), contributed as
+`debuggers` type `"opal"`. Pinned by `vscode/test/adapter.test.mjs`
+(codec + SourceIndex + relocatability + full e2e against the built
+bundle) and by a `type: "opal"` flow in the editor leg
+(`test/integration/suite.cjs`: entry stop, Ruby gutter breakpoint stopping
+on the EDITOR file, x-string mirror breakpoint stopping as JS, scopes,
+terminate - all through the real VS Code spawning the adapter itself).
+Both prerequisite spikes stay green in `tmp/dbg/` as reference: the B0
 spine (`tmp/dbg/opal_dap.mjs` adapter + `tmp/dbg/dap_client_probe.mjs`
 client, 12/12: entry stop, Ruby-line + mirror breakpoints bound through
 `decodeMappings`, frames mapped to Ruby/mirror paths, scopes/variables JS
 pass-through, bp replace/clear, `next` stepping, stdout→DAP output,
 terminate) and the B5 feasibility probe (`b5_probe.mjs`, `b5_probe2.mjs` —
-verdict below). What B0 already proved also covers most of B1.
+verdict below). What B0 proved plus M-B.0 covers most of B1 already;
+what is left for B1 is the product command + its editor scenario.
 
 Scope: everything js-debug cannot do (§1, §5a): Ruby value rendering, Ruby
 REPL/watch/hover, Ruby-class exception filters, cleaned call stacks. The
@@ -632,9 +643,14 @@ so none of M-A is throwaway.
 * `contributes.debuggers`: `type: "opal"`, stdio adapter spawned as
   `node ${extensionPath}/vendor/opal-dap.mjs`; M-A's commands gain a
   "Ruby debugger" variant once B1 is green.
-* CDP client: the vendored `chrome-remote-interface` (already in
-  `lib/opal/dependencies/node_modules`, proven by drill's Chrome runner).
-  Attach is `--inspect-brk <out>/index.js` launched by the adapter.
+* CDP client: the raw global `WebSocket` (`vscode/adapter/cdp.mjs`) -
+  NOT the vendored `chrome-remote-interface`: that tree is embedded in
+  the drill/ruby/gem payloads and its browser-runner machinery is dead
+  weight here. Attach is `--inspect-brk <out>/index.js` launched by the
+  adapter - with `ELECTRON_RUN_AS_NODE=1` in the child env, since VS
+  Code spawns stdio adapters from its own Electron binary
+  (`process.execPath` is then the GUI executable; real Node.js ignores
+  the variable).
 * Source-map math: no new dependency — decode the dir-mode `.map`s with the
   compiler's own `source_map/vlq.mjs` (`decodeMappings`) + line tables;
   mirror sources are first-class entries in the same tables.

@@ -58,6 +58,16 @@ describe("the manifest", () => {
     assert.ok(at >= 0 && order[at + 1] === "opal.debugFile", order.join(", "));
   });
 
+  test("the opal debug adapter is contributed, spawned off the vendor payload (M-B)", () => {
+    const opal = manifest.contributes.debuggers.find((d) => d.type === "opal");
+    assert.ok(opal, "type: opal is contributed");
+    assert.equal(opal.runtime, "node");
+    assert.equal(opal.program, "./vendor/opal-dap.mjs");
+    assert.deepEqual(opal.configurationAttributes.launch.required, ["program"]);
+    const snippet = opal.configurationSnippets.find((s) => s.body.type === "opal");
+    assert.match(snippet.body.program, /\$\{workspaceFolder\}\/\.opal-debug\//);
+  });
+
   test("the Marketplace presentation carries the Opal logo, not new artwork", () => {
     // vsce: the icon is a relative PNG of at least 128x128 (and never an SVG).
     assert.equal(manifest.icon, "images/icon.png");

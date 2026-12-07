@@ -462,6 +462,59 @@
     },
     "debuggers": [
       {
+        "type": "opal",
+        "label": "Opal debugger",
+        "program": "./vendor/opal-dap.mjs",
+        "runtime": "node",
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The Opal debug artifact: the .opal-debug/<name> directory (or its index.js) built by Opal: Debug File."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Defaults to the artifact directory."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": true,
+                "description": "Pause at the artifact entry so breakpoints bind while the source maps parse."
+              },
+              "skipFiles": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Frames from these paths are deemphasized (js-debug dialect). Defaults to the artifact's corelib/runtime machinery."
+              },
+              "debugPort": {
+                "type": "number",
+                "default": 9229,
+                "description": "The --inspect-brk port the adapter and the debuggee share."
+              },
+              "runtimeExecutable": {
+                "type": "string",
+                "description": "Node.js binary to run the artifact with; defaults to the one running the adapter."
+              }
+            }
+          }
+        },
+        "configurationSnippets": [
+          {
+            "label": "Opal: Ruby debugger on a directory build",
+            "description": "Debug the .opal-debug directory build with the opal adapter: Ruby breakpoints, mapped frames and x-string mirrors through the artifact's own source maps.",
+            "body": {
+              "type": "opal",
+              "request": "launch",
+              "name": "Opal Ruby: ${1:app}",
+              "program": "^\"\\${workspaceFolder}/.opal-debug/${1:app}\"",
+              "stopOnEntry": true
+            }
+          }
+        ]
+      },
+      {
         "type": "node",
         "configurationSnippets": [
           {

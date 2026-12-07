@@ -1,0 +1,209 @@
+// The `opal` DAP adapter (VSDEBUG.md §11 M-B): the vscode/adapter/ tree
+// bundled into the vendored opal-dap.mjs. Four legs:
+//   framing      - the DAP Content-Length codec;
+//   SourceIndex  - the dir-mode .map tables (Ruby line -> generated
+//                  position -> back), on a real artifact;
+//   bundle       - js_linker + terser produce a relocatable file;
+//   session e2e  - the DAP<->CDP spine over the built bundle: entry stop,
+//                  Ruby-line and x-string-mirror breakpoints, mapped
+//                  frames, scopes/variables pass-through, terminate.
+// The fixture artifact is a dir build of an ABSOLUTE entry path - exactly
+// what M-A's Debug File produces and what the map bridge pins.
+import { test, describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { encodeMessage, makeReader } from "../adapter/framing.mjs";
+import { SourceIndex } from "../adapter/source_index.mjs";
+import { buildAdapterBundle } from "../../tasks/vscode/bundle.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+const APP_SOURCE = `# backtick_javascript: true
+
+def greet(name)
+  msg = "hello #{name}"
+  %x{
+    var doubled = #{msg} + #{msg};
+    return doubled;
+  }
+end
+
+i = 0
+loop do
+  puts greet("hi").length
+  i += 1
+  break if i >= 3
+  sleep 0.2
+end
+`;
+
+const DIR = mkdtempSync(join(tmpdir(), "opal-adapter-"));
+const WS = join(DIR, "app"); // the "workspace": the fixture app lives here, at an absolute path
+const OUT = join(DIR, "out");
+const ADAPTER = join(DIR, "opal-dap.mjs");
+let index = null;
+
+before(async () => {
+  mkdirSync(WS, { recursive: true });
+  const app = join(WS, "app.rb");
+  writeFileSync(app, APP_SOURCE);
+  // Dir-mode debug build with mirrors, the M-A contract, through the CLI.
+  const build = spawnSync(process.execPath, [join(ROOT, "exe", "opal"), "--directory", "--xstring-source-maps", "-o", OUT, app],
+    { cwd: ROOT, encoding: "utf8" });
+  assert.equal(build.status, 0, `artifact build failed: ${build.stderr}`);
+  const bundle = await buildAdapterBundle();
+  writeFileSync(ADAPTER, `#!/usr/bin/env node\n${bundle}`);
+  index = new SourceIndex(OUT);
+});
+
+after(() => rmSync(DIR, { recursive: true, force: true }));
+
+describe("the DAP framing", () => {
+  test("encodes and re-reads messages across arbitrary chunk splits", () => {
+    const out = [];
+    encodeMessage({ seq: 1, type: "event", event: "x", body: { t: "héllo" } }, (s) => out.push(s));
+    const bytes = Buffer.from(out.join(""));
+    const got = [];
+    const feed = makeReader((m) => got.push(m));
+    for (let i = 0; i < bytes.length; i += 3) feed(bytes.subarray(i, i + 3));
+    assert.deepEqual(got, [{ seq: 1, type: "event", event: "x", body: { t: "héllo" } }]);
+  });
+});
+
+describe("the source-map index of a dir-mode artifact", () => {
+  const app = () => join(WS, "app.rb");
+
+  test("keys the Ruby source by its absolute editor path (the M-A bridge)", () => {
+    assert.ok(index.bySource.has(app()), [...index.bySource.keys()].filter((k) => k.includes("app.rb")).join(", "));
+  });
+
+  test("resolves x-string mirror sources under opal/src (sourceRoot URL math)", () => {
+    const mirror = [...index.bySource.keys()].find((k) => /app\.rb\.x\d+\.js$/.test(k));
+    assert.ok(mirror, "no mirror source indexed");
+    assert.ok(mirror.startsWith(join(OUT, "opal", "src")), mirror);
+  });
+
+  test("Ruby lines map to generated positions and back", () => {
+    const hit = index.generatedFor(app(), 13); // the puts line
+    assert.ok(hit && hit.segs.length > 0, "no segments for the puts line");
+    const g = hit.segs[0];
+    const back = index.originalFor(hit.entry.scriptUrl, g.genLine0, g.genCol0);
+    assert.equal(back.path, app());
+    assert.equal(back.line, 13);
+  });
+
+  test("lines with no mapping answer null", () => {
+    assert.equal(index.generatedFor(app(), 1000), null);
+  });
+});
+
+describe("the adapter bundle", () => {
+  test("is relocatable: no checkout path baked into the file", async () => {
+    const bundle = await buildAdapterBundle();
+    assert.ok(!bundle.includes(ROOT), "the bundle names the checkout directory");
+    assert.ok(existsSync(ADAPTER));
+  });
+});
+
+// The spine, over the BUILT bundle (the same file the extension ships).
+describe("the debug session end to end", () => {
+  const PORT = 9411;
+
+  test("entry stop, mapped breakpoints, mapped frames, variables, terminate", async () => {
+    const app = join(WS, "app.rb");
+    const mirror = [...index.bySource.keys()].find((k) => /app\.rb\.x\d+\.js$/.test(k));
+    assert.ok(mirror, "no mirror source in the index");
+    const child = spawn(process.execPath, [ADAPTER], { stdio: ["pipe", "pipe", "pipe"] });
+    const events = [];
+    const responses = new Map();
+    const adapterLog = [];
+    child.stdout.on("data", makeReader((m) => {
+      if (m.type === "event") events.push(m);
+      else if (m.type === "response") responses.set(m.request_seq, m);
+    }));
+    child.stderr.on("data", (d) => adapterLog.push(d.toString()));
+
+    let seq = 0;
+    const request = (command, args = {}) => {
+      seq += 1;
+      encodeMessage({ seq, type: "request", command, arguments: args }, (s) => child.stdin.write(s));
+      return seq;
+    };
+    const wait = (label, find, ms = 15000) => new Promise((res, rej) => {
+      const started = Date.now();
+      const iv = setInterval(() => {
+        const hit = find();
+        if (hit) { clearInterval(iv); res(hit); return; }
+        if (Date.now() - started > ms) {
+          clearInterval(iv);
+          rej(new Error(`timeout: ${label}; events=${JSON.stringify(events.map((e) => e.event))} stderr=${adapterLog.join("").slice(0, 500)}`));
+        }
+      }, 20);
+    });
+    const stoppedAfter = (mark) => () => events.slice(mark).find((e) => e.event === "stopped");
+
+    try {
+      request("initialize", { adapterID: "opal" });
+      const init = await wait("initialize", () => responses.get(seq));
+      assert.equal(init.success, true, init.message);
+      assert.ok(init.body.capabilities.supportsTerminateDebuggee);
+      // VS Code needs the capability declared AND pushed as the DAP
+      // Capabilities event: 1.149's configurationDone gate only sees the
+      // event-path merge (probe: without the event the editor leg stalls
+      // before configurationDone, and the entry stop never arrives).
+      assert.ok(init.body.capabilities.supportsConfigurationDoneRequest);
+      await wait("capabilities event", () =>
+        events.find((e) => e.event === "capabilities" &&
+          e.body.capabilities.supportsConfigurationDoneRequest));
+
+      request("launch", { program: OUT, stopOnEntry: true, debugPort: PORT });
+      await wait("launch", () => responses.get(seq));
+      await wait("initialized", () => events.find((e) => e.event === "initialized"));
+
+      // Ruby breakpoint (editor path) and mirror breakpoint.
+      request("setBreakpoints", { source: { path: app }, breakpoints: [{ line: 13 }] });
+      const rb = await wait("setBreakpoints rb", () => responses.get(seq));
+      assert.equal(rb.body.breakpoints[0].verified, true, `ruby bp: ${rb.message || ""}`);
+      request("setBreakpoints", { source: { path: mirror }, breakpoints: [{ line: 4 }] });
+      const mb = await wait("setBreakpoints mirror", () => responses.get(seq));
+      assert.equal(mb.body.breakpoints[0].verified, true, `mirror bp: ${mb.message || ""}`);
+
+      request("setExceptionBreakpoints", { filters: [] });
+      request("configurationDone", {});
+
+      let mark = events.length;
+      const entry = await wait("entry stop", stoppedAfter(mark));
+      assert.equal(entry.body.reason, "entry", JSON.stringify(entry.body));
+
+      // First breakpoint hit: the puts line in the EDITOR file.
+      mark = events.length;
+      request("continue", { threadId: 1 }); // never await the resume leg
+      const stop1 = await wait("stop at the puts line", stoppedAfter(mark));
+      assert.equal(stop1.body.reason, "breakpoint");
+      request("stackTrace", { threadId: 1, startFrame: 0, levels: 8 });
+      const st = await wait("stackTrace", () => responses.get(seq));
+      const top = st.body.stackFrames[0];
+      assert.equal(top.source.path, app, `top frame ${top.source && top.source.path}`);
+      assert.equal(top.line, 13, `top line ${top.line}`);
+
+      request("scopes", { frameId: top.id });
+      const sc = await wait("scopes", () => responses.get(seq));
+      assert.ok(sc.body.scopes.length > 0, "no scopes");
+      const ref = sc.body.scopes.find((s) => s.variablesReference > 0);
+      request("variables", { variablesReference: ref.variablesReference });
+      const vars = await wait("variables", () => responses.get(seq));
+      assert.ok(vars.body.variables.length > 0, "no variables");
+
+      mark = events.length;
+      request("terminate", {});
+      await wait("terminated", () => events.slice(mark).find((e) => e.event === "terminated"));
+    } finally {
+      child.kill();
+    }
+  });
+});
