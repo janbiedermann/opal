@@ -78,6 +78,14 @@ that step-over and the output directory; the **Node.js: Create launch.json**
 snippets carry an `Opal: Debug directory build` entry for a hand-written
 configuration.
 
+`Opal: Debug File (Ruby Adapter)` builds the same artifact but runs it under
+the extension's own `opal` debug adapter instead of js-debug: call-stack
+frames come positioned in your Ruby, and the debugger's exception
+breakpoints gain a "Ruby raises" filter (all raises, before `rescue`), with
+per-class options. The **Opal: Create launch.json** snippets carry an
+`Opal: Ruby debugger on a directory build` entry for a hand-written
+`"type": "opal"` configuration.
+
 ## Testing and coverage
 
 The **Testing** view (beaker icon) scans the `opal.test.include` globs for

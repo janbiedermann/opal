@@ -33,7 +33,7 @@ const {
   scanTestFile, minitestArgv, mspecArgv, coverageArgv,
   parseMinitestReport, parseMspecReport, mergeCoverage, coverageTotals, coverageSummaryHtml,
 } = require("./tests.js");
-const { debugBuildArgv, debugOutPath, launchConfig } = require("./debug.js");
+const { debugBuildArgv, debugOutPath, launchConfig, opalLaunchConfig } = require("./debug.js");
 
 const ENABLED_KEY = "opal.server.enabled";
 const ASKED_KEY = "opal.firstRunAsked";
@@ -563,7 +563,7 @@ async function buildDebugArtifact({ file, out }) {
   }
 }
 
-async function debugFileAt(file) {
+async function debugFileAt(file, adapter = "js-debug") {
   if (!fs.existsSync(file)) {
     vscode.window.showInformationMessage(`Opal: ${path.basename(file)} is gone - open a Ruby file to debug instead.`);
     return;
@@ -575,16 +575,28 @@ async function debugFileAt(file) {
     file,
   });
   if (!(await buildDebugArtifact({ file, out }))) return;
-  lastDebug = { file }; // recorded even when the launch itself fails: Debug Again retries
+  lastDebug = { file, adapter }; // recorded even when the launch itself fails: Debug Again retries
   const debug = debugSettings();
-  const started = await vscode.debug.startDebugging(folder, launchConfig({
-    name: `Opal: debug ${path.basename(file)}`,
-    out,
-    stopOnEntry: debug.stopOnEntry,
-    skipCorelib: debug.skipCorelib,
-  }));
+  // Same dir artifact for both adapters (VSDEBUG.md §11): js-debug for the
+  // JS view of the program, the `opal` adapter for the Ruby one.
+  const config = adapter === "opal"
+    ? opalLaunchConfig({
+      name: `Opal Ruby: ${path.basename(file)}`,
+      out,
+      stopOnEntry: debug.stopOnEntry,
+      skipCorelib: debug.skipCorelib,
+    })
+    : launchConfig({
+      name: `Opal: debug ${path.basename(file)}`,
+      out,
+      stopOnEntry: debug.stopOnEntry,
+      skipCorelib: debug.skipCorelib,
+    });
+  const started = await vscode.debug.startDebugging(folder, config);
   if (!started) {
-    vscode.window.showWarningMessage("Opal: the debugger did not start - js-debug reports the reason (it needs a node on PATH for the debug session).");
+    vscode.window.showWarningMessage(adapter === "opal"
+      ? "Opal: the Ruby debugger did not start - the Opal Debug output shows the adapter's answer."
+      : "Opal: the debugger did not start - js-debug reports the reason (it needs a node on PATH for the debug session).");
   }
 }
 
@@ -594,9 +606,17 @@ function debugFile() {
   return debugFileAt(doc.uri.fsPath);
 }
 
+// The M-B variant (VSDEBUG.md §11 B1): the same build, launched through the
+// contributed `opal` adapter - Ruby-positioned frames, adapter-side map math.
+function debugFileRuby() {
+  const doc = activeRubyDocument();
+  if (!doc) return;
+  return debugFileAt(doc.uri.fsPath, "opal");
+}
+
 function debugAgain() {
   if (!lastDebug) { vscode.window.showInformationMessage("Opal: nothing to debug again yet."); return; }
-  return debugFileAt(lastDebug.file);
+  return debugFileAt(lastDebug.file, lastDebug.adapter);
 }
 
 function compileFile() {
@@ -1150,6 +1170,7 @@ function activate(context) {
     vscode.commands.registerCommand("opal.runChrome", () => runFile("chrome")),
     vscode.commands.registerCommand("opal.runFirefox", () => runFile("firefox")),
     vscode.commands.registerCommand("opal.debugFile", () => debugFile()),
+    vscode.commands.registerCommand("opal.debugFileRuby", () => debugFileRuby()),
     vscode.commands.registerCommand("opal.debugAgain", () => debugAgain()),
     vscode.commands.registerCommand("opal.compileFile", compileFile),
     vscode.commands.registerCommand("opal.compileApp", compileApp),

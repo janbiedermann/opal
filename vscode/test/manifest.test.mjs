@@ -66,6 +66,16 @@ describe("the manifest", () => {
     assert.deepEqual(opal.configurationAttributes.launch.required, ["program"]);
     const snippet = opal.configurationSnippets.find((s) => s.body.type === "opal");
     assert.match(snippet.body.program, /\$\{workspaceFolder\}\/\.opal-debug\//);
+    // The one-command entry point (B1): the Ruby-adapter variant rides the
+    // same build, right after Debug File in both menus.
+    const cmd = manifest.contributes.commands.find((c) => c.command === "opal.debugFileRuby");
+    assert.equal(cmd.title, "Opal: Debug File (Ruby Adapter)");
+    const palette = manifest.contributes.menus.commandPalette;
+    assert.ok(palette.some((m) => m.command === "opal.debugFileRuby" && m.when === "editorLangId == ruby"));
+    const order = manifest.contributes.menus["editor/context"]
+      .filter((m) => m.group && m.group.startsWith("opal@")).map((m) => m.command);
+    const at = order.indexOf("opal.debugFile");
+    assert.ok(at >= 0 && order[at + 1] === "opal.debugFileRuby", order.join(", "));
   });
 
   test("the Marketplace presentation carries the Opal logo, not new artwork", () => {

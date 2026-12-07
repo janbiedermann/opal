@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { debugBuildArgv, debugOutPath, debugArtifactLayout, launchConfig, SKIP_FILES } = require("../client/debug.js");
+const { debugBuildArgv, debugOutPath, debugArtifactLayout, launchConfig, opalLaunchConfig, SKIP_FILES } = require("../client/debug.js");
 
 describe("the debug build argv", () => {
   test("dir mode + mirror sources, the compiler options, then -o and the file", () => {
@@ -102,5 +102,26 @@ describe("the js-debug launch config", () => {
 
   test("corelib/runtime are the default skipFiles, mirrors are not", () => {
     assert.deepEqual(SKIP_FILES, ["**/opal/*/corelib/**", "**/opal/*/runtime/**", "**/opal/*/opal.js"]);
+  });
+});
+
+describe("the opal adapter launch config (M-B.1 B1)", () => {
+  test("type opal, program is the artifact DIRECTORY, entry pause by default", () => {
+    const config = opalLaunchConfig({ name: "Opal Ruby: app.rb", out: "/ws/.opal-debug/app" });
+    assert.deepEqual(config, {
+      type: "opal",
+      request: "launch",
+      name: "Opal Ruby: app.rb",
+      program: "/ws/.opal-debug/app",
+      cwd: "/ws/.opal-debug/app",
+      stopOnEntry: true,
+      skipFiles: SKIP_FILES,
+    });
+    // The adapter resolves index.js and the maps itself; it has no console
+    // key (stdout streams through its DAP output events).
+    assert.ok(!("console" in config));
+    const off = opalLaunchConfig({ name: "n", out: "o", stopOnEntry: false, skipCorelib: false });
+    assert.equal(off.stopOnEntry, false);
+    assert.deepEqual(off.skipFiles, []);
   });
 });

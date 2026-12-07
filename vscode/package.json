@@ -111,6 +111,11 @@
         "icon": "$(debug-alt)"
       },
       {
+        "command": "opal.debugFileRuby",
+        "title": "Opal: Debug File (Ruby Adapter)",
+        "icon": "$(debug-alt)"
+      },
+      {
         "command": "opal.debugAgain",
         "title": "Opal: Debug Again",
         "icon": "$(debug-restart)"
@@ -191,6 +196,10 @@
           "when": "editorLangId == ruby"
         },
         {
+          "command": "opal.debugFileRuby",
+          "when": "editorLangId == ruby"
+        },
+        {
           "command": "opal.debugAgain"
         },
         {
@@ -234,6 +243,11 @@
           "command": "opal.debugFile",
           "when": "editorLangId == ruby",
           "group": "opal@4"
+        },
+        {
+          "command": "opal.debugFileRuby",
+          "when": "editorLangId == ruby",
+          "group": "opal@41"
         },
         {
           "command": "opal.runSelection",

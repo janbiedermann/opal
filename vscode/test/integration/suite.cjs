@@ -246,13 +246,15 @@ module.exports.run = async function run() {
     }
   });
 
-  // M-B.0/B1 (VSDEBUG.md §11): the contributed `opal` debug type - VS Code
-  // spawns vendor/opal-dap.mjs itself (manifest program+runtime), no
-  // js-debug in the loop. The adapter session is a single session (no
-  // auto-attached child): breakpoints, frames and scopes all ride its own
-  // DAP connection, and the map math is the adapter's, not js-debug's.
-  await test("the opal adapter type breaks in Ruby and stops on mapped frames", async () => {
-    const name = "opal_type_app";
+  // M-B.1 B1 (VSDEBUG.md §11): the product command over the contributed
+  // `opal` type - Opal: Debug File (Ruby Adapter) dir-builds the same
+  // artifact as M-A.4 and launches it through vendor/opal-dap.mjs (VS Code
+  // spawns it itself, manifest program+runtime), no js-debug in the loop.
+  // The adapter session is a SINGLE session (no auto-attached child):
+  // breakpoints, frames and scopes all ride its own DAP connection, and
+  // the map math is the adapter's, not js-debug's.
+  await test("Opal: Debug File (Ruby Adapter) breaks in Ruby and the x-string mirror", async () => {
+    const name = "ruby_adapter_app";
     const uri = write(`${name}.rb`, [
       "# backtick_javascript: true",
       "def greet(name)",
@@ -270,11 +272,7 @@ module.exports.run = async function run() {
       "end",
       "",
     ].join("\n"));
-    const out = path.join(workspaceDir(), ".opal-debug", name);
-    const build = require("node:child_process").spawnSync(process.execPath,
-      [path.join(__dirname, "..", "..", "vendor", "opal-build.mjs"), "--directory", "--xstring-source-maps", "-o", out, uri.fsPath],
-      { encoding: "utf8" });
-    assert.equal(build.status, 0, `artifact build: ${build.stderr}`);
+    await open(uri);
 
     const events = [];
     const seenMessages = new Set();
@@ -286,21 +284,19 @@ module.exports.run = async function run() {
     const terminated = [];
     const watchEnd = vscode.debug.onDidTerminateDebugSession((s) => terminated.push(s));
     try {
-      const folder = vscode.workspace.workspaceFolders[0];
-      const started = await vscode.debug.startDebugging(folder, {
-        type: "opal", request: "launch", name: "opal adapter", program: out, stopOnEntry: true, debugPort: 9423,
-      });
-      assert.ok(started, "startDebugging reported a start failure");
-      const session = await waitFor("the opal session", () => sessions.find((s) => s.type === "opal") || null, 60000);
-      const entry = await waitFor("the entry stop", () =>
+      await vscode.commands.executeCommand("opal.debugFileRuby");
+      const session = await waitFor("the opal session", () => sessions.find((s) => s.type === "opal") || null, 180000);
+      assert.ok(sessions.every((s) => s.type === "opal"),
+        `the opal adapter adds no child sessions: ${sessions.map((s) => s.type).join(",")}`);
+      await waitFor("the entry stop", () =>
         events.find((e) => e.event === "stopped" && e.body.reason === "entry") || false, 30000);
-      assert.ok(entry, "the adapter announced the entry stop");
 
-      // A gutter breakpoint on the Ruby loop line, through VS Code's own
-      // setBreakpoints plumbing; the stop's top frame names the EDITOR file.
+      // A gutter breakpoint on the Ruby loop line: VS Code sends it as a
+      // setBreakpoints for the EDITOR path, the adapter maps it through the
+      // artifact's own .map, and the stop's top frame names the editor file.
       const rbBp = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(11, 2)));
       await vscode.debug.addBreakpoints([rbBp]);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await new Promise((resolve) => setTimeout(resolve, 1500));
       session.customRequest("continue", {}).catch(() => {});
       const rbStop = await waitFor("the Ruby breakpoint stop", () =>
         events.find((e) => e.event === "stopped" && e.body.reason === "breakpoint") || false, 25000);
@@ -310,22 +306,25 @@ module.exports.run = async function run() {
       const scopes = await session.customRequest("scopes", { frameId: rbFrame.id });
       assert.ok(scopes.scopes.length > 0, "the adapter serves scopes");
 
-      // The x-string mirror through the adapter: the stop lands inside the
-      // body as JavaScript, on the mirror's own line.
+      // The x-string mirror through the adapter: a gutter breakpoint beside
+      // the copied sources stops inside the body as JavaScript, on the
+      // mirror's own line.
+      const out = path.join(workspaceDir(), ".opal-debug", name);
       const mirror = path.join(out, "opal", "src", workspaceDir().replace(/^\/+/, ""), `${name}.rb.x1.js`);
       assert.ok(fs.existsSync(mirror), `the artifact mirror exists (${mirror})`);
       const mirrorLine = fs.readFileSync(mirror, "utf8").split("\n").findIndex((l) => l.includes("return doubled")) + 1;
-      await session.customRequest("setBreakpoints", { source: { path: mirror }, breakpoints: [{ line: mirrorLine }] });
+      const jsBp = new vscode.SourceBreakpoint(new vscode.Location(vscode.Uri.file(mirror), new vscode.Position(mirrorLine - 1, 4)));
+      await vscode.debug.addBreakpoints([jsBp]);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
       const earlierStops = events.filter((e) => e.event === "stopped" && e.body.reason === "breakpoint").slice();
       session.customRequest("continue", {}).catch(() => {});
       const jsStop = await waitFor("the mirror breakpoint stop", () =>
         events.find((e) => e.event === "stopped" && e.body.reason === "breakpoint" && !earlierStops.includes(e)) || false, 25000);
-      assert.ok(jsStop);
       const jsFrame = (await session.customRequest("stackTrace", { threadId: jsStop.body.threadId, startFrame: 0, levels: 1 })).stackFrames[0];
       assert.ok(String((jsFrame.source && jsFrame.source.path) || "").endsWith(`${name}.rb.x1.js`), "the stop is inside the mirror");
       assert.equal(jsFrame.line, mirrorLine, "the mirror frame names the mirror line");
 
-      await vscode.debug.removeBreakpoints([rbBp]);
+      await vscode.debug.removeBreakpoints([rbBp, jsBp]);
       session.customRequest("terminate", {}).catch(() => {});
       await waitFor("the adapter session to end", () => terminated.includes(session) || !vscode.debug.activeDebugSession, 20000);
     } finally {

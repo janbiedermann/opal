@@ -76,4 +76,21 @@ function launchConfig({ name, out, stopOnEntry = true, skipCorelib = true }) {
   };
 }
 
-module.exports = { debugBuildArgv, debugOutPath, debugArtifactLayout, launchConfig, SKIP_FILES };
+// The inline config for the contributed `opal` adapter (VSDEBUG.md §11
+// M-B.1 B1). Same artifact, same skipFiles dialect (the adapter implements
+// the frame deemphasis itself); program is the ARTIFACT DIRECTORY - the
+// adapter resolves index.js and the .map tables under it - and there is no
+// console key: the debuggee's stdout streams into the session's output.
+function opalLaunchConfig({ name, out, stopOnEntry = true, skipCorelib = true }) {
+  return {
+    type: "opal",
+    request: "launch",
+    name,
+    program: out,
+    cwd: out,
+    stopOnEntry,
+    skipFiles: skipCorelib ? SKIP_FILES : [],
+  };
+}
+
+module.exports = { debugBuildArgv, debugOutPath, debugArtifactLayout, launchConfig, opalLaunchConfig, SKIP_FILES };

@@ -610,24 +610,28 @@ bridge in `builder.mjs` that the editor leg forced (§10 status).
 
 ## 11. Implementation plan — M-B: the `opal` DAP adapter
 
-Status: **M-B.0 COMPLETE** (Dec 7): the productized adapter lives in
+Status: **M-B.0 + B1 COMPLETE** (Dec 7): the productized adapter lives in
 `vscode/adapter/` (`framing`, `source_index`, `cdp`, `session`, `main`),
 bundled to `vendor/opal-dap.mjs` at vendor-assembly time
 (`npm run build-vscode` / `npm run build-vscode-adapter`), contributed as
 `debuggers` type `"opal"`. Pinned by `vscode/test/adapter.test.mjs`
 (codec + SourceIndex + relocatability + full e2e against the built
-bundle) and by a `type: "opal"` flow in the editor leg
-(`test/integration/suite.cjs`: entry stop, Ruby gutter breakpoint stopping
-on the EDITOR file, x-string mirror breakpoint stopping as JS, scopes,
-terminate - all through the real VS Code spawning the adapter itself).
+bundle). B1 wired the product command: `Opal: Debug File (Ruby Adapter)`
+(`opal.debugFileRuby`) reuses the M-A build (`debugBuildArgv`/
+`debugOutPath` unchanged) and launches `opalLaunchConfig` (`type: "opal"`,
+program = the artifact DIRECTORY; `Debug Again` remembers the adapter).
+The editor leg (`test/integration/suite.cjs`) drives that command and
+replays the M-A.4 assertions under `type: "opal"`: single session (no
+auto-attached child), entry stop, editor-file gutter breakpoint stopping
+with the frame naming the editor file, x-string mirror gutter breakpoint
+stopping as JS on the mirror line, scopes, terminate.
 Both prerequisite spikes stay green in `tmp/dbg/` as reference: the B0
 spine (`tmp/dbg/opal_dap.mjs` adapter + `tmp/dbg/dap_client_probe.mjs`
 client, 12/12: entry stop, Ruby-line + mirror breakpoints bound through
 `decodeMappings`, frames mapped to Ruby/mirror paths, scopes/variables JS
 pass-through, bp replace/clear, `next` stepping, stdout→DAP output,
 terminate) and the B5 feasibility probe (`b5_probe.mjs`, `b5_probe2.mjs` —
-verdict below). What B0 proved plus M-B.0 covers most of B1 already;
-what is left for B1 is the product command + its editor scenario.
+verdict below).
 
 Scope: everything js-debug cannot do (§1, §5a): Ruby value rendering, Ruby
 REPL/watch/hover, Ruby-class exception filters, cleaned call stacks. The
@@ -657,14 +661,17 @@ so none of M-A is throwaway.
 
 ### M-B.1 Stages (each demoable, each with an editor-leg scenario)
 
-* **B0 — plumbing spike (1-2 d, do FIRST):** adapter boots, CDP handshake,
-  entry pause, continue/step/terminate, one hardcoded breakpoint binding via
-  precomputed positions. Proves the DAP↔CDP spine before any real work.
-* **B1 — Ruby breakpoints + frames (2-3 d):** `setBreakpoints` for `.rb`
+* **B0 — plumbing spike — DONE** (spike 12/12 + M-B.0 productized): adapter
+  boots, CDP handshake, entry pause, continue/step/terminate, one
+  hardcoded breakpoint binding via precomputed positions. Proves the
+  DAP↔CDP spine before any real work.
+* **B1 — Ruby breakpoints + frames — DONE:** `setBreakpoints` for `.rb`
   and mirror paths: line → generated positions via the map (take the
   segments whose source line matches; the exact math js-debug verified for
   us in §6.1); `stackTrace/scopes/variables` pass JS values through.
-  Acceptance: suites 1/2/6 assertions replayed with `type: "opal"`.
+  Acceptance: suites 1/2/6 assertions replayed with `type: "opal"` - the
+  editor leg drives `Opal: Debug File (Ruby Adapter)` and replays the
+  M-A.4 gutter-breakpoint/frames/scopes assertions end to end.
 * **B2 — call-stack Ruby-ification (2-3 d):** hide dispatch frames
   (`send2`, `yield*`, `$$<n>`, `Opal.send`) from `stackTrace`, label frames
   `Array#each` / `block in main` from the compiler's function names, keep
