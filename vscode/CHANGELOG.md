@@ -33,6 +33,13 @@ terminals with the right Node.js environment and `$0`, driven by the
 (`--compile-to-exe node`), finding a suitable Node.js or - with your consent -
 downloading an official, checksum-verified one, then offering to run the result.
 
+**Debugging** - `Opal: Debug File` / `Opal: Debug Again` build the active file
+as a debuggable directory artifact (under `.opal-debug/`) and run it under the
+VS Code debugger: breakpoints and call-stack frames bridge back to the Ruby
+sources you edit, and the JavaScript inside `%x{}` x-strings breaks and steps
+at its own lines in the same session (x-string mirror sources). `opal.debug.*`
+settings plus an `Opal: Debug directory build` launch snippet.
+
 **Projects** - `Opal: Gem Command`, `Opal: Bundle Command`,
 `Opal: Open IRB Console`, `Opal: Serve` (+ `Opal: Open Preview`),
 `Opal: Lint Workspace`, and a **Testing**-view Test Explorer over minitest and

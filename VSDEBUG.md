@@ -443,11 +443,13 @@ M-A/M-B.
 
 ## 10. Implementation plan — M-A: editor debug integration (js-debug)
 
-Status: **M-A.1–M-A.3 implemented and verified end-to-end** (headless
-editor smoke, 11/11: `Opal: Debug File` builds, the entry pauses, a gutter
-breakpoint in the EDITOR `.rb` stops with the frame naming the editor file,
-an x-string mirror breakpoint stops with JS locals live in `evaluate`, the
-stack below maps to Ruby, clean terminate). The smoke caught a toolchain gap
+Status: **M-A complete (M-A.1–M-A.5)**, verified end-to-end (the scenario
+now lives in `vscode/test/integration/suite.cjs`: `Opal: Debug File` builds,
+the entry pauses, a gutter breakpoint in the EDITOR `.rb` stops with the
+frame naming the editor file, an x-string mirror breakpoint stops with JS
+locals live in `evaluate`, the frames below bridge to the editor file and
+the copied `opal/src` tree, clean terminate; the scratch smoke was 11/11).
+The smoke caught a toolchain gap
 that the drill-side suites could not see: a dir-mode build of an ABSOLUTE
 entry (what the extension passes) used to bury `sourceRoot` one directory
 deep and name the mirrors with absolute paths, so no source resolved and
@@ -552,10 +554,14 @@ launch isn't racing a typed terminal:
   is overkill for MVP: entry = active document, full stop.
 * Stretch (M-A+): rebuild-on-save loop for the last debug entry.
 
-### M-A.4 Test plan (the editor leg grows a debug scenario)
+### M-A.4 Test plan (the editor leg grows a debug scenario) — DONE
 
-`vscode/test/integration/suite.cjs` adds one scenario modeled directly on
-`tmp/dbg/editor_debug_smoke.cjs` (the 11/11 API surface is proven):
+`vscode/test/integration/suite.cjs` grew the scenario ("Opal: Debug File
+breaks in the Ruby file and the x-string mirror", 9/9 flows green), modeled
+directly on `tmp/dbg/editor_debug_smoke.cjs`. The fixture is written
+inline by the scenario (the `write` helper) rather than a
+`test/fixtures/debug_app.rb` file — one consumer, and the source text is
+the assertion. The scenario demonstrates:
 
 1. fixture app `test/fixtures/debug_app.rb` — a one-line backtick x-string,
    a multiline `%x{}` with an interpolation, and a `Kernel.sleep` line;
@@ -578,15 +584,22 @@ launch isn't racing a typed terminal:
    headless` setup (verified: debugging needs no Xvfb).
 
 Acceptance: scenario green locally + on the `vscode-extension` CI entry.
+Implemented as designed: `EXPECTED_FLOWS` grew to 9; the target-session
+probe + fired-`continue` shape are in the scenario, and the stack
+assertion pins BOTH bridges at once (a frame below the mirror names the
+EDITOR file — the absolute-entry map bridge — and a deeper frame resolves
+onto the copied `opal/src` tree).
 
-### M-A.5 Docs and rollout
+### M-A.5 Docs and rollout — DONE
 
-* `docs/vscode.md`: a "Debugging" section — the one command, what the
-  artifact is, the §5a(ii) caveats (single-line bodies snap to the body
-  start; mirror files contain `#{}` verbatim so editors may flag them —
-  cosmetic), and the "not supported" list (debugging *through* `exe/drill`,
-  `exe/ruby`, SEA exes; browser targets parked, §9).
-* `vscode/CHANGELOG.md` + README line; the `--pre-release` story already
+* `docs/vscode.md`: a "Debug" block — the one command, what the
+  artifact is, the mirror-source story and the `opal.debug.*` settings
+  (the §5a(ii) caveats stay here rather than in the user docs: single-line
+  bodies snap to the body start; mirror files contain `#{}` verbatim so
+  editors may flag them — cosmetic; not supported: debugging *through*
+  `exe/drill`, `exe/ruby`, SEA exes; browser targets parked, §9).
+* `vscode/CHANGELOG.md` + `vscode/README.md` Debugging section + settings
+  row; the root `README.md` line. The `--pre-release` story already
   covers distribution.
 
 ### M-A sizing

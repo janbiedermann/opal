@@ -55,11 +55,28 @@ terminal closes. `Opal: Gem Command` and `Opal: Bundle Command` drive the
 bundled `gem` and `bundler` in a terminal (pick a subcommand or type your
 own arguments), `Opal: Open IRB Console` starts the REPL, and `Opal: Serve`
 runs the workspace's `config.ru` through the dev server - when the port
-answers, `Opal: Open preview` opens it in the editor browser. The **Testing**
-view runs discovered tests (below); `Opal: Show Coverage Summary` shows the
-coverage table. `Opal: Enable for this workspace`,
+answers, `Opal: Open preview` opens it in the editor browser. `Opal: Debug
+File` and `Opal: Debug Again` run the program under the debugger (below). The
+**Testing** view runs discovered tests (below); `Opal: Show Coverage Summary`
+shows the coverage table. `Opal: Enable for this workspace`,
 `Opal: Disable`, `Opal: Restart Language Server` and `Opal: Menu` (the
 status-bar item) manage the choice.
+
+## Debugging
+
+`Opal: Debug File` builds the active Ruby file in directory mode (with its
+source maps) under `.opal-debug/<file>/` and launches a Node.js debug
+session on the artifact. You debug your sources, not the output: set
+breakpoints in the Ruby file as usual, and the call stack names that file.
+One session covers both halves of Opal's Ruby - the JavaScript inside
+`%x{}` x-strings breaks and steps at its own JavaScript lines through the
+x-string *mirror* sources (open `.opal-debug/<file>/opal/src/…/
+<file>.rb.x<N>.js` to set those breakpoints; JS locals and the debug
+console read them as JavaScript). Corelib/runtime frames are stepped over
+by default. `opal.debug.*` controls the entry pause, the mirror sources,
+that step-over and the output directory; the **Node.js: Create launch.json**
+snippets carry an `Opal: Debug directory build` entry for a hand-written
+configuration.
 
 ## Testing and coverage
 
@@ -88,6 +105,7 @@ lines, overview ruler marks), puts the total in the status bar, and
 | `opal.compiler.*` | run/compile options: `arityCheck`, `await`, `sourceLocation`, `dynamicRequire`, `missingRequire`, `gems` |
 | `opal.compile.*` | output shaping: `minify`, `mangle`, `dce`, `esm`, `library`, `noOpal`, `outputDirectory` (Compile App) |
 | `opal.run.arguments` | ARGV for Run File |
+| `opal.debug.stopOnEntry` / `.xstringSourceMaps` / `.skipCorelib` / `.outputDir` | the debug build and launch (see Debugging) |
 | `opal.serve.port` / `opal.serve.configPath` | the port and rackup file for Opal: Serve |
 | `opal.test.include` / `opal.test.exclude` | globs the Testing view scans / skips |
 | `opal.browser.chrome` / `.firefox` | browser binaries for the `-R` runners (empty searches PATH, as the runners do) |

@@ -54,6 +54,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `opal-gem.cjs`/`opal-bundler.cjs`/`opal-irb.cjs`/`opal-up.cjs`) and the
   `.vsix` (also gitignored) - `npm run build-vscode`
   (add `-- --assemble-only` to skip vsce packaging; run `npm run build` first).
+  The vendored payload is a snapshot of the built `exe/*`: after changing a
+  CLI option, rebuild the carrying exe and re-run the assemble, or the
+  extension commands spawn a stale bundle that rejects the new flag (a
+  `--xstring-source-maps` debug build answered "unknown option" until the
+  payload was re-assembled).
   The extensions there are load-bearing: `exe/drill` and the four T3 bundles
   are CommonJS (they splice runtime JavaScript with raw `require`, and the
   extensionless `exe/*` parse as CJS for want of a package.json `type`), so
