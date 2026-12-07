@@ -325,9 +325,11 @@ Extension work items (all cheap, no new protocol code):
   default, click through to step into it).
 * Cover the three shapes: pure Ruby and the Ruby side of mixed code share the
   flow above; for **pure JS** work (npm JS, runtime js) just launch `node` on
-  the file — js-debug natively; for the **JS side of x-strings** use the
-  JS-view config (`resolveSourceMapLocations` excluding the generated files —
-  verified, §5a(i)) or the mirror-source proposal §5a(ii).
+  the file — js-debug natively; for the **JS side of x-strings** one maps-ON
+  config built with `--xstring-source-maps` now covers both sides (§5a(ii),
+  implemented). The JS-view config (maps excluding the generated files,
+  §5a(i)) stays useful for reading the *generated* code itself — corelib
+  internals, compile-shape bugs.
 
 What A does **not** solve: Ruby value rendering, Ruby REPL/watch expressions,
 Ruby exception filters, hiding the JS dispatch frames in the call stack. Those
@@ -384,17 +386,20 @@ TracePoint + a debug-transport pause was examined and rejected:
 
 ## 8. Recommended path
 
-1. **M-A (small):** extension commands + launch-config generation for the
-   build→debug flow (§7 A) for `node <artifact>`, dir mode primary, bundle
-   mode secondary; auto `skipFiles` for corelib; document the traps in §6.
-   Ship both views of mixed code — "Opal (Ruby)" and "Opal (JS)" configs per
-   §5a(i), no compiler change needed.
-2. **M-A2 (compiler): DONE.** x-string **mirror sources** in the generated
-   maps (§5a(ii), `--xstring-source-maps`) — bodies are first-class
-   debuggable JS documents, interpolations still mapped to their Ruby spans;
-   verified end-to-end in VS Code (suite 6, 13/13).
-3. **M-B (large):** inline `opal` DAP adapter reusing the M-A artifacts,
-   adding Ruby values/REPL/exception filters.
+The two open milestones have file-level plans: **§10 (M-A)** and **§11 (M-B)**.
+
+1. **M-A (small, NEXT): extension commands + launch-config generation for the
+   build→debug flow (§7 A, detailed in §10)** for `node <artifact>`, dir mode
+   primary, bundle mode secondary; auto `skipFiles` for corelib; document the
+   traps in §6. Since M-A2 shipped, ONE launch config covers both views of
+   mixed code (the Ruby view + x-string mirrors at JS granularity) — the old
+   "two configs paired" design is obsolete.
+2. **M-A2 (compiler): DONE** — x-string **mirror sources** in the generated
+   maps (§5a(ii), `--xstring-source-maps`): bodies are first-class debuggable
+   JS documents, interpolations still mapped to their Ruby spans; verified
+   end-to-end in VS Code (suite 6, 13/13).
+3. **M-B (large): inline `opal` DAP adapter reusing the M-A artifacts,
+   adding Ruby values/REPL/exception filters — staged plan in §11.**
 4. Fix `--esm --directory` output boot before promising any browser/esm story.
 
 ## 9. Browser targets (sketch)
@@ -407,6 +412,213 @@ output to boot** (currently broken, known: `--esm` answers the masked
 `Opal.SystemExit` crash) and browser-tightened pause-on-exception filters
 (Firefox BiDi runner quirks already documented in AGENTS.md). Parked behind
 M-A/M-B.
+
+## 10. Implementation plan — M-A: editor debug integration (js-debug)
+
+Inputs: M-A2 is DONE (mirror sources, `--xstring-source-maps`); the flow is
+VERIFIED by hand (suites 1/2/4/6, Appendix A); the extension already vendors
+`opal-build.mjs` (exe/opal-bundle) and has the command/argv/settings
+machinery (`vscode/client/toolchain.js` `compileArgv`,
+`projects.js` command tables, `executables.js` node resolution). M-A wires
+that into a one-command debug story.
+
+### M-A.0 Locked design decisions
+
+* **One view, one config.** Since M-A2 a single maps-ON launch with
+  `--xstring-source-maps` gives the Ruby view *and* JS-granularity x-string
+  debugging (suite 6 proved both coexist). The §5a "pair two configs" idea
+  is dropped; a JS-view snippet is documented but not shipped as a command.
+* **Artifact inside the workspace**, built by the **vendored** payload, never
+  a checkout or `exe/drill` (§6.4): the default `resolveSourceMapLocations`
+  (workspace-scoped) then works without overrides — §6.3 and §6.5 never fire
+  because the map's `sourceRoot` already resolves the copied-source tree.
+* The artifact is disposable output: `<workspace>/.opal-debug/<entry-basename>/`
+  — dir mode (`index.js` launcher, `opal/<version>/**.js` + `.map`,
+  `opal/src/**` sources and mirror files).
+
+### M-A.1 `vscode/client/debug.js` — pure decisions, pinned by `node --test`
+
+Same split as `toolchain.js`/`executables.js` (the vscode API stays out):
+
+* `debugBuildArgv({ bundle, file, out, settings })` →
+  `[bundle, "--directory", "--xstring-source-maps", ...compilerFlags(settings),
+  "-o", out, file]` (the flag is an ENTRY option of the CLI table, so it
+  belongs before `-o`; `--no-source-map` must never reach this argv —
+  a unit test pins the absence, and `settings.debugXstringSourceMaps ===
+  false` drops only the mirror flag).
+* `debugArtifactLayout(out)` → `{ entry: out/index.js, modules:
+  out/opal/<ver>/**, sources: out/opal/src/** }` — the version directory is
+  read from the listing, not hardcoded; `skipFilesFor(out)` →
+  `["**/opal/*/corelib/**", "**/opal/*/runtime/**", "**/opal/*/opal.js"]`
+  (step-over corelib by default, click-through with the VS Code "skipFiles"
+  affordance).
+* `launchConfig({ name, out, stopOnEntry, skipCorelib })` → the inline
+  js-debug config: `{ type: "node", request: "launch", name, program:
+  "<out>/index.js", cwd: "<out>", console: "integratedTerminal",
+  stopOnEntry, skipFiles }` — **no** `resolveSourceMapLocations`, no
+  `sourceMapPathOverrides` (traps 3 and 5 avoided by construction).
+* `vscode/test/debug.test.mjs` pins argv ordering, the flag pair, the layout
+  paths and the config shape.
+
+### M-A.2 Commands, settings, contributions (`extension.js`, `package.json`)
+
+* `Opal: Debug File` (`opal.debugFile`, palette + editor context menu, next
+  to `Opal: Run File`): active Ruby document → build (M-A.3) →
+  `vscode.debug.startDebugging(folder, launchConfig(...))`; a build failure
+  reports through the Output channel with the CLI's own error text and keeps
+  the previous artifact (mirrors `compileApp`'s error handling).
+* `Opal: Debug Again` (`opal.debugAgain`): rebuild + relaunch the last entry
+  (extends the existing `lastRun` pattern — the VS Code "restart" button
+  alone does *not* rebuild).
+* `contributes.debuggers` under `type: "node"`: **configurationSnippets** for
+  a hand-written launch.json — program `${workspaceFolder}/.opal-debug/<name>/index.js`,
+  `stopOnEntry: true`, skipFiles — so F5 users get the right shape; snippets
+  merge fine alongside js-debug's own contributions.
+* Settings (`opal.debug.*`): `stopOnEntry` (default **true** — §6.2/§6.7:
+  the entry pause is what makes early breakpoints bind while maps parse),
+  `xstringSourceMaps` (default true), `skipCorelib` (default true),
+  `outputDir` (default `.opal-debug`). No `.gitignore` meddling;
+  `docs/vscode.md` tells users to ignore the output dir.
+* Node runtime: js-debug resolves `node` from PATH on its own. If PATH has
+  none, the launch fails with js-debug's own message; M-A does **not** wire
+  `runtimeExecutable` to `executables.js` (that resolver is SEA-specific) —
+  document PATH-node as the requirement.
+
+### M-A.3 Build step (headless, not a terminal)
+
+Unlike `compileApp` (visible terminal), the debug build runs via
+`child_process.execFile` with a progress notification, so the debugger
+launch isn't racing a typed terminal:
+
+* on failure: Output-channel channel `Opal Debug` with stdout/stderr, and a
+  warning notification — no artifact swap;
+* on success: `startDebugging`; keep the session's `name` pointing at the
+  entry file so repeated runs group;
+* entry = active document; if the entry is required by others, the user
+  picks the entry file — a quick-pick over `*.rb` with `require` statements
+  is overkill for MVP: entry = active document, full stop.
+* Stretch (M-A+): rebuild-on-save loop for the last debug entry.
+
+### M-A.4 Test plan (the editor leg grows a debug scenario)
+
+`vscode/test/integration/suite.cjs` adds one scenario modeled directly on
+`tmp/dbg/debug_suite6.cjs` (the API surface is proven):
+
+1. fixture app `test/fixtures/debug_app.rb` — a one-line backtick x-string,
+   a multiline `%x{}` with an interpolation, and a `Kernel.sleep` line;
+2. invoke `Opal: Debug File` programmatically; await the entry stop;
+3. DAP assertions through `session.customRequest`: Ruby line breakpoint hits;
+   the multiline body's mirror breakpoint (path from `debugArtifactLayout`)
+   hits **in the mirror source**; `evaluate` in the mirror frame answers a
+   JS value; clean terminate;
+4. gate: skips without `vendor/` (like the other T3 legs); generous timeouts
+   (map parsing §6.7); runs headless under the existing `--ozone-platform=
+   headless` setup (verified: debugging needs no Xvfb).
+
+Acceptance: scenario green locally + on the `vscode-extension` CI entry.
+
+### M-A.5 Docs and rollout
+
+* `docs/vscode.md`: a "Debugging" section — the one command, what the
+  artifact is, the §5a(ii) caveats (single-line bodies snap to the body
+  start; mirror files contain `#{}` verbatim so editors may flag them —
+  cosmetic), and the "not supported" list (debugging *through* `exe/drill`,
+  `exe/ruby`, SEA exes; browser targets parked, §9).
+* `vscode/CHANGELOG.md` + README line; the `--pre-release` story already
+  covers distribution.
+
+### M-A sizing
+
+M-A.1 ~½ day · M-A.2 ~1 day · M-A.3 ~½ day · M-A.4 ~1 day (electron flakes
+dominate) · M-A.5 ~½ day → **~3-4 days total**, no compiler changes.
+
+## 11. Implementation plan — M-B: the `opal` DAP adapter
+
+Scope: everything js-debug cannot do (§1, §5a): Ruby value rendering, Ruby
+REPL/watch/hover, Ruby-class exception filters, cleaned call stacks. The
+adapter consumes exactly what M-A produces (dir artifact + mirror sources),
+so none of M-A is throwaway.
+
+### M-B.0 Shape
+
+* `vscode/adapter/` — plain-JS ESM tree, bundled to `vendor/opal-dap.mjs` by
+  `tasks/vscode.mjs` (same `js_linker` + mangle-only-terser pattern as the
+  seven existing bundles; remember the js_linker traps: `node:` builtins by
+  name, no shebang in the entry).
+* `contributes.debuggers`: `type: "opal"`, stdio adapter spawned as
+  `node ${extensionPath}/vendor/opal-dap.mjs`; M-A's commands gain a
+  "Ruby debugger" variant once B1 is green.
+* CDP client: the vendored `chrome-remote-interface` (already in
+  `lib/opal/dependencies/node_modules`, proven by drill's Chrome runner).
+  Attach is `--inspect-brk <out>/index.js` launched by the adapter.
+* Source-map math: no new dependency — decode the dir-mode `.map`s with the
+  compiler's own `source_map/vlq.mjs` (`decodeMappings`) + line tables;
+  mirror sources are first-class entries in the same tables.
+
+### M-B.1 Stages (each demoable, each with an editor-leg scenario)
+
+* **B0 — plumbing spike (1-2 d, do FIRST):** adapter boots, CDP handshake,
+  entry pause, continue/step/terminate, one hardcoded breakpoint binding via
+  precomputed positions. Proves the DAP↔CDP spine before any real work.
+* **B1 — Ruby breakpoints + frames (2-3 d):** `setBreakpoints` for `.rb`
+  and mirror paths: line → generated positions via the map (take the
+  segments whose source line matches; the exact math js-debug verified for
+  us in §6.1); `stackTrace/scopes/variables` pass JS values through.
+  Acceptance: suites 1/2/6 assertions replayed with `type: "opal"`.
+* **B2 — call-stack Ruby-ification (2-3 d):** hide dispatch frames
+  (`send2`, `yield*`, `$$<n>`, `Opal.send`) from `stackTrace`, label frames
+  `Array#each` / `block in main` from the compiler's function names, keep
+  x-string frames attributed to their mirror source. Acceptance: a loop
+  through corelib `each` shows 2 frames, not 6.
+* **B3 — Ruby values (3-5 d):** `variables` via
+  `Debugger.evaluateOnCallFrame` running an Opal-aware serializer: `#inspect`
+  with depth/size caps for leaves, lazily expanded Hash/Array trees keyed by
+  object ids (the adapter keeps a handle table; expansion re-evaluates
+  against the live object). Reuse the corelib renderer (already the
+  `#inspect` model) by *evaluating Ruby code in the debuggee* — never
+  re-implement rendering in the adapter. Acceptance: `{a: [1,2]}`, boxed
+  Strings, `pp`-style nesting render as Ruby text.
+* **B4 — Ruby REPL / hover / watch (3-5 d):** `evaluate(context:"repl")` =
+  compile with the vendored Compiler (`{ eval: true, scope_variables:
+  <frame locals read over CDP> }`, the same bridge `exe/ruby` uses) then
+  `evaluateOnCallFrame`. Known gaps to document: kwargs invisible to eval
+  (AGENTS.md), output routed from the debuggee's stdout into DAP `output`.
+  Acceptance: `1 + 1`, `hash[:key]`, `puts` in the console.
+* **B5 — exception filters (3-4 d, RISK — spike before scheduling):**
+  `setExceptionOptions` with Ruby class names; `exceptionInfo` resolves the
+  raised object's `$$class`. The hard part is Opal's `rescue` = every
+  compiled body under try/catch: V8's caught/uncaught granularity must be
+  narrowed by checking whether the throwing frame's function sits in an
+  active `Opal.rescue` (probe `Debugger.getStackTrace` + the paused-frame
+  scope for `Opal.exceptions` depth — feasibility unknown). This is the one
+  place where js-debug structurally cannot help, so it is B's headline
+  feature — but it is also the one stage that could partially fail; B0-B4
+  stand on their own without it.
+* **B6 — polish:** `stepOut`/`next` heuristics over hidden frames,
+  `goto`-free, status-bar entry, `loadedSources`, documentation.
+
+### M-B.2 Risks
+
+* **B5 feasibility** — spike it inside B0 (a raw-CDP probe already exists in
+  Appendix A; extend it with `Debugger.setPauseOnExceptions` + frame-scope
+  peeks). If the caught-noise cannot be filtered, ship B with an
+  allow-list-by-class filter only.
+* Dual maintenance of source-map math vs js-debug — accepted: the map
+  format is stable, the consumer is ~200 lines, and Ruby semantics force a
+  separate adapter anyway.
+* Bundle weight: the adapter carries the compiler (for B4) — vendor size
+  grows; acceptable (deflate numbers in the AGENTS.md bullet).
+* Async-poisoned programs (`# await:`): stepped frames include
+  Promise-continuation jumps; document, don't fight.
+* Browser targets stay parked behind `--esm --directory` (§9).
+
+### M-B.3 Decision gate
+
+Build M-A first; open M-B when (a) real use hits the value/REPL/exception
+wall, or (b) the "Ruby debugger for Opal" product story is picked up. Sizing
+if opened: **~3-4 weeks** (B0-B6), staged so each merged stage is usable.
+Two one-day spikes (B0 spine, B5 feasibility) must land before the rest is
+scheduled.
 
 ## Appendix A — probe harnesses (scratch, recreate as needed)
 
