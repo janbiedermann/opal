@@ -147,6 +147,105 @@ module.exports.run = async function run() {
     assert.ok(found.message, "the finding carries the parser's message");
   });
 
+  // M-A.4 (VSDEBUG.md §10): the one-command debug story over the vendored
+  // opal-build.mjs. Two harness facts the probes pinned (VSDEBUG.md §6.9-10):
+  // with console: integratedTerminal the debug TARGET is the auto-attached
+  // child session (the parent proxy answers loadedSources with []), and DAP
+  // continue must be fired, not awaited - its response arrives at the next
+  // pause, so a looping program would hang the wait.
+  await test("Opal: Debug File breaks in the Ruby file and the x-string mirror", async () => {
+    const name = "debug_app";
+    const uri = write(`${name}.rb`, [
+      "# backtick_javascript: true",
+      "def greet(name)",
+      "  msg = \"hello #{name}\"",
+      "  `console.log(String(#{msg}))`",
+      "  %x{",
+      "    var doubled = #{msg} + #{msg};",
+      "    return doubled;",
+      "  }",
+      "end",
+      "",
+      "loop do",
+      "  puts greet('hi').length",
+      "  sleep 0.2",
+      "end",
+      "",
+    ].join("\n"));
+    await open(uri);
+
+    const events = [];
+    const seenMessages = new Set();
+    const trackers = ["node", "pwa-node"].map((type) => vscode.debug.registerDebugAdapterTrackerFactory(type, {
+      createDebugAdapterTracker: () => ({ onDidSendMessage: (m) => { if (m && !seenMessages.has(m)) { seenMessages.add(m); events.push(m); } } }),
+    }));
+    const sessions = [];
+    const watchStart = vscode.debug.onDidStartDebugSession((s) => sessions.push(s));
+    const terminated = [];
+    const watchEnd = vscode.debug.onDidTerminateDebugSession((s) => terminated.push(s));
+    try {
+      await vscode.commands.executeCommand("opal.debugFile");
+      await waitFor("the debug session", () => sessions.length > 0, 180000);
+      await waitFor("the entry pause", () => events.find((e) => e.event === "stopped" && e.body.reason === "entry") || false, 60000);
+      const target = await waitFor("the target session", async () => {
+        for (const s of sessions) {
+          const loaded = await s.customRequest("loadedSources").catch(() => ({ sources: [] }));
+          if (loaded.sources && loaded.sources.length > 0) return s;
+        }
+        return null;
+      }, 30000);
+
+      // A gutter breakpoint on the Ruby loop line stops with the frame
+      // naming the EDITOR file - the dir map's absolute-entry bridge, no
+      // sourceMapPathOverrides anywhere.
+      const rbBp = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(11, 2)));
+      await vscode.debug.addBreakpoints([rbBp]);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      target.customRequest("continue", {}).catch(() => {});
+      const rbStop = await waitFor("the Ruby breakpoint stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "breakpoint") || false, 25000);
+      const rbFrame = (await target.customRequest("stackTrace", { threadId: rbStop.body.threadId, startFrame: 0, levels: 1 })).stackFrames[0];
+      assert.equal(rbFrame.source && rbFrame.source.path, uri.fsPath, "the Ruby frame names the editor file");
+      assert.equal(rbFrame.line, 12, "the frame stops on the loop line");
+
+      // The x-string mirror beside the copied sources: a breakpoint there
+      // stops inside the body as JavaScript, JS locals live in evaluate.
+      const mirror = path.join(workspaceDir(), ".opal-debug", name, "opal", "src",
+        workspaceDir().replace(/^\/+/, ""), `${name}.rb.x1.js`);
+      assert.ok(fs.existsSync(mirror), `the artifact mirror exists (${mirror})`);
+      const mirrorLine = fs.readFileSync(mirror, "utf8").split("\n").findIndex((l) => l.includes("return doubled")) + 1;
+      assert.ok(mirrorLine > 0, "the mirror carries the x-string body");
+      const earlierStops = events.filter((e) => e.event === "stopped" && e.body.reason === "breakpoint").slice();
+      const jsBp = new vscode.SourceBreakpoint(new vscode.Location(vscode.Uri.file(mirror), new vscode.Position(mirrorLine - 1, 4)));
+      await vscode.debug.addBreakpoints([jsBp]);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      target.customRequest("continue", {}).catch(() => {});
+      const jsStop = await waitFor("the mirror breakpoint stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "breakpoint" && !earlierStops.includes(e)) || false, 25000);
+      const jsStack = await target.customRequest("stackTrace", { threadId: jsStop.body.threadId, startFrame: 0, levels: 5 });
+      const jsFrame = jsStack.stackFrames[0];
+      assert.ok(String((jsFrame.source && jsFrame.source.path) || "").endsWith(`${name}.rb.x1.js`), "the stop is inside the mirror");
+      const value = await target.customRequest("evaluate", { expression: "doubled", frameId: jsFrame.id, context: "repl" });
+      assert.equal(value.result, "'hello hihello hi'", "the body's JavaScript local reads in the REPL");
+      const below = jsStack.stackFrames.slice(1).map((f) => String((f.source && f.source.path) || ""));
+      // The app's Ruby frames resolve onto the EDITOR file (the absolute-entry
+      // bridge); the corelib dispatch frames below resolve onto the copied
+      // tree under opal/src.
+      assert.ok(below.some((p) => p === uri.fsPath), `a frame below names the editor file: ${JSON.stringify(below)}`);
+      assert.ok(below.some((p) => p.includes(path.join("opal", "src"))), `a deeper frame resolves onto the copied tree: ${JSON.stringify(below)}`);
+
+      await vscode.debug.removeBreakpoints([rbBp, jsBp]);
+      target.customRequest("terminate", {}).catch(() => {});
+      await waitFor("the target session to end", () => terminated.includes(target) || !vscode.debug.activeDebugSession, 20000);
+    } finally {
+      trackers.forEach((d) => d.dispose());
+      watchStart.dispose();
+      watchEnd.dispose();
+      const active = vscode.debug.activeDebugSession;
+      if (active) await vscode.debug.stopDebugging(active).catch(() => {});
+    }
+  });
+
   console.log(`[opal-e2e] ${passed.length} passed, ${failed.length} failed`);
   if (failed.length) {
     console.log(`[opal-e2e] failed: ${failed.join("; ")}`);
