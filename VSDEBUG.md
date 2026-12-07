@@ -278,6 +278,30 @@ the smaller total cost and benefits every adapter (Option B included).
    `sourcesContent` still renders them.
 7. **`sleep`/timing**: the map for a full bundle takes seconds to parse;
    automate with entry-pause rather than racing it.
+8. **Absolute-entry dir builds mis-bridged their maps (FIXED, §10 status):**
+   `writeDirectory` counted the phantom leading segment of the module name
+   into `sourceRoot` (one `../` too many) and named the x-string mirrors with
+   absolute paths, so mirror sources resolved beside the ENTRY file (where
+   nothing is written) and js-debug bound nothing. `sourceMapPathOverrides`
+   does not rescue this: keys spelled as the raw map sources or as the
+   resolved copied paths are both ignored (suite 17). The map must be right
+   at build time — absolute Ruby source, mirrors relative to `sourceRoot`,
+   honest segment count.
+9. **`session.customRequest` on the parent session is inert** when
+   `console: integratedTerminal` makes js-debug auto-attach: VS Code exposes
+   a proxy session plus the target child (`"<program> [pid] « <name>"`); the
+   proxy answers `loadedSources` with `[]` and its `setBreakpoints`/
+   `continue` go nowhere. Drive the session whose `loadedSources` is
+   non-empty.
+10. **DAP `continue` responds at the NEXT pause.** Harness code that
+    `await`s `session.customRequest("continue")` on a program that never
+    stops hangs the whole suite (it looks like "startDebugging stalls").
+    Fire the request without awaiting it.
+11. **`timeout`-killed editor harnesses leave zombies**: a js-debug adapter
+    and its debug target can survive (a Dec-6 pair kept an inspect port and
+    confused the next day's sessions — every breakpoint answered Unbound
+    even on a plain JS control). After a runner times out, kill stray
+    `code`/`node --inspect`/`index.js` processes before trusting a failure.
 
 ## 7. Options
 
@@ -419,9 +443,23 @@ M-A/M-B.
 
 ## 10. Implementation plan — M-A: editor debug integration (js-debug)
 
-Status: **M-A.1 implemented** (`vscode/client/debug.js` +
-`vscode/test/debug.test.mjs`, 9/9 green; the module-built argv was also run
-against the real CLI: the artifact boots and carries the app's mirrors).
+Status: **M-A.1–M-A.3 implemented and verified end-to-end** (headless
+editor smoke, 11/11: `Opal: Debug File` builds, the entry pauses, a gutter
+breakpoint in the EDITOR `.rb` stops with the frame naming the editor file,
+an x-string mirror breakpoint stops with JS locals live in `evaluate`, the
+stack below maps to Ruby, clean terminate). The smoke caught a toolchain gap
+that the drill-side suites could not see: a dir-mode build of an ABSOLUTE
+entry (what the extension passes) used to bury `sourceRoot` one directory
+deep and name the mirrors with absolute paths, so no source resolved and
+every breakpoint answered "Unbound breakpoint". `builder.mjs writeDirectory`
+now counts real segments for the climb and names mirrors relative to
+`sourceRoot`; the map of an absolute entry then bridges both languages with
+no `sourceMapPathOverrides`: the Ruby source IS the editor file's path and
+the mirrors resolve onto `opal/src/` (pinned by
+`spec/lib/compiler/xstring_source_maps.test.mjs`). `sourceMapPathOverrides`
+was probed as the workaround (raw-source and resolved-path keys, exact and
+per-file) and does NOT redirect these map sources - the map fix is the only
+thing that worked (suites 12/17, Appendix A).
 A full debug build mirrors EVERY corelib/stdlib x-string too (thousands of
 mirror files under `opal/src/`) — that is the 18 MB artifact size, and it is
 why `opal.debug.xstringSourceMaps` can be switched off for big builds.
@@ -441,8 +479,10 @@ that into a one-command debug story.
   is dropped; a JS-view snippet is documented but not shipped as a command.
 * **Artifact inside the workspace**, built by the **vendored** payload, never
   a checkout or `exe/drill` (§6.4): the default `resolveSourceMapLocations`
-  (workspace-scoped) then works without overrides — §6.3 and §6.5 never fire
-  because the map's `sourceRoot` already resolves the copied-source tree.
+  (workspace-scoped) then works without overrides. And since the map-bridge
+  fix, `sourceRoot` + the absolute-entry source resolve the EDITOR file
+  (breakpoints on it bind, frames name it) while the mirrors climb onto the
+  copied `opal/src/` tree — §6.3 and §6.5 never fire.
 * The artifact is disposable output: `<workspace>/.opal-debug/<entry-basename>/`
   — dir mode (`index.js` launcher, `opal/<version>/**.js` + `.map`,
   `opal/src/**` sources and mirror files).
@@ -515,16 +555,25 @@ launch isn't racing a typed terminal:
 ### M-A.4 Test plan (the editor leg grows a debug scenario)
 
 `vscode/test/integration/suite.cjs` adds one scenario modeled directly on
-`tmp/dbg/debug_suite6.cjs` (the API surface is proven):
+`tmp/dbg/editor_debug_smoke.cjs` (the 11/11 API surface is proven):
 
 1. fixture app `test/fixtures/debug_app.rb` — a one-line backtick x-string,
    a multiline `%x{}` with an interpolation, and a `Kernel.sleep` line;
 2. invoke `Opal: Debug File` programmatically; await the entry stop;
-3. DAP assertions through `session.customRequest`: Ruby line breakpoint hits;
-   the multiline body's mirror breakpoint (path from `debugArtifactLayout`)
-   hits **in the mirror source**; `evaluate` in the mirror frame answers a
-   JS value; clean terminate;
-4. gate: skips without `vendor/` (like the other T3 legs); generous timeouts
+3. **find the target session first**: with `console: integratedTerminal`
+   js-debug runs as a parent PROXY session plus the auto-attached child
+   (`"<program> [pid] « <name>"`), and the parent answers `loadedSources`
+   with an empty list and ignores `setBreakpoints`/`continue` (suites 13/15,
+   Appendix A). The scenario (and any later M-B test) must probe every
+   started session with `loadedSources` and drive the one that answers;
+4. DAP assertions: a `vscode.SourceBreakpoint` (the gutter-click path) on
+   the editor `.rb` stops with the frame naming the editor file; the
+   multiline body's mirror breakpoint (path from `debugArtifactLayout`) hits
+   **in the mirror source**; `evaluate` in the mirror frame answers a JS
+   value; clean terminate. `continue` must be FIRED, not awaited — its DAP
+   response only arrives at the next pause, so awaiting it deadlocks a
+   looping program (suite 9);
+5. gate: skips without `vendor/` (like the other T3 legs); generous timeouts
    (map parsing §6.7); runs headless under the existing `--ozone-platform=
    headless` setup (verified: debugging needs no Xvfb).
 
@@ -543,7 +592,8 @@ Acceptance: scenario green locally + on the `vscode-extension` CI entry.
 ### M-A sizing
 
 M-A.1 ~½ day · M-A.2 ~1 day · M-A.3 ~½ day · M-A.4 ~1 day (electron flakes
-dominate) · M-A.5 ~½ day → **~3-4 days total**, no compiler changes.
+dominate) · M-A.5 ~½ day → **~3-4 days total**, plus the small dir-mode map
+bridge in `builder.mjs` that the editor leg forced (§10 status).
 
 ## 11. Implementation plan — M-B: the `opal` DAP adapter
 
@@ -653,8 +703,26 @@ All under `tmp/dbg/` (throwaway per AGENTS.md):
   tmp/dbg/probe.rb`, maps ON, Ruby bp + mirror bps + JS locals + JS REPL +
   stepping over mirror lines — §5a(ii), 13/13 green);
 * `run_debug_vscode.mjs` — test-electron runner
-  (`OPAL_VSCODE_BINARY=vscode/.vscode-test/vscode-linux-x64-1.149.0/bin/code node tmp/dbg/run_debug_vscode.mjs`,
-  cachePath `vscode/.vscode-test`).
+  (`OPAL_DBG_SUITE=<abs .cjs> OPAL_DBG_WS=<workspace> OPAL_VSCODE_BINARY=vscode/.vscode-test/vscode-linux-x64-1.149.0/bin/code node tmp/dbg/run_debug_vscode.mjs`,
+  cachePath `vscode/.vscode-test`);
+* the M-A binding arc (all via that runner):
+  `debug_suite9.cjs` (A/B/C launch shapes; deadlocked on trap 10 — kept as
+  the cautionary shape), `debug_suite11.cjs` (absolute-entry artifact, no
+  config bound — the trap-8 map), `debug_suite12.cjs` (relative-entry
+  artifact + exact `sourceMapPathOverrides`, still unbound),
+  `debug_suite13.cjs` (gutter-API breakpoints + the `loadedSources=0` tell),
+  `debug_suite14.cjs` (plain-JS CONTROL — also unbound, proving a
+  toolchain-side cause), `debug_suite15.cjs` (session discovery: the child
+  answers `loadedSources: 155` and verifies the bp — trap 9),
+  `debug_suite16.cjs` (relative artifact: mirror stop + JS locals; the
+  editor-path rb bp needed an override that never matched),
+  `debug_suite17.cjs` (the three Ruby-bp spellings: only the copied artifact
+  path binds; overrides are dead), `debug_suite18.cjs` (**after the
+  builder.mjs map bridge**: editor gutter bp binds with NO overrides, mirror
+  binds, `evaluate msg` answers);
+* `editor_debug_smoke.cjs` + `run_editor_debug_smoke.mjs` — the 11/11 M-A
+  end-to-end smoke through the real extension (`opal.debugFile`, gutter-API
+  breakpoints, mirror stop, `evaluate doubled`, clean terminate).
 
 ## Appendix B — versions used
 

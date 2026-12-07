@@ -172,6 +172,24 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   TracePoint/instrumentation option is rejected (main-thread pause would starve
   the same-thread transport; `trace_point.rb` is partial). exe/ruby and SEA exes
   are not debug targets (in-process `eval`).
+ - M-A editor debugging (VSDEBUG.md §10, smoke 11/11): `Opal: Debug File`
+   dir-builds an ABSOLUTE entry path into `<ws>/.opal-debug/<name>/`, and the
+   dir-mode map bridges the two languages by itself - `builder.mjs`
+   writeDirectory keeps the Ruby source as the absolute editor path (gutter
+   breakpoints bind there with no `sourceMapPathOverrides`, frames name the
+   real file) and names x-string mirror sources RELATIVE to `sourceRoot` so
+   they resolve onto `opal/src/`; `sourceRoot` must count real segments (an
+   absolute entry's phantom leading "/" put one `../` too many and js-debug
+   then bound NOTHING - every bp "Unbound", even a plain-JS control).
+   `sourceMapPathOverrides` cannot rescue a mis-bridged map: raw-source and
+   resolved-path keys are both ignored (probe suites in VSDEBUG.md Appendix A).
+   For editor-harness legs: with `console: integratedTerminal` js-debug shows
+   a parent PROXY session (answers `loadedSources` with `[]`, its
+   `customRequest` bps/continues are inert) plus the auto-attached child
+   `"<program> [pid] « <name>"` - drive the child; and never `await` DAP
+   `continue` (its response arrives at the next pause, so a looping program
+   hangs the suite). `timeout`-killed editor runs can leak a js-debug adapter
+   + target that poison the next run's binding - kill strays first.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is
