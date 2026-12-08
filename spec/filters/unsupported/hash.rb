@@ -1,6 +1,7 @@
-# NOTE: run bin/format-filters after changing this file
+# NOTE: run npm run format-filters after changing this file
 opal_unsupported_filter "Hash" do
   fails "Hash#[] compares key via hash" # Mock '0' expected to receive hash("any_args") exactly 1 times but received it 0 times (performance optimization)
+  fails "Hash#[] does not create copies of the immediate default value" # the example mutates the default value through String#<<: Opal mutable-String model gap
   fails "Hash#[]= duplicates and freezes string keys" # NotImplementedError: String#<< not supported. Mutable String methods are not supported in Opal.
   fails "Hash#[]= duplicates string keys using dup semantics" # TypeError: can't define singleton
   fails "Hash#assoc only returns the first matching key-value pair for identity hashes" # Expected 1 == 2 to be truthy but was false
