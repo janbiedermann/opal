@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, statusText, statusTooltip } = require("../client/state.js");
+const { effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, statusText, statusTooltip, debugStatus } = require("../client/state.js");
 
 describe("the choice", () => {
   test("no stored value means no choice", () => {
@@ -52,5 +52,15 @@ describe("the status bar", () => {
     // visible where the toolchain state is shown.
     assert.match(statusTooltip(effectiveChoice({ user: true }), "3.2.0"), /Server: Opal 3\.2\.0/);
     assert.doesNotMatch(statusTooltip(effectiveChoice({ user: true })), /Server:/); // not started yet
+  });
+
+  test("only an opal-adapter debug session shows the debugging entry (B6)", () => {
+    assert.equal(debugStatus(null), null);
+    assert.equal(debugStatus({ type: "node" }), null, "js-debug sessions stay out");
+    const view = debugStatus({ type: "opal", name: "Opal: Ruby debugger", program: "/tmp/.opal-debug/app" });
+    assert.equal(view.text, "$(ruby) Opal: debugging");
+    assert.match(view.tooltip, /Opal: Ruby debugger/);
+    assert.match(view.tooltip, /Artifact: \/tmp\/\.opal-debug\/app/);
+    assert.doesNotMatch(debugStatus({ type: "opal" }).tooltip, /Artifact:/); // no program known
   });
 });

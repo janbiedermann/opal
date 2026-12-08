@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const {
-  syntaxTreeDocument, compileToJsDocument, lintCheckArgs, parseLintPayload, lintEntries, lintSummaryText,
+  syntaxTreeDocument, compileToJsDocument, lintCheckArgs, parseLintPayload, lintEntries, lintSummaryText, unsavedDocument,
 } = require("../client/features.js");
 const { detectOpalHome } = require("../client/state.js");
 
@@ -80,5 +80,18 @@ describe("opalHome auto-detection", () => {
     assert.equal(detectOpalHome([], checkoutMarkers), "");
     // one marker alone is not enough
     assert.equal(detectOpalHome(["/ws"], (p) => p === join("/ws", "opal", "corelib")), "");
+  });
+});
+
+describe("the saved-file gate of the Run/Compile/Debug commands", () => {
+  // isUntitled is a TextDocument PROPERTY: read as a method it throws inside
+  // the command, which is why the decision lives here.
+  test("a saved file document passes", () => {
+    assert.equal(unsavedDocument({ isUntitled: false, uri: { scheme: "file" } }), false);
+  });
+  test("an untitled buffer or a non-file uri is unusable", () => {
+    assert.equal(unsavedDocument({ isUntitled: true, uri: { scheme: "file" } }), true);
+    assert.equal(unsavedDocument({ isUntitled: false, uri: { scheme: "untitled" } }), true);
+    assert.equal(unsavedDocument({ isUntitled: false, uri: { scheme: "vscode-remote" } }), true);
   });
 });

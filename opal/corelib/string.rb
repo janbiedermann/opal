@@ -148,7 +148,7 @@ class ::String < `String`
         $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + self + '"', new Map([["receiver", self]]));
       Opal.deny_frozen_access(self);
 
-      let chars;
+      let chars, adopt = null;
       if (typeof arg === "number") {
         if (arg < 0 || arg > 0x10FFFF || (arg >= 0xD800 && arg <= 0xDFFF) ||
             (self.encoding && self.encoding.name !== "UTF-8" &&
@@ -159,16 +159,30 @@ class ::String < `String`
         arg = $coerce_to(arg, Opal.String, 'to_str');
         chars = string_data(arg);
         const self_enc = resolved_encoding(self), arg_enc = resolved_encoding(arg);
-        if (self_enc && arg_enc && self_enc !== arg_enc &&
-            string_data(self).length !== 0 && chars.length !== 0 &&
-            #{::Encoding}['$compatible?'](self, arg) === nil) {
-          $raise(Opal.Encoding['$const_get']('CompatibilityError'),
-            'incompatible character encodings: ' + self_enc.name + ' and ' + arg_enc.name);
+        if (self_enc && arg_enc && self_enc !== arg_enc) {
+          const comp = #{::Encoding}['$compatible?'](self, arg);
+          if (comp === nil) {
+            if (string_data(self).length !== 0 && chars.length !== 0) {
+              $raise(Opal.Encoding['$const_get']('CompatibilityError'),
+                'incompatible character encodings: ' + self_enc.name + ' and ' + arg_enc.name);
+            }
+          } else {
+            // CRuby associates the compatible encoding into the receiver
+            // (rb_str_buf_append's rb_enc_check): "" << "x".b adopts
+            // BINARY, and an ASCII-only UTF-8 receiver << "\x9c".b turns
+            // BINARY too; an ASCII-only argument answers the receiver's
+            // own tag, which makes that assignment a no-op.
+            adopt = comp;
+          }
         }
       }
 
       const before = string_data(self);
       set_string_data(self, before + chars);
+      if (adopt) {
+        self.encoding = adopt;
+        self.binary_encoding = adopt;
+      }
       if (self.encoding === undefined && arg.encoding !== undefined) {
         self.encoding = arg.encoding;
         self.binary_encoding = arg.binary_encoding;
@@ -1045,16 +1059,11 @@ class ::String < `String`
       }
 
       if (count === 0) {
-        return '';
+        return $str('', self.$encoding());
       }
 
       var result = '',
-          string = self.valueOf(),
-          // (CRuby's * always answers a fresh mutable String; a boxed
-          // receiver keeps that shape - the boxed $$chars model at the top
-          // of this file is what makes such a result usable as an
-          // IO read buffer)
-          boxed = typeof self === 'object';
+          string = self.valueOf();
 
       // All credit for the bit-twiddling magic code below goes to Mozilla
       // polyfill implementation of String.prototype.repeat() posted here:
@@ -1075,7 +1084,9 @@ class ::String < `String`
         string = string + string;
       }
 
-      return boxed ? new String(result) : result;
+      // (the receiver's encoding tag rides onto the result, as CRuby's *
+      // keeps it: an ASCII-8BIT receiver must not gain UTF-8 bytes)
+      return $str(result, self.$encoding());
     }
   end
 

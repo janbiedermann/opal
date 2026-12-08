@@ -57,6 +57,24 @@ environment:
   (`--compile-to-exe node`); it finds a suitable Node.js or — asking you
   first — downloads an official checksum-verified one.
 
+**Debug**:
+
+- `Opal: Debug File` dir-builds the active file into
+  `.opal-debug/<name>/` (disposable output — gitignore it) and starts a
+  Node.js debug session over the artifact's source maps. Breakpoints go
+  where they always go: in the Ruby file you edit — frames name that
+  file. `Opal: Debug Again` rebuilds and restarts the last entry.
+- One session covers both languages: the JavaScript inside x-strings
+  breaks and steps at its own lines through the x-string *mirror*
+  sources (open `<name>.rb.x<N>.js` under
+  `.opal-debug/<name>/opal/src/…` to set those breakpoints or read JS
+  locals).
+- `opal.debug.stopOnEntry` (pause at the entry so early breakpoints
+  bind), `opal.debug.xstringSourceMaps`, `opal.debug.skipCorelib`
+  (step over runtime frames) and `opal.debug.outputDir` control it; the
+  contributed *launch snippets* show the same config for a hand-written
+  `launch.json`.
+
 **Projects**:
 
 - `Opal: Gem Command` and `Opal: Bundle Command` (quick pick or free
@@ -74,7 +92,8 @@ environment:
 
 Everything is under `opal.*` and documented in the Settings editor:
 `opal.server.*` (enablement, trace, formatter), `opal.compiler.*` /
-`opal.compile.*` (the run/compile command lines), `opal.run.*`, `opal.gem.*`,
+`opal.compile.*` (the run/compile command lines), `opal.run.*`,
+`opal.debug.*` (the debug build and launch), `opal.gem.*`,
 `opal.up.*`, `opal.node.*` (which Node.js runs the toolchain, and the
 download consent), `opal.test.*`, `opal.coverage.*`, `opal.trace`.
 
@@ -109,8 +128,9 @@ npm run build-vscode -- --pre-release     # pack explicitly as a pre-release
 installs like the store package. The tests ride the repository suite —
 the `vscode` leg (`npm test`) unit-tests the pure client logic and, when
 the dev dependencies are installed, drives a real VS Code headlessly
-through the notice, the gates, the diagnostics, the quickfix and the
-restart flows (no display needed; CI caches the editor binary).
+through the notice, the gates, the diagnostics, the quickfix, the
+restart and the debug (breakpoints in the Ruby file and the x-string
+mirrors) flows (no display needed; CI caches the editor binary).
 
 Publishing (`tasks/vscode/publish.mjs`, run by the `vscode` CI workflow)
 sends the packaged VSIX to the Marketplace (via GitHub trusted publishing,

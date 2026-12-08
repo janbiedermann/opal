@@ -71,4 +71,19 @@ function statusTooltip(choice, engineVersion) {
   return engineVersion ? `${base}. Server: Opal ${engineVersion}` : base;
 }
 
-module.exports = { effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, COMPATIBILITY_TEXT, detectOpalHome, statusText, statusTooltip };
+// B6 (VSDEBUG.md §11): while an `opal`-type debug session runs, the status
+// bar says so (the js-debug sessions of `Opal: Debug File` are js-debug's
+// own UI and stay out of this entry). null = no entry.
+function debugStatus(session) {
+  if (!session || session.type !== "opal") return null;
+  const program = session.program;
+  return {
+    text: "$(ruby) Opal: debugging",
+    tooltip:
+      `Opal debug session${session.name ? ` (${session.name})` : ""}` +
+      (program ? `\nArtifact: ${program}` : "") +
+      " - click for the debug console",
+  };
+}
+
+module.exports = { effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, COMPATIBILITY_TEXT, detectOpalHome, statusText, statusTooltip, debugStatus };

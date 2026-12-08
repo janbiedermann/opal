@@ -34,8 +34,8 @@ See the website for more detailed instructions and guides for Rails, jQuery, Sin
 
 In the editor: the **Opal for VS Code** extension (install `opal.opal` from
 the Marketplace or Open VSX) bundles the whole toolchain — live diagnostics
-with Opal-semantics quickfixes, run/compile/gem/IRB/dev-server commands and
-a Test Explorer; see [docs/vscode.md](docs/vscode.md) and [`vscode/`](vscode/).
+with Opal-semantics quickfixes, run/debug/compile/gem/IRB/dev-server commands
+and a Test Explorer; see [docs/vscode.md](docs/vscode.md) and [`vscode/`](vscode/).
 
 ### Compiling Ruby code with the CLI (Command Line Interface)
 

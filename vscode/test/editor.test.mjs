@@ -34,7 +34,8 @@ const blockers = [
 const skipReason = blockers.find(([blocked]) => blocked);
 
 // At least these flows must report, or the leg is not really running.
-const EXPECTED_FLOWS = 8;
+// (the eight M7 flows, the M-A.4 debug flow and the M-B.0 opal-type flow)
+const EXPECTED_FLOWS = 10;
 
 test("a real editor runs the extension's flows", { skip: skipReason ? skipReason[1] : false, timeout: 420_000 }, async () => {
   const userDataDir = mkdtempSync(join(tmpdir(), "opal-vscode-e2e-data-"));

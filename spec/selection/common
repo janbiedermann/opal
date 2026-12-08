@@ -185,6 +185,12 @@ ruby/library/etc
 !ruby/library/etc/struct_group_spec
 ruby/library/timeout
 ruby/library/zlib
+ruby/library/zlib/deflate
+ruby/library/zlib/gzipfile
+ruby/library/zlib/gzipreader
+ruby/library/zlib/gzipwriter
+ruby/library/zlib/inflate
+ruby/library/zlib/zstream
 
 !ruby/library/logger/device/close_spec
 !ruby/library/logger/device/new_spec

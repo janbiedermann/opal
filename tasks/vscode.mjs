@@ -4,12 +4,13 @@
 // and packages the VSIX. The bundles are gitignored build outputs like the
 // other exe/* files: run `npm run build` first (or npm run build-vscode after
 // the individual bundle tasks). SEA outputs (*.exe) are never packaged.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { ROOT } from "./testing/common.mjs";
 import { OPAL_VERSION } from "../opal/corelib/version.mjs";
+import { buildAdapterBundle } from "./vscode/bundle.mjs";
 
 const EXT = join(ROOT, "vscode");
 const VENDOR = join(EXT, "vendor");
@@ -39,6 +40,11 @@ const BUNDLES = [
 const TREES = [
   ["vendored-minitest", "minitest"],
 ];
+
+// The `opal` DAP adapter (VSDEBUG.md §11) is not an exe/* snapshot - it is
+// built from vscode/adapter/ at assembly time (tasks/vscode/bundle.mjs),
+// so the vendored copy can never drift from the adapter tree the way an
+// exe snapshot can go stale.
 
 // The version policy (VS CODE.md §7 M7): the extension's version is the Opal
 // version it bundles - the same `opal/corelib/version.mjs` answer the server
@@ -86,7 +92,7 @@ function checkVersion({ manifestVersion, engineVersion = OPAL_VERSION } = {}) {
   };
 }
 
-function assemble() {
+async function assemble() {
   rmSync(VENDOR, { recursive: true, force: true });
   mkdirSync(VENDOR, { recursive: true });
   let missing = false;
@@ -110,6 +116,9 @@ function assemble() {
     cpSync(from, join(VENDOR, name), { recursive: true });
     console.log(`vendored ${source}/ -> vscode/vendor/${name}/`);
   }
+  const adapter = await buildAdapterBundle();
+  writeFileSync(join(VENDOR, "opal-dap.mjs"), `#!/usr/bin/env node\n${adapter}`);
+  console.log(`built vscode/vendor/opal-dap.mjs (${(statSync(join(VENDOR, "opal-dap.mjs")).size / 1024).toFixed(0)} kB)`);
   return !missing;
 }
 
@@ -137,7 +146,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   });
   console.log(version.message);
   if (!version.ok && !args.includes("--allow-version-drift")) process.exitCode = 1;
-  else if (!assemble()) process.exitCode = 1;
+  else if (!(await assemble())) process.exitCode = 1;
   else if (!args.includes("--assemble-only")) process.exitCode = packageVsix({ allowPreRelease: args.includes("--pre-release") });
 }
 

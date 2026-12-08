@@ -64,4 +64,12 @@ function lintSummaryText(summary) {
   return `Opal lint: ${summary.files} files, ${summary.errors} errors, ${summary.warnings} warnings`;
 }
 
-module.exports = { syntaxTreeDocument, compileToJsDocument, lintCheckArgs, parseLintPayload, lintEntries, lintSummaryText };
+// The Run/Compile/Debug commands hand the toolchain a PATH, so the active
+// document must be a saved file. `isUntitled` is a TextDocument PROPERTY, not
+// a method (calling it as one throws a TypeError inside the command - the
+// shape this pins), and an untitled/non-file uri has no path to build.
+function unsavedDocument(doc) {
+  return Boolean(doc && (doc.isUntitled || (doc.uri && doc.uri.scheme) !== "file"));
+}
+
+module.exports = { syntaxTreeDocument, compileToJsDocument, lintCheckArgs, parseLintPayload, lintEntries, lintSummaryText, unsavedDocument };
