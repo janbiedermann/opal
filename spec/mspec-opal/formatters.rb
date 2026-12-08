@@ -1,4 +1,5 @@
 # backtick_javascript: true
+# helpers: platform
 
 class BaseOpalFormatter
   def initialize(out=nil)
@@ -21,19 +22,19 @@ class BaseOpalFormatter
   end
 
   def red(str)
-    `console.error(str)`
+    `console.error(str.toString())`
   end
 
   def green(str)
-    `console.info(str)`
+    `console.info(str.toString())`
   end
 
   def cyan(str)
-    `console.info(str)`
+    `console.info(str.toString())`
   end
 
   def log(str)
-    `console.log(str)`
+    `console.log(str.toString())`
   end
 
   def exception?
@@ -161,21 +162,7 @@ class ColoredDottedFormatter < BaseOpalFormatter
   end
 end
 
-class NodeJSFormatter < ColoredDottedFormatter
-  def red(str)
-    `process.stdout.write("\u001b[31m"+#{str}+"\u001b[0m")`
-  end
-
-  def green(str)
-    `process.stdout.write("\u001b[32m"+#{str}+"\u001b[0m")`
-  end
-
-  def cyan(str)
-    `process.stdout.write("\u001b[36m"+#{str}+"\u001b[0m")`
-  end
-end
-
-class NodeJSDocFormatter < NodeJSFormatter
+class DocFormatter < ColoredDottedFormatter
   def before(example)
     print example.description
   end
@@ -192,6 +179,7 @@ module InvertedFormatter
   end
 
   def register
+    MSpec.register :start, self
     MSpec.register :before, self
     MSpec.register :exception, self
     MSpec.register :after, self
@@ -203,7 +191,21 @@ module InvertedFormatter
     super
   end
 
+  # With a PATTERN, the usual report (the filtered examples that still fail,
+  # with their stack traces) comes first, then the list of the passing ones
+  # (see #finish_with_code); for the whole suite only the list.
   def finish
+    return super if ENV['PATTERN']
+    print_expected_failures
+  end
+
+  def finish_with_code(code)
+    print_expected_failures
+    super
+  end
+
+  # The filtered examples that pass (for tasks/remove-filters.mjs).
+  def print_expected_failures
     puts "\n\nExpected #{@actually_passing.size} examples to fail:\n"
     @actually_passing.each_with_index do |example, idx|
       puts "  #{idx + 1}) #{example.description.inspect}"
