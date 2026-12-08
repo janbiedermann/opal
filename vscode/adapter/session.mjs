@@ -162,7 +162,6 @@ export class OpalSession {
       case "initialize": {
         const capabilities = {
           supportsConfigurationDoneRequest: true,
-          supportsTerminateDebuggee: true,
           supportsConditionalBreakpoints: false,
           supportsEvaluateForHovers: true,
           supportsExceptionOptions: true,
@@ -274,7 +273,14 @@ export class OpalSession {
         this.exceptionDeny = new Set(["SystemExit"]);
         for (const opt of request.arguments.exceptionOptions || []) {
           const names = [];
-          for (const seg of opt.path || []) if (!seg.negate && Array.isArray(seg.names)) names.push(...seg.names);
+          const negated = [];
+          for (const seg of opt.path || []) {
+            if (!Array.isArray(seg.names)) continue;
+            (seg.negate ? negated : names).push(...seg.names);
+          }
+          // A negated name segment (the "!KeyError" exception input) is an
+          // exclusion whether the entry itself allows or never-breaks.
+          negated.forEach((n) => this.exceptionDeny.add(n));
           if (opt.breakMode === "never") names.forEach((n) => this.exceptionDeny.add(n));
           else names.forEach((n) => this.exceptionNames.add(n));
         }
@@ -864,7 +870,11 @@ export class OpalSession {
     if (this.raiseBpId) return;
     const loc = this.raiseFunnelLocation();
     if (!loc) { this.log("opal-dap: no compiled Kernel#raise in this artifact, exception filters stay off"); return; }
-    const r = await this.cdpCall("Debugger.setBreakpointByUrl", { url: loc.url, lineNumber: loc.line, columnNumber: 0 });
+    // columnNumber is left out on purpose: V8 snaps a line-only bp to the
+    // body's first breakable position, while an explicit column can pin
+    // the bp to the $def line itself (probe: tmp/dbg/b5_funnel_probe.mjs
+    // with the column - the bp never fired).
+    const r = await this.cdpCall("Debugger.setBreakpointByUrl", { url: loc.url, lineNumber: loc.line });
     this.raiseBpId = (r.result && r.result.breakpointId) || null;
   }
 

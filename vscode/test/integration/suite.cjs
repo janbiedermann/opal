@@ -339,6 +339,12 @@ module.exports.run = async function run() {
       assert.ok(!/\/(corelib|runtime)\//.test(stepPath) && !stepPath.startsWith("node:"),
         `stepIn stopped in machinery: ${stepPath}`);
 
+      // B6: the Loaded Sources list from the adapter's own source index.
+      const sources = await session.customRequest("loadedSources", {});
+      const paths = (sources.sources || []).map((s) => String(s.path || s.name || ""));
+      assert.ok(paths.some((p) => p.endsWith(`${name}.rb`)), `loadedSources lists the program: ${paths[0]}`);
+      assert.ok(paths.some((p) => new RegExp(`${name}\\.rb\\.x\\d+\\.js$`).test(p)), "loadedSources lists the mirror");
+
       // The x-string mirror through the adapter: a gutter breakpoint beside
       // the copied sources stops inside the body as JavaScript, on the
       // mirror's own line.
@@ -364,6 +370,100 @@ module.exports.run = async function run() {
       tracker.dispose();
       watchStart.dispose();
       watchEnd.dispose();
+      const active = vscode.debug.activeDebugSession;
+      if (active) await vscode.debug.stopDebugging(active).catch(() => {});
+    }
+  });
+
+  // B6: the Loaded Sources view. The adapter serves it from its own source
+  // index (supportsLoadedSourcesRequest): the program's Ruby file, the
+  // x-string mirror beside the copied sources, and the corelib/runtime
+  // sources marked deemphasized.
+  await test("loadedSources lists the mapped sources (B6)", async () => {
+    const name = "ruby_adapter_loaded";
+    const uri = write(`${name}.rb`, [
+      "# backtick_javascript: true",
+      "def greet(name)",
+      "  `console.log(String(#{name}))`",
+      "end",
+      "",
+      "loop do",
+      "  greet('hi')",
+      "  sleep 0.2",
+      "end",
+      "",
+    ].join("\n"));
+    await open(uri);
+    const sessions = [];
+    const watchStart = vscode.debug.onDidStartDebugSession((s) => sessions.push(s));
+    try {
+      await vscode.commands.executeCommand("opal.debugFileRuby");
+      const session = await waitFor("the opal session", () => sessions.find((s) => s.type === "opal") || null, 180000);
+      const sources = await session.customRequest("loadedSources", {});
+      assert.ok(Array.isArray(sources.sources) && sources.sources.length > 0, "the adapter serves loadedSources");
+      const paths = sources.sources.map((s) => String(s.path || s.name || ""));
+      assert.ok(paths.some((p) => p.endsWith(`${name}.rb`)), `the program source is listed: ${paths[0]}`);
+      assert.ok(paths.some((p) => new RegExp(`${name}\\.rb\\.x\\d+\\.js$`).test(p)), "the mirror source is listed");
+      const core = sources.sources.filter((s) => /\/(corelib|runtime)\//.test(String(s.path || s.name || "")));
+      assert.ok(core.length > 0, "the corelib sources are listed");
+      assert.ok(core.every((s) => s.presentationHint === "deemphasize"), "the corelib sources are deemphasized");
+      await session.customRequest("terminate", {}).catch(() => {});
+    } finally {
+      watchStart.dispose();
+      const active = vscode.debug.activeDebugSession;
+      if (active) await vscode.debug.stopDebugging(active).catch(() => {});
+    }
+  });
+
+  // B6: machinery-transparent stepping through the editor UI. The app's
+  // code lives in one file, so every frame's source is visible in the
+  // stack: a stepIn from a call site surfaced inside a def body - never
+  // inside corelib or the dispatch machinery.
+  await test("stepIn lands in visible code through the editor (B6)", async () => {
+    const name = "ruby_adapter_step";
+    const uri = write(`${name}.rb`, [
+      "def double(n)",
+      "  n * 2",
+      "end",
+      "",
+      "total = 0",
+      "loop do",
+      "  total = double(total)",
+      "  sleep 0.2",
+      "end",
+      "",
+    ].join("\n"));
+    await open(uri);
+    const events = [];
+    const seenMessages = new Set();
+    const tracker = vscode.debug.registerDebugAdapterTrackerFactory("opal", {
+      createDebugAdapterTracker: () => ({ onDidSendMessage: (m) => { if (m && !seenMessages.has(m)) { seenMessages.add(m); events.push(m); } } }),
+    });
+    const sessions = [];
+    const watchStart = vscode.debug.onDidStartDebugSession((s) => sessions.push(s));
+    try {
+      await vscode.commands.executeCommand("opal.debugFileRuby");
+      const session = await waitFor("the opal session", () => sessions.find((s) => s.type === "opal") || null, 180000);
+      await waitFor("the entry stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "entry") || false, 30000);
+      const callBp = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(6, 2)));
+      await vscode.debug.addBreakpoints([callBp]);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      session.customRequest("continue", {}).catch(() => {});
+      const bpStop = await waitFor("the call-site stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "breakpoint") || false, 25000);
+      session.customRequest("stepIn", { threadId: bpStop.body.threadId }).catch(() => {});
+      const stepStop = await waitFor("the step stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "step") || false, 25000);
+      const frame = (await session.customRequest("stackTrace",
+        { threadId: stepStop.body.threadId, startFrame: 0, levels: 1 })).stackFrames[0];
+      assert.equal(frame.source && frame.source.path, uri.fsPath, "the step surfaced in the app file");
+      assert.equal(frame.line, 2, `stepIn landed in the def body (line ${frame.line})`);
+      await vscode.debug.removeBreakpoints([callBp]);
+      session.customRequest("terminate", {}).catch(() => {});
+    } finally {
+      tracker.dispose();
+      watchStart.dispose();
       const active = vscode.debug.activeDebugSession;
       if (active) await vscode.debug.stopDebugging(active).catch(() => {});
     }

@@ -175,8 +175,7 @@ describe("the debug session end to end", () => {
       request("initialize", { adapterID: "opal" });
       const init = await wait("initialize", () => responses.get(seq));
       assert.equal(init.success, true, init.message);
-      assert.ok(init.body.capabilities.supportsTerminateDebuggee);
-      // VS Code needs the capability declared AND pushed as the DAP
+      // VS Code needs the capabilities declared AND pushed as the DAP
       // Capabilities event: 1.149's configurationDone gate only sees the
       // event-path merge (probe: without the event the editor leg stalls
       // before configurationDone, and the entry stop never arrives).
@@ -496,6 +495,28 @@ describe("the Ruby exception filters (B5)", () => {
       await s.wait("terminated", () => s.events.find((e) => e.event === "terminated"));
       assert.equal(s.stops().filter((e) => e.body.reason === "exception").length, 0,
         `unwanted exception stops: ${JSON.stringify(s.stops())}`);
+    } finally {
+      s.child.kill();
+    }
+  });
+
+  test("a negated name in the class filter excludes its class", async () => {
+    const s = await session();
+    try {
+      await s.send("launch", { program: OUT2, stopOnEntry: false, debugPort: 9417 });
+      await s.wait("initialized", () => s.events.find((e) => e.event === "initialized"));
+      await s.send("setExceptionBreakpoints", { filters: ["raised"] });
+      // VS Code's exception-input "!StandardError" arrives as a negated
+      // name segment: the raised filter stays on, this chain stays out.
+      await s.send("setExceptionOptions", { exceptionOptions: [
+        { path: [{ names: ["StandardError"], negate: true }], breakMode: "always" },
+      ] });
+      await s.send("configurationDone", {});
+      // The only user raise (the KeyError through StandardError) is negated,
+      // so the program runs to its uncaught death with no stop on it.
+      await s.wait("terminated", () => s.events.find((e) => e.event === "terminated"));
+      assert.equal(s.stops().filter((e) => e.body.reason === "exception").length, 0,
+        `the negated class still stopped: ${JSON.stringify(s.stops())}`);
     } finally {
       s.child.kill();
     }

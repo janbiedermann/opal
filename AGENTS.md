@@ -274,7 +274,13 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    shapes); and after an uncaught exception node HOLDS the debugged
    process ("Waiting for the debugger to disconnect...") - the adapter
    must close its CDP socket on that stderr line or `terminated` never
-   arrives. B6 (polish) learned: V8 reports `Debugger.paused` reason
+   arrives. Two funnel traps: `setBreakpointByUrl` must NOT pass
+   `columnNumber: 0` there (the explicit column pins the bp to the `$def`
+   line itself and it never fires - line-only lets V8 snap to the body's
+   first breakable position), and a negated name segment in
+   `setExceptionOptions` (the `!Name` exception input) must land in the
+   DENY set - merely skipping the allow-add leaves the `raised` filter
+   stopping it anyway. B6 (polish) learned: V8 reports `Debugger.paused` reason
    `"ambiguous"` when the step handler and a live breakpoint match at one
    position (stepping back onto the line stepped from) - treat it as a
    step pause; `Debugger.stepOver/Into/Out` answers "Can only perform

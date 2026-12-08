@@ -756,8 +756,9 @@ so none of M-A is throwaway.
   normalization (bare raise repeats `$!`, a string argument →
   RuntimeError, a class raises itself) plus the class's ancestor-NAME
   chain, so `setExceptionOptions` names match like a rescue
-  (`StandardError` catches a `KeyError`); `breakMode:"never"` and the
-  always-denied `SystemExit` (the queue's exit hop) exclude. The
+  (`StandardError` catches a `KeyError`); `breakMode:"never"` and a
+  negated name segment (the `!Name` exception input) exclude a class, and
+  the always-denied `SystemExit` (the queue's exit hop) excludes. The
   `raised` filter = stop on any non-denied raise. One more exit-path trap:
   after an uncaught exception node holds the process
   ("Waiting for the debugger to disconnect...") — the adapter watches the
@@ -903,6 +904,12 @@ All under `tmp/dbg/` (throwaway per AGENTS.md):
   resume order); `b5_app.rb`/`b5_probe.mjs` + `b5b_app.rb`/`b5_probe2.mjs`
   (the B5 exception-filter verdict: state=all + `data.description`
   class-name filter; state=uncaught is dead under Opal).
+* the M-B.1 shipping arc used further throwaway probes in the same
+  directory (`b2_frames.mjs`, `b3_*.mjs`, `b4_*.rb/.mjs`,
+  `b5_funnel_probe.mjs`/`b5_rawbp.mjs`/`b5_mapcheck.mjs` + the `b5_out`
+  raise fixture, `b6_step_probe.mjs`, `b5_negate_probe.mjs`): every
+  semantics they pinned now lives in `vscode/test/adapter.test.mjs` and
+  the editor suite, so they are recreate-on-demand, not required state.
 
 ## Appendix B — versions used
 
