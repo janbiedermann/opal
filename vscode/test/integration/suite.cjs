@@ -326,6 +326,19 @@ module.exports.run = async function run() {
         { expression: "counts['hi'].length + 1", frameId: rbFrame.id, context: "repl" });
       assert.equal(ev.result, "3", "the debug console evaluates Ruby");
 
+      // B6: stepping hops over the dispatch machinery - stepIn from the
+      // loop line surfaces in visible code (greet's body or its x-string
+      // mirror), never inside the $send2/corelib chain it dived through.
+      session.customRequest("stepIn", { threadId: rbStop.body.threadId }).catch(() => {});
+      const stepStop = await waitFor("the step stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "step") || false, 25000);
+      const stepFrame = (await session.customRequest("stackTrace",
+        { threadId: stepStop.body.threadId, startFrame: 0, levels: 1 })).stackFrames[0];
+      const stepPath = String((stepFrame.source && stepFrame.source.path) || "");
+      assert.ok(stepPath === uri.fsPath || /\.rb\.x\d+\.js$/.test(stepPath), `the step stop surfaced in ${stepPath}`);
+      assert.ok(!/\/(corelib|runtime)\//.test(stepPath) && !stepPath.startsWith("node:"),
+        `stepIn stopped in machinery: ${stepPath}`);
+
       // The x-string mirror through the adapter: a gutter breakpoint beside
       // the copied sources stops inside the body as JavaScript, on the
       // mirror's own line.

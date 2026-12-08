@@ -88,7 +88,11 @@ Ruby (a `%x{}` body's frame evaluates JavaScript). Exception breakpoints
 offer a "Ruby raises" filter (all raises, before `rescue`) and per-class
 breakpoints: a Ruby class name (`KeyError`, or `StandardError` to cover
 its subclasses) stops like a `rescue` would, and a class can be excluded
-from the pause.
+from the pause. Stepping never stops inside Opal's own machinery -
+step in/over/out hop the dispatch chain and land in your Ruby (or in the
+x-string body). The **Loaded Sources** pane lists the Ruby files and
+mirror sources the session was built from, and the status bar shows an
+`Opal: debugging` entry while such a session runs.
 The **Opal: Create launch.json** snippets carry an
 `Opal: Ruby debugger on a directory build` entry for a hand-written
 `"type": "opal"` configuration.

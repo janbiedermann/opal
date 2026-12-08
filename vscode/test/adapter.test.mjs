@@ -501,3 +501,105 @@ describe("the Ruby exception filters (B5)", () => {
     }
   });
 });
+
+describe("stepping and loaded sources (B6)", () => {
+  const PORT = 9416;
+
+  test("steps hop over the dispatch machinery, and the maps list the sources", async () => {
+    const app = join(WS, "app.rb");
+    const child = spawn(process.execPath, [ADAPTER], { stdio: ["pipe", "pipe", "pipe"] });
+    const events = [];
+    const responses = new Map();
+    child.stdout.on("data", makeReader((m) => {
+      if (m.type === "event") events.push(m);
+      else responses.set(m.request_seq, m);
+    }));
+    let seq = 0;
+    const request = (command, args = {}) => {
+      seq += 1;
+      encodeMessage({ seq, type: "request", command, arguments: args }, (s) => child.stdin.write(s));
+      return seq;
+    };
+    const wait = (label, find, ms = 25000) => new Promise((res, rej) => {
+      const started = Date.now();
+      const iv = setInterval(() => {
+        const hit = find();
+        if (hit) { clearInterval(iv); res(hit); return; }
+        if (Date.now() - started > ms) { clearInterval(iv); rej(new Error(`timeout: ${label}`)); }
+      }, 20);
+    });
+    const send = async (command, args = {}) => {
+      const s = request(command, args);
+      return wait(command, () => responses.get(s));
+    };
+    const stoppedAfter = (mark) => () => events.slice(mark).find((e) => e.event === "stopped");
+    const topFrame = async (body) => {
+      const s = request("stackTrace", { threadId: body.threadId, startFrame: 0, levels: 1 });
+      const r = await wait("stackTrace", () => responses.get(s));
+      return r.body.stackFrames[0];
+    };
+    const visible = (path, label) => {
+      // app.rb or its x-string mirror - never corelib/runtime/node/launcher.
+      assert.ok(path === app || /\.rb\.x\d+\.js$/.test(path), `${label} surfaced in ${path}`);
+      assert.ok(!/\/(corelib|runtime)\//.test(path) && !path.startsWith("node:"), `${label} stopped in machinery: ${path}`);
+    };
+
+    try {
+      await send("initialize", { adapterID: "opal" });
+      const caps = await wait("capabilities event", () => events.find((e) => e.event === "capabilities"));
+      assert.ok(caps.body.capabilities.supportsLoadedSourcesRequest, "the Loaded Sources pane needs the capability");
+      await send("launch", { program: OUT, stopOnEntry: true, debugPort: PORT });
+      await wait("initialized", () => events.find((e) => e.event === "initialized"));
+      await send("setBreakpoints", { source: { path: app }, breakpoints: [{ line: 13 }] });
+      await send("setExceptionBreakpoints", { filters: [] });
+      await send("configurationDone", {});
+
+      let mark = events.length;
+      await wait("entry stop", stoppedAfter(mark));
+
+      // Loaded Sources: the artifact's own maps ARE the registry - the
+      // editor file, the mirror, and corelib Ruby sources (deemphasized
+      // like their frames).
+      const ls = await send("loadedSources", {});
+      const paths = ls.body.sources.map((s) => s.path);
+      assert.ok(paths.includes(app), "the editor file is a loaded source");
+      assert.ok(paths.some((p) => /app\.rb\.x\d+\.js$/.test(p)), "the mirror is a loaded source");
+      const kernel = ls.body.sources.find((s) => /corelib\/kernel\.rb$/.test(s.path));
+      assert.ok(kernel, `no corelib kernel.rb among ${paths.length} sources`);
+      assert.equal(kernel.presentationHint, "deemphasize");
+
+      mark = events.length;
+      request("continue", { threadId: 1 });
+      const stop1 = await wait("the puts line", stoppedAfter(mark));
+      assert.equal(stop1.body.reason, "breakpoint");
+
+      // stepIn from `puts greet("hi")...` dives through $send2 and the
+      // greet body's x-string splice; every hidden stop is hopped over -
+      // the surfaced one is app code (or the mirror).
+      mark = events.length;
+      request("stepIn", { threadId: 1 });
+      const si = await wait("stepIn stop", stoppedAfter(mark));
+      assert.equal(si.body.reason, "step");
+      visible((await topFrame(si.body)).source.path, "stepIn");
+
+      // next from there: still visible code (the mirror body counts).
+      mark = events.length;
+      request("next", { threadId: 1 });
+      const nx = await wait("next stop", stoppedAfter(mark));
+      assert.equal(nx.body.reason, "step");
+      visible((await topFrame(nx.body)).source.path, "next");
+
+      // stepOut pops through the yield/Kernel#loop/send2 chain: exactly
+      // ONE stop surfaces, in app code.
+      mark = events.length;
+      request("stepOut", { threadId: 1 });
+      const so = await wait("stepOut stop", stoppedAfter(mark));
+      assert.equal(so.body.reason, "step");
+      assert.equal(events.slice(mark).filter((e) => e.event === "stopped").length, 1,
+        "hidden hops must not surface as stops");
+      visible((await topFrame(so.body)).source.path, "stepOut");
+    } finally {
+      child.kill();
+    }
+  });
+});

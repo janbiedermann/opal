@@ -15,7 +15,7 @@ const extensionPackage = require("../package.json");
 const { LanguageClient, Trace } = require("vscode-languageclient/node");
 const { nodeHost, toolchainEnv, whichExecutable } = require("./host.js");
 const {
-  effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, COMPATIBILITY_TEXT, detectOpalHome, statusText, statusTooltip,
+  effectiveChoice, shouldAskFirstRun, NOTICE_ACTIONS, COMPATIBILITY_TEXT, detectOpalHome, statusText, statusTooltip, debugStatus,
 } = require("./state.js");
 const {
   syntaxTreeDocument, compileToJsDocument, lintCheckArgs, parseLintPayload, lintEntries, lintSummaryText, unsavedDocument,
@@ -40,6 +40,7 @@ const ASKED_KEY = "opal.firstRunAsked";
 
 let client = null;
 let status = null;
+let debugStatusItem = null; // the B6 entry marking an active `opal` debug session
 let output = null;
 let serverEngineVersion = null; // serverInfo.version of the running server
 let restartCount = 0; // restarts since activation (S4: settings bursts)
@@ -1152,6 +1153,28 @@ function activate(context) {
   status.command = "opal.menu";
   context.subscriptions.push(status);
   refreshStatus(false);
+
+  // B6 (VSDEBUG.md §11): an `opal`-type debug session gets its own status
+  // entry (the decision is the pure debugStatus in state.js); js-debug's
+  // own sessions never show it.
+  debugStatusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 89);
+  debugStatusItem.command = "workbench.debug.action.focusRepl";
+  context.subscriptions.push(debugStatusItem);
+  const syncDebugStatus = () => {
+    const s = vscode.debug.activeDebugSession;
+    const view = debugStatus(s && { type: s.type, name: s.name, program: s.configuration && s.configuration.program });
+    if (view) {
+      debugStatusItem.text = view.text;
+      debugStatusItem.tooltip = view.tooltip;
+      debugStatusItem.show();
+    } else debugStatusItem.hide();
+  };
+  context.subscriptions.push(
+    vscode.debug.onDidStartDebugSession(syncDebugStatus),
+    vscode.debug.onDidTerminateDebugSession(syncDebugStatus),
+    vscode.debug.onDidChangeActiveDebugSession(syncDebugStatus),
+  );
+  syncDebugStatus();
 
   context.subscriptions.push(
     vscode.commands.registerCommand("opal.menu", () => showMenu(context)),

@@ -274,7 +274,15 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    shapes); and after an uncaught exception node HOLDS the debugged
    process ("Waiting for the debugger to disconnect...") - the adapter
    must close its CDP socket on that stderr line or `terminated` never
-   arrives.
+   arrives. B6 (polish) learned: V8 reports `Debugger.paused` reason
+   `"ambiguous"` when the step handler and a live breakpoint match at one
+   position (stepping back onto the line stepped from) - treat it as a
+   step pause; `Debugger.stepOver/Into/Out` answers "Can only perform
+   operation while paused", so the machinery-transparent repeat lives in
+   the pause handler (fire the verb once, re-fire at each hidden pause),
+   with the cheap form of the framesFor filter as the visibility test, a
+   hop cap, and the DAP `pause` request as the escape hatch that stops on
+   the hidden frame.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

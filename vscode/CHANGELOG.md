@@ -45,7 +45,9 @@ Ruby values - locals through `#inspect`, Array/Hash/Struct trees expanding on
 click - a Ruby debug console (hover and watch included; a `%x{}` body's frame
 evaluates JavaScript), a "Ruby raises" exception filter plus per-class
 exception breakpoints (a Ruby class name stops its raises and its
-subclasses', like `rescue`), with an
+subclasses', like `rescue`), machinery-transparent stepping (the Opal
+internals are hopped, never stopped in), a Loaded Sources list and an
+`Opal: debugging` status-bar entry, with an
 `Opal: Ruby debugger on a directory build` launch snippet.
 
 **Projects** - `Opal: Gem Command`, `Opal: Bundle Command`,

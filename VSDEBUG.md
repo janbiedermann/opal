@@ -610,7 +610,7 @@ bridge in `builder.mjs` that the editor leg forced (§10 status).
 
 ## 11. Implementation plan — M-B: the `opal` DAP adapter
 
-Status: **M-B.0 + B1 + B2 + B3 + B4 + B5 COMPLETE** (Dec 8): the productized adapter lives in
+Status: **M-B.0 + B1 + B2 + B3 + B4 + B5 + B6 COMPLETE** (Dec 8): the productized adapter lives in
 `vscode/adapter/` (`framing`, `source_index`, `cdp`, `session`, `main`),
 bundled to `vendor/opal-dap.mjs` at vendor-assembly time
 (`npm run build-vscode` / `npm run build-vscode-adapter`), contributed as
@@ -767,8 +767,28 @@ so none of M-A is throwaway.
   SystemExit hop staying silent; rescue-shaped class match; the
   never-break exclusion) and the editor flow "the raised filter stops a
   Ruby raise in the editor".
-* **B6 — polish:** `stepOut`/`next` heuristics over hidden frames,
-  `goto`-free, status-bar entry, `loadedSources`, documentation.
+* **B6 — polish: DONE.** Stepping is verb-repeat: `next`/`stepIn`/`stepOut`
+  fire one CDP step, and while the pause lands in code the Ruby view
+  hides (the `$send2`/`yieldX` chain, skipped corelib/runtime, the
+  launcher, node internals) the adapter re-fires the SAME verb and hops
+  over it - the stop that surfaces is app code (or the x-string mirror),
+  capped at 500 hops, with the pause button as the escape hatch (it ends
+  the hop and stops where the runtime stands, hidden frame and all). V8
+  reports reason `"ambiguous"` when the step handler and a live breakpoint
+  match at one position (stepping back onto the line stepped from) - it
+  belongs to the step. CDP steps can only be issued while paused, so the
+  repeat lives in the pause handler (a probe that fires step-after-step
+  at runtime answers "Can only perform operation while paused"). The
+  visibility test is the cheap form of the framesFor filter (no evaluate,
+  no source reads). `loadedSources` answers the artifact's own map tables
+  as the registry: the Ruby files, the x-string mirrors, and the
+  corelib/runtime Ruby sources deemphasized like their frames
+  (`supportsLoadedSourcesRequest`). The extension shows an "Opal:
+  debugging" status-bar entry while an `opal`-type session runs (the pure
+  decision `debugStatus` in client/state.js; js-debug sessions never
+  trigger it). Pins: the B6 e2e in `adapter.test.mjs` (loadedSources +
+  stepIn/next/stepOut surfacing only in visible code, one stop per verb)
+  and the editor flow's stepIn leg.
 
 ### M-B.2 Risks
 

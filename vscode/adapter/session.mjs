@@ -21,6 +21,11 @@ import { SourceIndex } from "./source_index.mjs";
 const ENTRY_FALLBACK_MS = 2000; // synthesize the entry stop if "Break on start" never shows
 const DEFAULT_INSPECT_PORT = 9229;
 const DEFAULT_SKIP_FILES = ["**/opal/*/corelib/**", "**/opal/*/runtime/**", "**/opal/*/opal.js"];
+// B6: how many hidden (machinery/skipped) stops one step verb may hop
+// over before the stop is taken where it is. A Ruby call chain costs a
+// handful of $send2/yieldX hops; the cap only bites on pathological JS
+// loops inside corelib, and taking a late stop beats a stuck spinner.
+const STEP_HOPS_MAX = 500;
 
 // CDP pause reason -> DAP stopped reason (VSDEBUG.md §11.3 trap 3: step
 // pauses report "step", breakpoint pauses "other").
@@ -28,6 +33,10 @@ const STOP_REASONS = {
   "Break on start": "entry",
   other: "breakpoint",
   step: "step",
+  // V8 says "ambiguous" when the step handler and a live breakpoint match
+  // at the same position (step out of a callee back onto the stepped-from
+  // line - probe: tmp/dbg/b6_step_probe.mjs). It belongs to the step.
+  ambiguous: "step",
   debugCommand: "pause",
   exception: "exception",
   Assert: "assert",
@@ -120,6 +129,8 @@ export class OpalSession {
     this.exceptionDeny = new Set(["SystemExit"]); // the queue's exit hop is machinery
     this.raiseBpId = null; // CDP breakpoint on the artifact's compiled Kernel#raise
     this.raiseFunnel = undefined; // {url, line} body-entry anchor, computed once per session
+    this.stepCommand = null; // B6: while stepping, the CDP verb being repeated
+    this.stepHops = 0; // hidden stops hopped through for the current verb
     this.exceptionInfo = null; // the paused exception's {className, description}
   }
 
@@ -155,6 +166,7 @@ export class OpalSession {
           supportsConditionalBreakpoints: false,
           supportsEvaluateForHovers: true,
           supportsExceptionOptions: true,
+          supportsLoadedSourcesRequest: true,
           exceptionBreakpointFilters: [
             { filter: "raised", label: "Ruby raises (all, before rescue)" },
           ],
@@ -302,25 +314,55 @@ export class OpalSession {
       // pause event may never come (a looping program). Respond first,
       // fire, forget.
       case "continue":
+        this.stepCommand = null; // a step repeat that keeps hopping ends here
         this.response(request, { allThreadsContinued: true });
         this.cdpCall("Debugger.resume");
         break;
+      // B6: one step verb, repeated until the stop is somewhere the user
+      // can SEE (startStep + the step branch of onCdpEvent). A Ruby call
+      // costs a handful of invisible $send2/yieldX/corelib stops; V8
+      // would stop on every one of them.
       case "next":
         this.response(request);
-        this.cdpCall("Debugger.stepOver");
+        this.startStep("stepOver");
         break;
       case "stepIn":
         this.response(request);
-        this.cdpCall("Debugger.stepInto");
+        this.startStep("stepInto");
         break;
       case "stepOut":
         this.response(request);
-        this.cdpCall("Debugger.stepOut");
+        this.startStep("stepOut");
         break;
       case "pause":
+        if (this.stepCommand && this.paused) {
+          // Mid-hop through machinery the pause button means "stop
+          // wherever you are": answer with the current (hidden) stop
+          // rather than a step that never surfaces.
+          this.stepCommand = null;
+          this.response(request);
+          this.event("stopped", { reason: "pause", threadId: 1, allThreadsStopped: true });
+          break;
+        }
         this.response(request);
         this.cdpCall("Debugger.pause");
         break;
+
+      case "loadedSources": {
+        // the Loaded Sources pane: the artifact's own source-map tables
+        // ARE the registry - the Ruby files, the x-string mirrors, and
+        // corelib/runtime Ruby sources (deemphasized like their frames).
+        const sources = [];
+        if (this.sourceIndex) {
+          for (const path of this.sourceIndex.bySource.keys()) {
+            const name = path.split(/[\\/]/).pop();
+            sources.push({ name, path,
+              presentationHint: this.isSkipped(path) ? "deemphasize" : undefined });
+          }
+        }
+        this.response(request, { sources });
+        break;
+      }
 
       case "stackTrace": {
         this.response(request, { stackFrames: await this.framesFor(), totalFrames: this.frames.length });
@@ -710,6 +752,7 @@ export class OpalSession {
       const cf = (params.callFrames || [])[0];
       this.exceptionDecision(cf).then((info) => {
         if (!info) return; // filter rejected: already resumed
+        this.stepCommand = null; // the raise stop is the user's stop
         this.exceptionInfo = info;
         this.event("stopped", {
           reason: "exception", threadId: 1, allThreadsStopped: true,
@@ -732,11 +775,48 @@ export class OpalSession {
       this.entrySatisfied = true;
       reason = "entry";
     }
+    if (this.stepCommand && (params.reason === "step" || params.reason === "ambiguous")) {
+      // B6: a stop inside hidden code (the $send2/yieldX chain, skipped
+      // corelib/runtime, the launcher) is a stop the user's view cannot
+      // show - repeat the verb and hop over it.
+      if (this.stepVisibleHere(params) || (this.stepHops += 1) >= STEP_HOPS_MAX) {
+        this.stepCommand = null;
+      } else {
+        this.cdpCall(`Debugger.${this.stepCommand}`);
+        return;
+      }
+    }
+    this.stepCommand = null; // any stop that surfaces ends the step repeat
     this.event("stopped", {
       reason,
       threadId: 1,
       allThreadsStopped: true,
     });
+  }
+
+  // B6: fire one step verb; the step branch of onCdpEvent repeats it
+  // while the stop sits in code the Ruby view hides.
+  startStep(command) {
+    this.stepCommand = command;
+    this.stepHops = 0;
+    this.cdpCall(`Debugger.${command}`);
+  }
+
+  // Would framesFor() show this pause's top frame at all? The cheap form
+  // of its filter (no evaluate, no source reads): dispatch machinery,
+  // node internals, the launcher, user-skipped files (corelib/runtime by
+  // default) and anonymous JS with no map entry are all invisible.
+  stepVisibleHere(params) {
+    const cf = (params.callFrames || [])[0];
+    if (!cf || !this.cdp) return false;
+    const url = this.cdp.scriptUrlFor(cf);
+    if (!url || url.startsWith("node:") || MACHINERY_URL.test(url) || MACHINERY_NAME.test(cf.functionName)) return false;
+    const path = urlToPath(url);
+    if (path === join(this.out, "index.js")) return false;
+    if (this.isSkipped(path)) return false;
+    const orig = this.sourceIndex && this.sourceIndex.originalFor(url, cf.location.lineNumber, cf.location.columnNumber);
+    if (!orig && !cf.functionName) return false; // anonymous JS with no Ruby story
+    return true;
   }
 
   // B5 (VSDEBUG.md §11.3 verdict, revised by the B5 leg itself): V8
@@ -832,6 +912,9 @@ export class OpalSession {
       // (terminated never arrives). cdpCall never rejects, so this waits
       // on the response, not on the run continuing.
       await this.cdpCall("Debugger.resume");
+      // a step repeat was interrupted by the raise funnel: re-issue its
+      // verb, or the step never surfaces and the client spins.
+      if (this.stepCommand) this.cdpCall(`Debugger.${this.stepCommand}`);
       return null;
     }
     return {
