@@ -247,7 +247,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    through `#to_a` (the side `$$keys` map), and ivars read as plain JS
    properties; and the adapter must kill its `--inspect-brk` child on
    stdin end/SIGTERM or an aborted session leaves a debuggee squatting
-   the inspect port for the next run.
+   the inspect port for the next run. B4 (Ruby console) learned: the
+   injected `Opal.dbg.run(function (Opal) { return <compiled eval program> })`
+   wrapper works because the parameter shadows the unreachable bare
+   `Opal` while `self` and the locals stay free variables of the paused
+   frame; a JavaScript catch that swallows a Ruby raise MUST pair it with
+   `Opal.pop_exception` (discriminator: a raw V8 error answers the bare
+   bridged `Opal.Exception` as `$$class` with a native constructor, an
+   Opal raise carries its own class or the `klass` constructor); console
+   `puts` needs an explicit `$stdout` flush (the IO buffer's queue-tail
+   boundary never arrives at a pause); `eval_return_orphan: true` makes a
+   console `return` raise CRuby's LocalJumpError from the program itself
+   (`next` stays a parse error); and the helper source is one JS template
+   literal - a prose backtick inside its comments ends the string and
+   terser then fails mid-"comment".
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

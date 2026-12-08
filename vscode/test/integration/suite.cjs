@@ -320,6 +320,12 @@ module.exports.run = async function run() {
       const pairs = await session.customRequest("variables", { variablesReference: counts.variablesReference });
       assert.deepEqual(pairs.variables.map((v) => [v.name, v.value]), [['"hi"', "[1, 2]"]]);
 
+      // B4: the console speaks Ruby - the adapter compiles the input with
+      // the eval bridge over this frame's locals and runs it in the frame.
+      const ev = await session.customRequest("evaluate",
+        { expression: "counts['hi'].length + 1", frameId: rbFrame.id, context: "repl" });
+      assert.equal(ev.result, "3", "the debug console evaluates Ruby");
+
       // The x-string mirror through the adapter: a gutter breakpoint beside
       // the copied sources stops inside the body as JavaScript, on the
       // mirror's own line.

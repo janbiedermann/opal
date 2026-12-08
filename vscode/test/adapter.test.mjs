@@ -8,8 +8,9 @@
 //                  Ruby-line and x-string-mirror breakpoints, the
 //                  Ruby-ified call stack (B2), Ruby values through the
 //                  debuggee's own #inspect with lazy expansion (B3) next to
-//                  the JavaScript view of the x-string body, terminate, and
-//                  the debuggee dying with the client.
+//                  the JavaScript view of the x-string body, the Ruby
+//                  console with its raise/syntax-error answers (B4),
+//                  terminate, and the debuggee dying with the client.
 // The fixture artifact is a dir build of an ABSOLUTE entry path - exactly
 // what M-A's Debug File produces and what the map bridge pins.
 import { test, describe, before, after } from "node:test";
@@ -161,6 +162,7 @@ describe("the debug session end to end", () => {
       // event-path merge (probe: without the event the editor leg stalls
       // before configurationDone, and the entry stop never arrives).
       assert.ok(init.body.capabilities.supportsConfigurationDoneRequest);
+      assert.ok(init.body.capabilities.supportsEvaluateForHovers, "hover/watch evaluation");
       await wait("capabilities event", () =>
         events.find((e) => e.event === "capabilities" &&
           e.body.capabilities.supportsConfigurationDoneRequest));
@@ -240,6 +242,47 @@ describe("the debug session end to end", () => {
       assert.ok(st2.body.stackFrames.length <= 6, `too many frames: ${JSON.stringify(names)}`);
       assert.ok(!names.some((n) => /send|yield|\$\$\d|Module|Opal\./.test(n)), `machinery leaked: ${JSON.stringify(names)}`);
 
+      // B4 (VSDEBUG.md §11): the Ruby console. The expression compiles
+      // with the eval bridge over the frame's Ruby locals, runs inside the
+      // paused frame through Opal.dbg.run, and renders through #inspect.
+      // A raise answers a DAP error (and leaves no $! leak - the swallowed
+      // push must pair with pop_exception); console puts lands in the
+      // output events; a Ruby syntax error is named as one.
+      request("evaluate", { expression: "data[\"a\"].length + i", frameId: 1, context: "repl" });
+      const ev = await wait("evaluate repl", () => responses.get(seq));
+      assert.equal(ev.body && ev.body.result, "3", `console evaluate: ${ev.message || ""}`);
+      request("evaluate", { expression: "data", context: "hover" });
+      assert.equal((await wait("evaluate hover", () => responses.get(seq))).body.result,
+        '{"a" => [1, 2, 3]}', "hover renders through #inspect");
+      request("evaluate", { expression: "raise \"boom\"", context: "repl" });
+      const evRaise = await wait("evaluate raise", () => responses.get(seq));
+      assert.equal(evRaise.success, false, "a raise must fail the evaluate");
+      assert.match(evRaise.message, /RuntimeError: boom/);
+      request("evaluate", { expression: "$!.nil?", context: "repl" });
+      assert.equal((await wait("evaluate $!", () => responses.get(seq))).body.result, "true",
+        "the swallowed raise must leave no $! leak (pop_exception pairing)");
+      request("evaluate", { expression: "puts 'from the repl'", context: "repl" });
+      assert.equal((await wait("evaluate puts", () => responses.get(seq))).body.result, "nil",
+        "puts answers nil, like Kernel#puts");
+      await wait("console output of puts", () =>
+        events.find((e) => e.event === "output" && /from the repl/.test(e.body.output || "")),
+        5000);
+      request("evaluate", { expression: "1 +", context: "repl" });
+      const evSyn = await wait("evaluate syntax error", () => responses.get(seq));
+      assert.equal(evSyn.success, false);
+      assert.match(evSyn.message, /syntax error/);
+      // `return`/`next` in console input answer CRuby's own way: the
+      // orphan-return option makes the program raise LocalJumpError, and
+      // `next` outside a block is a parse error.
+      request("evaluate", { expression: "return 5", context: "repl" });
+      const evRet = await wait("evaluate return", () => responses.get(seq));
+      assert.equal(evRet.success, false);
+      assert.match(evRet.message, /LocalJumpError: unexpected return/);
+      request("evaluate", { expression: "next", context: "repl" });
+      const evNext = await wait("evaluate next", () => responses.get(seq));
+      assert.equal(evNext.success, false);
+      assert.match(evNext.message, /syntax error/);
+
       // B3's other half: the x-string body keeps the JAVASCRIPT view. The
       // mirror breakpoint (set above, line 4 = the body's `return doubled`)
       // stops inside the body; its frame is not a Ruby one, so the scopes
@@ -258,6 +301,12 @@ describe("the debug session end to end", () => {
         `mirror frame scopes: ${jsSc.body.scopes.map((s) => s.name)}`);
       const jsVars = await expand(jsSc.body.scopes.find((s) => s.variablesReference).variablesReference);
       assert.equal(jsVars.find((v) => v.name === "doubled").value, "hello hihello hi", "JS locals of the %x{} body");
+
+      // The console follows the frame's language (B4): in a mirror frame
+      // the console evaluates JavaScript, like the M-A model.
+      request("evaluate", { expression: "doubled.length", frameId: jsTop.id, context: "repl" });
+      const evJs = await wait("evaluate js", () => responses.get(seq));
+      assert.equal(evJs.body && evJs.body.result, "16", `js console: ${evJs.message || ""}`);
 
       mark = events.length;
       request("terminate", {});

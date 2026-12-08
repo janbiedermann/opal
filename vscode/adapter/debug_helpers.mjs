@@ -75,6 +75,37 @@ export const DEBUG_HELPERS_SRC = `(function () {
       }
       return { entries: out, total: total };
     },
+    // B4: run one compiled console program. The adapter passes a thunk
+    // whose parameter shadows the unreachable bare Opal (AGENTS.md:
+    // inside a compiled app frame the name is the Opal.queue callback's
+    // parameter, out of the closure context); self and the Ruby locals
+    // stay free variables of the paused frame. A Ruby raise is swallowed
+    // HERE, so the $! stack bookkeeping must pair it with pop_exception
+    // (AGENTS.md) - raw V8 errors were never pushed, and they answer the
+    // bare bridged Exception as $$class with a native constructor.
+    run: function (fn) {
+      try {
+        var v = fn(globalThis.Opal);
+        // puts/print in the console must land NOW, not at a later flush
+        // boundary (the IO buffer would otherwise hold it, AGENTS.md).
+        try { var so = globalThis.Opal.gvars && globalThis.Opal.gvars.stdout; if (so && so.$flush) so.$flush(); } catch (e) {}
+        return { ok: this.repr(v) };
+      } catch (e) {
+        var klass = null;
+        try { klass = e && e.$$class && e.$$class.$name ? e.$$class.$name() : null; } catch (x) {}
+        try {
+          if (e && e.$$class && e.$$class.$$is_class &&
+              (e.$$class !== globalThis.Opal.Exception || (e.constructor && e.constructor.name === "klass")))
+            globalThis.Opal.pop_exception(e);
+        } catch (p) {}
+        if (klass && e.$$class !== globalThis.Opal.Exception) {
+          var msg = "";
+          try { msg = typeof e.$message === "function" && !e.$message.$$stub ? String(e.$message()) : String(e.message || ""); } catch (x) {}
+          return { err: cap(klass + (msg ? ": " + msg : "")) };
+        }
+        return { err: cap(String(e)) }; // raw JavaScript error
+      }
+    },
     // Re-resolve a nested value by the path the adapter echoes back:
     // array/struct index, hash key matched by its rendered form, or a
     // plain ivar name.

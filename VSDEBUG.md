@@ -610,7 +610,7 @@ bridge in `builder.mjs` that the editor leg forced (§10 status).
 
 ## 11. Implementation plan — M-B: the `opal` DAP adapter
 
-Status: **M-B.0 + B1 + B2 + B3 COMPLETE** (Dec 8): the productized adapter lives in
+Status: **M-B.0 + B1 + B2 + B3 + B4 COMPLETE** (Dec 8): the productized adapter lives in
 `vscode/adapter/` (`framing`, `source_index`, `cdp`, `session`, `main`),
 bundled to `vendor/opal-dap.mjs` at vendor-assembly time
 (`npm run build-vscode` / `npm run build-vscode-adapter`), contributed as
@@ -715,12 +715,30 @@ so none of M-A is throwaway.
   has. Acceptance met: `{ "a" => [1, 2, 3] }` renders as Ruby text,
   expands pair by pair, while the mirror frame still shows `doubled`
   as a JavaScript string.
-* **B4 — Ruby REPL / hover / watch (3-5 d):** `evaluate(context:"repl")` =
-  compile with the vendored Compiler (`{ eval: true, scope_variables:
-  <frame locals read over CDP> }`, the same bridge `exe/ruby` uses) then
-  `evaluateOnCallFrame`. Known gaps to document: kwargs invisible to eval
-  (AGENTS.md), output routed from the debuggee's stdout into DAP `output`.
-  Acceptance: `1 + 1`, `hash[:key]`, `puts` in the console.
+* **B4 — Ruby REPL / hover / watch — DONE:** `evaluate` (any context) on a
+  Ruby frame compiles the input with the vendored Compiler over CDP
+  (`{ eval: true, scope_variables: <the frame's Ruby locals from B3> }` -
+  the same eval bridge `exe/ruby` rides) and runs the program inside the
+  paused frame as `globalThis.Opal.dbg.run(function (Opal) { return … })`
+  - the wrapper parameter supplies the unreachable bare `Opal` (B3 trap),
+  `self` and the locals stay free variables of the frame (probe
+  `tmp/dbg/b4_eval_probe.mjs`: `n * 2`, `self.class`, `raise` all read the
+  frame). `Opal.dbg.run` renders the value through `#inspect`, flushes
+  `$stdout` so `puts` lands in the console NOW (the IO buffer would hold
+  it, AGENTS.md), and its JavaScript catch pairs the swallowed Ruby raise
+  with `Opal.pop_exception` (discriminator: a raw V8 error answers the
+  bare bridged `Opal.Exception` as `$$class` with a native constructor;
+  an Opal raise carries its own class or the `klass` constructor - probe
+  `tmp/dbg/b4_exc_probe.rb`) so `$!` does not leak. The raise/syntax
+  error answer as DAP error responses; `$!.nil?` after `raise "boom"` is
+  the no-leak pin. A JavaScript frame keeps the console as JavaScript
+  (the mirror body). The Compiler graph joins the adapter bundle
+  (15 kB -> 668 kB, build 1.3 s). Documented gaps (accepted): kwargs are
+  invisible to eval (AGENTS.md); a local the frame never READS has no V8
+  slot (the B3 limit - the console reports it as a name error); console
+  code assigning new locals scopes them to that one evaluation;
+  `return`/`next` from the console raise LocalJumpError (CRuby's own
+  answer for a return with nothing to return from).
 * **B5 — exception filters (3-4 d, RISK — spike before scheduling):**
   `setExceptionOptions` with Ruby class names; `exceptionInfo` resolves the
   raised object's `$$class`. The hard part is Opal's `rescue` = every

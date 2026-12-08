@@ -10,6 +10,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { Compiler } from "../../lib/opal/compiler/index.mjs";
 import { CdpSession, inspectUrlFrom } from "./cdp.mjs";
 import { DEBUG_HELPERS_SRC } from "./debug_helpers.mjs";
 import { SourceIndex } from "./source_index.mjs";
@@ -145,6 +146,7 @@ export class OpalSession {
           supportsConfigurationDoneRequest: true,
           supportsTerminateDebuggee: true,
           supportsConditionalBreakpoints: false,
+          supportsEvaluateForHovers: true,
           exceptionBreakpointFilters: [
             { filter: "raised", label: "Ruby raises (all, before rescue)" },
           ],
@@ -361,6 +363,13 @@ export class OpalSession {
         break;
       }
 
+      case "evaluate": {
+        const res = await this.evaluateRequest(request.arguments);
+        if (res.error) this.response(request, {}, false, res.error);
+        else this.response(request, { result: res.result, variablesReference: 0 });
+        break;
+      }
+
       case "terminate":
         if (this.child) this.child.kill();
         this.response(request);
@@ -519,30 +528,99 @@ export class OpalSession {
     return names;
   }
 
-  // One value-returning evaluate in the frame, through Opal.dbg (the
-  // serializer injected lazily - it needs the Opal global, which does not
-  // exist yet at the entry pause). null on any failure.
+  // Inject the Opal.dbg serializer once (lazily - it needs the Opal
+  // global, which does not exist yet at the entry pause). The probe pin:
+  // a compiled app frame cannot see the bare `Opal` (it is the Opal.queue
+  // callback's PARAMETER, and V8 keeps that slot out of the block's
+  // closure context) - every injected expression must reach the runtime
+  // through `globalThis.Opal`.
+  async ensureHelpers() {
+    if (this.helpersOk) return true;
+    try {
+      const inj = await this.cdpCall("Runtime.evaluate", {
+        expression: `${DEBUG_HELPERS_SRC}\n;(typeof globalThis.Opal === "object" && !!globalThis.Opal.dbg)`,
+        returnByValue: true,
+      });
+      this.helpersOk = !!(inj.result && !inj.result.exceptionDetails && inj.result.result && inj.result.result.value);
+      return this.helpersOk;
+    } catch { return false; }
+  }
+
+  // One value-returning evaluate in the frame, through Opal.dbg. null on
+  // any failure.
   async dbgEval(cdpFrameIndex, expression) {
     const frame = this.paused && this.paused.callFrames[cdpFrameIndex];
     if (!frame) return null;
     try {
-      if (!this.helpersOk) {
-        // The probe pin: a compiled app frame cannot see the bare `Opal`
-        // (it is the Opal.queue callback's PARAMETER, and V8 keeps that
-        // slot out of the block's closure context) - every injected
-        // expression must reach the runtime through `globalThis.Opal`.
-        const inj = await this.cdpCall("Runtime.evaluate", {
-          expression: `${DEBUG_HELPERS_SRC}\n;(typeof globalThis.Opal === "object" && !!globalThis.Opal.dbg)`,
-          returnByValue: true,
-        });
-        this.helpersOk = !!(inj.result && !inj.result.exceptionDetails && inj.result.result && inj.result.result.value);
-        if (!this.helpersOk) return null;
-      }
+      if (!(await this.ensureHelpers())) return null;
       const r = await this.cdpCall("Debugger.evaluateOnCallFrame", { callFrameId: frame.callFrameId, expression, returnByValue: true });
       const res = r.result;
       if (!res || res.exceptionDetails || (res.result && res.result.subtype === "error")) return null;
       return res.result ? res.result.value : null;
     } catch { return null; }
+  }
+
+  // B4 (VSDEBUG.md §11): the Ruby console. A Ruby frame compiles the
+  // input with the eval bridge (`eval: true` plus the frame's Ruby locals
+  // as scope_variables - the same bridge exe/ruby's Kernel#eval rides) and
+  // runs the program inside the paused frame through Opal.dbg.run, which
+  // renders the value through #inspect and turns a Ruby raise into the
+  // DAP error text. A JavaScript frame (mirror, unmapped JS) keeps the
+  // M-A model: the console evaluates JavaScript there. Documented gaps:
+  // a local the frame never READS has no V8 context slot (the B3 limit -
+  // the console sees it as a NameError/NoMethodError), kwargs are invisible
+  // to eval (AGENTS.md), and new locals assigned by console code live only
+  // inside that one evaluation.
+  async evaluateRequest(args) {
+    if (!this.paused) return { error: "the program is not paused" };
+    const frame = this.frames[(args.frameId || 1) - 1];
+    if (!frame) return { error: "no such frame" };
+    const cf = this.paused.callFrames[frame.index];
+    const expression = String(args.expression ?? "");
+
+    if (!frame.ruby) {
+      const r = await this.cdpCall("Debugger.evaluateOnCallFrame", {
+        callFrameId: cf.callFrameId, expression, generatePreview: true,
+      });
+      const res = r.result || {};
+      if (res.exceptionDetails) {
+        const d = res.exceptionDetails;
+        return { error: String((d.exception && d.exception.description) || d.text || "JavaScript error") };
+      }
+      const v = res.result || {};
+      return { result: v.description ?? (v.value !== undefined ? String(v.value) : v.type) };
+    }
+
+    if (!(await this.ensureHelpers())) return { error: "the Ruby runtime is not running at this stop" };
+    if (expression.trim() === "") return { result: "nil" }; // CRuby's eval("")
+    const names = (await this.localNamesFor(frame) || []).filter((n) => n !== "self");
+    let program;
+    try {
+      // eval_return_orphan: a `return` in console input has no frame to
+      // return from - the program raises CRuby's LocalJumpError itself
+      // (the option the corelib eval bridge hands the compiler).
+      program = new Compiler(expression,
+        { eval: true, scope_variables: names, file: "(console)", eval_return_orphan: true }).compile();
+    } catch (e) {
+      return { error: `syntax error: ${e.message || e}` };
+    }
+    const r = await this.cdpCall("Debugger.evaluateOnCallFrame", {
+      callFrameId: cf.callFrameId,
+      // The wrapper parameter shadows the unreachable bare `Opal` for the
+      // compiled program; `self` and the locals stay free variables of the
+      // paused frame (probe tmp/dbg/b4_eval_probe.mjs).
+      expression: `globalThis.Opal.dbg.run(function (Opal) { return ${program} })`,
+      returnByValue: true,
+    });
+    const res = r.result || {};
+    if (res.exceptionDetails) {
+      const d = res.exceptionDetails;
+      return { error: String((d.exception && d.exception.description) || d.text || "evaluation failed") };
+    }
+    const out = res.result && res.result.value;
+    if (!out) return { error: "the console evaluation answered nothing" };
+    if (out.err) return { error: String(out.err) };
+    return { result: String(out.ok) };
   }
 
   // {name, key, repr, exp} rows -> DAP variables; expandable rows get a

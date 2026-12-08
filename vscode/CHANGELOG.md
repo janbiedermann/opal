@@ -42,8 +42,9 @@ settings plus an `Opal: Debug directory build` launch snippet. `Opal: Debug
 File (Ruby Adapter)` runs the same artifact under the extension's built-in
 `opal` debug adapter: Ruby-positioned frames (the dispatch machinery hidden),
 Ruby values - locals through `#inspect`, Array/Hash/Struct trees expanding on
-click - and a "Ruby raises" exception filter, with an `Opal: Ruby debugger on
-a directory build` launch snippet.
+click - a Ruby debug console (hover and watch included; a `%x{}` body's frame
+evaluates JavaScript), and a "Ruby raises" exception filter, with an
+`Opal: Ruby debugger on a directory build` launch snippet.
 
 **Projects** - `Opal: Gem Command`, `Opal: Bundle Command`,
 `Opal: Open IRB Console`, `Opal: Serve` (+ `Opal: Open Preview`),
