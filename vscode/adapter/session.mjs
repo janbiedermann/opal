@@ -3,13 +3,16 @@
 // artifact. B0/B1 scope: entry stop, Ruby + x-string-mirror breakpoints
 // through the artifact's own source maps, mapped call stacks with
 // js-debug-style skipFiles, scopes/variables as JS pass-through, stepping,
-// stdout as DAP output, terminate. Exception breakpoints follow the B5
-// verdict: CDP state "all" plus an adapter-level Ruby-class allow-list on
-// Debugger.paused `data.description` (state "uncaught" is dead under
-// Opal - the queue boundary catches everything).
+// stdout as DAP output, terminate. Exception breakpoints (B5): V8
+// pause-on-exceptions is unusable under Opal (state "uncaught" never
+// fires - the queue boundary catches everything; state "all" re-pauses
+// one uncaught raise at every async boundary and wedges the shutdown),
+// so the filters ride a CDP breakpoint on the artifact's compiled
+// Kernel#raise - see applyExceptionPause.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Compiler } from "../../lib/opal/compiler/index.mjs";
 import { CdpSession, inspectUrlFrom } from "./cdp.mjs";
 import { DEBUG_HELPERS_SRC } from "./debug_helpers.mjs";
@@ -112,7 +115,11 @@ export class OpalSession {
     this.scopeRefSeq = 0;
     this.helpersOk = false; // Opal.dbg injected (needs the Opal global, so lazily)
     this.skipRe = [];
-    this.exceptionAllow = null; // null: no exception pausing; Set: class names to stop on
+    this.exceptionRaised = false; // the "raised" filter: pause on every raise
+    this.exceptionNames = new Set(); // class names picked via setExceptionOptions
+    this.exceptionDeny = new Set(["SystemExit"]); // the queue's exit hop is machinery
+    this.raiseBpId = null; // CDP breakpoint on the artifact's compiled Kernel#raise
+    this.raiseFunnel = undefined; // {url, line} body-entry anchor, computed once per session
     this.exceptionInfo = null; // the paused exception's {className, description}
   }
 
@@ -147,6 +154,7 @@ export class OpalSession {
           supportsTerminateDebuggee: true,
           supportsConditionalBreakpoints: false,
           supportsEvaluateForHovers: true,
+          supportsExceptionOptions: true,
           exceptionBreakpointFilters: [
             { filter: "raised", label: "Ruby raises (all, before rescue)" },
           ],
@@ -198,7 +206,17 @@ export class OpalSession {
         this.child = child;
         child.stdout.on("data", (d) => this.event("output", { category: "stdout", output: d.toString() }));
         const other = [];
-        this.connected = inspectUrlFrom(child.stderr, { onOther: (t) => other.push(t) })
+        this.connected = inspectUrlFrom(child.stderr, {
+          onOther: (t) => {
+            other.push(t);
+            // An uncaught exception ends the program, but with an
+            // inspector connection node does NOT exit - it prints
+            // "Waiting for the debugger to disconnect..." and holds.
+            // Dropping the CDP socket is what releases it (js-debug
+            // detaches the same way), so exited/terminated actually land.
+            if (/Waiting for the debugger to disconnect/.test(t) && this.cdp) this.cdp.close();
+          },
+        })
           .then(async (url) => {
             if (!url) throw new Error(`no inspect URL from ${node} (is it Node.js?)`);
             const cdp = new CdpSession(url);
@@ -229,16 +247,27 @@ export class OpalSession {
 
       case "setExceptionBreakpoints": {
         const filters = new Set(request.arguments.filters || []);
-        this.exceptionAllow = filters.has("raised") ? new Set() : null;
-        for (const opt of request.arguments.exceptionOptions || []) {
-          if (opt.breakMode === "never") continue;
-          if (typeof opt.condition === "string" && opt.condition) this.exceptionAllow?.add(opt.condition);
-          else if (Array.isArray(opt.condition)) opt.condition.forEach((c) => this.exceptionAllow?.add(c));
-          else this.exceptionAllow = filters.has("raised") ? new Set() : null;
-        }
-        if (this.exceptionAllow) this.exceptionAllow.add("SystemExit"); // the queue's exit hop is machinery
-        await this.cdpCall("Debugger.setPauseOnExceptions", { state: this.exceptionAllow ? "all" : "none" });
+        this.exceptionRaised = filters.has("raised");
+        await this.applyExceptionPause();
         this.response(request, { breakpoints: [] });
+        break;
+      }
+
+      case "setExceptionOptions": {
+        // VS Code's exception-breakpoint input sends path segments whose
+        // names are, for this adapter, Ruby class names - "KeyError", or
+        // "StandardError" to cover its subclasses too (the rescue-shaped
+        // match, below); breakMode "never" excludes a class.
+        this.exceptionNames = new Set();
+        this.exceptionDeny = new Set(["SystemExit"]);
+        for (const opt of request.arguments.exceptionOptions || []) {
+          const names = [];
+          for (const seg of opt.path || []) if (!seg.negate && Array.isArray(seg.names)) names.push(...seg.names);
+          if (opt.breakMode === "never") names.forEach((n) => this.exceptionDeny.add(n));
+          else names.forEach((n) => this.exceptionNames.add(n));
+        }
+        await this.applyExceptionPause();
+        this.response(request, {});
         break;
       }
 
@@ -673,14 +702,33 @@ export class OpalSession {
     this.scopeRefs.clear(); // every handle belongs to the previous stop
     this.exceptionInfo = null;
     if (!this.configured) return; // before configurationDone nothing stops on its own
-    if (params.reason === "exception" && this.exceptionAllow) {
-      const info = this.exceptionInfoFor(params);
-      if (!this.exceptionAllow.has(info.className)) { this.cdpCall("Debugger.resume"); return; }
-      this.exceptionInfo = info;
+    if (this.raiseBpId && this.isRaiseFunnelPause(params)) {
+      // B5 (VSDEBUG.md §11.3): one hit per Ruby raise, decided by the class
+      // named at the raise site (rescue-shaped match through the ancestor
+      // chain, read inside the debuggee). Not a generic exception pause:
+      // the pause IS the compiled Kernel#raise being entered.
+      const cf = (params.callFrames || [])[0];
+      this.exceptionDecision(cf).then((info) => {
+        if (!info) return; // filter rejected: already resumed
+        this.exceptionInfo = info;
+        this.event("stopped", {
+          reason: "exception", threadId: 1, allThreadsStopped: true,
+          description: info.className, text: info.description,
+        });
+      });
+      return;
     }
     let reason = STOP_REASONS[params.reason] || params.reason;
     if (params.reason === "Break on start") {
-      if (this.entrySatisfied) return; // the synthesized fallback already covered it
+      if (this.entrySatisfied) {
+        // The entry hold materializes only AFTER runIfWaitingForDebugger
+        // (§11.3 trap 1). With stopOnEntry:false the hold was already
+        // accounted for in configurationDone - this late pause must be
+        // resumed, or the runtime sits stopped at its own first line and
+        // the program never runs.
+        if (!this.stopOnEntry) this.cdpCall("Debugger.resume");
+        return;
+      }
       this.entrySatisfied = true;
       reason = "entry";
     }
@@ -688,17 +736,107 @@ export class OpalSession {
       reason,
       threadId: 1,
       allThreadsStopped: true,
-      description: this.exceptionInfo ? this.exceptionInfo.className : undefined,
-      text: this.exceptionInfo ? this.exceptionInfo.description : undefined,
     });
   }
 
-  // B5 verdict: the raised object's first `description` line is exactly
-  // "<RubyClass>: <message>" - the class filter needs no round trip.
-  exceptionInfoFor(params) {
-    const description = (params.data && params.data.description) || "";
-    const first = String(description).split("\n", 1)[0];
-    const colon = first.indexOf(":");
-    return { className: colon > 0 ? first.slice(0, colon) : first, description };
+  // B5 (VSDEBUG.md §11.3 verdict, revised by the B5 leg itself): V8
+  // pause-on-exceptions cannot work here. State "uncaught" never fires
+  // (the queue boundary catches everything); state "all" re-pauses the
+  // SAME uncaught raise at every async boundary hop (Opal rethrows while
+  // unwinding through queue/loop frames) and after the last hop the
+  // shutdown never completes - the process wedges at exit. The filter is
+  // instead a plain CDP breakpoint on the artifact's compiled
+  // Kernel#raise (opal/<v>/corelib/kernel.js, `$def(self, '$raise',
+  // function`): every Ruby raise form - bare raise, raise Klass, raise
+  // Klass, msg, and the runtime's own $raise helper - funnels through
+  // that one function body, while rethrows and the queue's SystemExit
+  // exit path never re-enter it. One pause per raise, and the uncaught
+  // death runs free afterwards.
+  async applyExceptionPause() {
+    if (this.exceptionRaised || this.exceptionNames.size > 0) await this.ensureRaiseBreakpoint();
+    else if (this.raiseBpId) {
+      try { await this.cdpCall("Debugger.removeBreakpoint", { breakpointId: this.raiseBpId }); } catch { /* gone */ }
+      this.raiseBpId = null;
+    }
+  }
+
+  // The body-entry anchor of the compiled Kernel#raise (computed once):
+  // the line after the $def header, where V8 snaps to the function body's
+  // first breakable position. The url is the file: URL node's
+  // Debugger.scriptParsed reports for the dir-mode script.
+  raiseFunnelLocation() {
+    if (this.raiseFunnel !== undefined) return this.raiseFunnel;
+    this.raiseFunnel = null;
+    const opalDir = join(this.out, "opal");
+    try {
+      for (const version of readdirSync(opalDir)) {
+        const file = join(opalDir, version, "corelib", "kernel.js");
+        if (!existsSync(file)) continue;
+        const lines = readFileSync(file, "utf8").split("\n");
+        const i = lines.findIndex((l) => /\$def\(self, '\$raise', function/.test(l));
+        if (i >= 0) { this.raiseFunnel = { url: pathToFileURL(file).href, line: i + 1 }; break; }
+      }
+    } catch { /* not a dir-mode artifact */ }
+    return this.raiseFunnel;
+  }
+
+  async ensureRaiseBreakpoint() {
+    if (this.raiseBpId) return;
+    const loc = this.raiseFunnelLocation();
+    if (!loc) { this.log("opal-dap: no compiled Kernel#raise in this artifact, exception filters stay off"); return; }
+    const r = await this.cdpCall("Debugger.setBreakpointByUrl", { url: loc.url, lineNumber: loc.line, columnNumber: 0 });
+    this.raiseBpId = (r.result && r.result.breakpointId) || null;
+  }
+
+  // A pause at the funnel: the top frame is the raise body's first
+  // statement. CJS callFrames carry an empty url (§11.3 trap 2), so the
+  // script url comes from the scriptParsed table (cdp.scriptUrlFor).
+  isRaiseFunnelPause(params) {
+    const cf = (params.callFrames || [])[0];
+    const loc = this.raiseFunnel;
+    if (!cf || !loc || !this.cdp) return false;
+    const line = cf.location && cf.location.lineNumber;
+    // the snap may land a few breakable positions past the $def line
+    return this.cdp.scriptUrlFor(cf) === loc.url && line >= loc.line && line <= loc.line + 8;
+  }
+
+  // Decide at the funnel: read the raised class (CRuby's normalization:
+  // bare raise repeats $!, a string/class argument becomes RuntimeError /
+  // that class) and its ancestor-name chain inside the debuggee, then
+  // match like a rescue. Answers the DAP stop info, or null when the
+  // pause was already resumed.
+  async exceptionDecision(cf) {
+    let info = null;
+    if (cf && (await this.ensureHelpers())) {
+      try {
+        // `arguments` is the raise body's own arguments object (the def
+        // is function ($a) with args re-sliced from arguments).
+        const r = await this.cdpCall("Debugger.evaluateOnCallFrame", {
+          callFrameId: cf.callFrameId,
+          expression: "globalThis.Opal.dbg.raiseInfo(arguments)",
+          returnByValue: true,
+        });
+        const v = r.result && r.result.result && r.result.result.value;
+        if (v && typeof v.name === "string") info = v;
+      } catch { /* frame vanished: fall to the unclassified answer */ }
+    }
+    if (!info) info = { name: "RuntimeError", chain: ["RuntimeError"], message: "" };
+    const chain = Array.isArray(info.chain) && info.chain.length ? info.chain.map(String) : [info.name];
+    const stop = !chain.some((c) => this.exceptionDeny.has(c))
+      && (this.exceptionRaised || chain.some((c) => this.exceptionNames.has(c)));
+    if (!stop) {
+      // Await the resume itself: issuing it while the (already answered)
+      // evaluateOnCallFrame is the last paused-state command leaves V8 in
+      // a state where the debugger never detaches - the raise unwinds,
+      // node prints the uncaught trace, and the process never exits
+      // (terminated never arrives). cdpCall never rejects, so this waits
+      // on the response, not on the run continuing.
+      await this.cdpCall("Debugger.resume");
+      return null;
+    }
+    return {
+      className: info.name,
+      description: info.message ? `${info.name}: ${info.message}` : info.name,
+    };
   }
 }

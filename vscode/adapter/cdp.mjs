@@ -26,6 +26,14 @@ export class CdpSession {
     this.ws.onclose = () => { this.closed = true; };
   }
 
+  // Let a process that is holding for the inspector finish exiting (node
+  // waits for the debugger to disconnect after an uncaught exception).
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    try { this.ws.close(); } catch { /* already gone */ }
+  }
+
   dispatch(msg) {
     if (msg.id !== undefined && this.pending.has(msg.id)) {
       this.pending.get(msg.id)(msg);

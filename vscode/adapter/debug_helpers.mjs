@@ -106,6 +106,39 @@ export const DEBUG_HELPERS_SRC = `(function () {
         return { err: cap(String(e)) }; // raw JavaScript error
       }
     },
+    // B5: describe the raise at the runtime funnel's entry (arguments of
+    // Opal.raise). CRuby's normalization is mirrored: nil/string argument
+    // raises RuntimeError with it as the message, a bare re-raise repeats
+    // $!, an instance carries its own class, a class raises itself. The
+    // ancestor-name chain lets a "StandardError" filter catch a KeyError.
+    raiseInfo: function (args) {
+      try {
+        var a = args && args.length ? args[0] : undefined;
+        var o = globalThis.Opal;
+        var klass = null;
+        if (a === undefined || a === NIL) {
+          var g = o.gvars && o.gvars["!"];
+          klass = (g && g !== NIL && g.$$class) ? g.$$class : o.RuntimeError;
+        } else if (a.$$is_class || a.$$is_module) klass = a;
+        else if (a.$$class) klass = a.$$class;
+        else klass = o.RuntimeError;
+        var name = klass && klass.$name ? String(klass.$name()) : "RuntimeError";
+        var chain = (klass && klass.$ancestors)
+          ? klass.$ancestors().map(function (m) { return String(m.$name ? m.$name() : ""); }).filter(Boolean)
+          : [name];
+        var message = "";
+        try {
+          // Interpolated messages are BOXED Strings (Opal.dstr), so no
+          // typeof test may gate them; String() unwraps both shapes.
+          var m = undefined;
+          if (typeof a === "string" || (a && a.$$is_string)) m = a;
+          else if (args.length > 1 && args[1] != null) m = args[1];
+          else if (a && typeof a.$message === "function" && !a.$message.$$stub) m = a.$message();
+          if (m !== undefined && m !== null && m !== NIL) message = String(m);
+        } catch (e) {}
+        return { name: name, chain: chain, message: message };
+      } catch (e) { return { name: "RuntimeError", chain: ["RuntimeError"], message: "" }; }
+    },
     // Re-resolve a nested value by the path the adapter echoes back:
     // array/struct index, hash key matched by its rendered form, or a
     // plain ivar name.

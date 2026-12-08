@@ -53,6 +53,20 @@ const OUT = join(DIR, "out");
 const ADAPTER = join(DIR, "opal-dap.mjs");
 let index = null;
 
+// B5's fixture: a raise nothing rescues, so the exception filters are the
+// only thing that can stop it (and the uncaught exit + its SystemExit hop
+// must not stop either).
+const RAISE_SOURCE = `i = 0
+loop do
+  i += 1
+  raise KeyError, "planned #{i}" if i == 2
+  sleep 0.2
+  break if i >= 5
+end
+puts "reached the end"
+`;
+const OUT2 = join(DIR, "out2");
+
 before(async () => {
   mkdirSync(WS, { recursive: true });
   const app = join(WS, "app.rb");
@@ -61,6 +75,11 @@ before(async () => {
   const build = spawnSync(process.execPath, [join(ROOT, "exe", "opal"), "--directory", "--xstring-source-maps", "-o", OUT, app],
     { cwd: ROOT, encoding: "utf8" });
   assert.equal(build.status, 0, `artifact build failed: ${build.stderr}`);
+  const app2 = join(WS, "raises.rb");
+  writeFileSync(app2, RAISE_SOURCE);
+  const build2 = spawnSync(process.execPath, [join(ROOT, "exe", "opal"), "--directory", "-o", OUT2, app2],
+    { cwd: ROOT, encoding: "utf8" });
+  assert.equal(build2.status, 0, `raise fixture build failed: ${build2.stderr}`);
   const bundle = await buildAdapterBundle();
   writeFileSync(ADAPTER, `#!/usr/bin/env node\n${bundle}`);
   index = new SourceIndex(OUT);
@@ -362,6 +381,123 @@ describe("the debug session end to end", () => {
       await wait("the inspect port to be released", () => portFree(), 15000);
     } finally {
       child.kill();
+    }
+  });
+});
+
+describe("the Ruby exception filters (B5)", () => {
+  async function session() {
+    const child = spawn(process.execPath, [ADAPTER], { stdio: ["pipe", "pipe", "pipe"] });
+    const events = [];
+    const responses = new Map();
+    child.stdout.on("data", makeReader((m) => {
+      if (m.type === "event") events.push(m);
+      else responses.set(m.request_seq, m);
+    }));
+    let seq = 0;
+    const request = (command, args = {}) => {
+      seq += 1;
+      encodeMessage({ seq, type: "request", command, arguments: args }, (s) => child.stdin.write(s));
+      return seq;
+    };
+    const wait = (label, find, ms = 20000) => new Promise((res, rej) => {
+      const started = Date.now();
+      const iv = setInterval(() => {
+        const hit = find();
+        if (hit) { clearInterval(iv); res(hit); return; }
+        if (Date.now() - started > ms) { clearInterval(iv); rej(new Error(`timeout: ${label}`)); }
+      }, 20);
+    });
+    const send = async (command, args = {}) => {
+      const s = request(command, args);
+      return wait(command, () => responses.get(s));
+    };
+    const stops = (mark = 0) => events.slice(mark).filter((e) => e.event === "stopped");
+    await send("initialize", { adapterID: "opal" });
+    return { child, events, send, wait, stops };
+  }
+
+  // Walk the exception stops until the named class shows up (the "raised"
+  // filter also stops real raises inside the runtime's own boot - the
+  // label says ALL raises, before rescue - so a boot stop may need one
+  // continue first).
+  async function walkToStop(s, className) {
+    let mark = 0;
+    for (let guard = 0; guard < 12; guard += 1) {
+      const stop = await s.wait(`exception stop (${className})`, () =>
+        s.stops(mark).find((e) => e.body.reason === "exception"));
+      if (stop.body.description === className) return stop;
+      mark = s.events.indexOf(stop) + 1;
+      s.send("continue", { threadId: 1 });
+    }
+    throw new Error(`no ${className} exception stop among ${s.stops().length} stops`);
+  }
+
+  test("the raised filter stops every raise; exceptionInfo names the Ruby class; the SystemExit hop does not stop", async () => {
+    const s = await session();
+    try {
+      const init = await s.wait("capabilities event", () => s.events.find((e) => e.event === "capabilities"));
+      assert.ok(init.body.capabilities.supportsExceptionOptions, "class filters need setExceptionOptions");
+      await s.send("launch", { program: OUT2, stopOnEntry: false, debugPort: 9413 });
+      await s.wait("initialized", () => s.events.find((e) => e.event === "initialized"));
+      await s.send("setExceptionBreakpoints", { filters: ["raised"] });
+      await s.send("configurationDone", {});
+      const stop = await walkToStop(s, "KeyError");
+      assert.match(stop.body.text || "", /planned 2/, `stopped text: ${stop.body.text}`);
+      const info = await s.send("exceptionInfo", { threadId: 1 });
+      assert.equal(info.body.exceptionId, "KeyError");
+      assert.equal(info.body.breakMode, "always");
+      assert.match(info.body.message, /planned 2/);
+      // Uncaught: continuing lets the program die - and the queue's
+      // SystemExit shutdown hop must never surface as a stop.
+      const mark = s.events.length;
+      s.send("continue", { threadId: 1 });
+      await s.wait("terminated", () => s.events.slice(mark).find((e) => e.event === "terminated"));
+      assert.equal(s.stops(mark).filter((e) => e.body.reason === "exception").length, 0,
+        "the SystemExit exit hop is machinery, not a user raise");
+    } finally {
+      s.child.kill();
+    }
+  });
+
+  test("a class filter matches like a rescue: StandardError catches the KeyError", async () => {
+    const s = await session();
+    try {
+      await s.send("launch", { program: OUT2, stopOnEntry: false, debugPort: 9414 });
+      await s.wait("initialized", () => s.events.find((e) => e.event === "initialized"));
+      await s.send("setExceptionBreakpoints", { filters: [] });
+      await s.send("setExceptionOptions", { exceptionOptions: [
+        { path: [{ names: ["StandardError"] }], breakMode: "always" },
+      ] });
+      await s.send("configurationDone", {});
+      const stop = await walkToStop(s, "KeyError"); // the ancestor chain did the match
+      assert.match(stop.body.text || "", /planned 2/);
+      const mark = s.events.length;
+      s.send("continue", { threadId: 1 });
+      await s.wait("terminated", () => s.events.slice(mark).find((e) => e.event === "terminated"));
+    } finally {
+      s.child.kill();
+    }
+  });
+
+  test("a never-break class is excluded even inside a matched ancestor", async () => {
+    const s = await session();
+    try {
+      await s.send("launch", { program: OUT2, stopOnEntry: false, debugPort: 9415 });
+      await s.wait("initialized", () => s.events.find((e) => e.event === "initialized"));
+      await s.send("setExceptionBreakpoints", { filters: [] });
+      await s.send("setExceptionOptions", { exceptionOptions: [
+        { path: [{ names: ["StandardError"] }], breakMode: "always" },
+        { path: [{ names: ["KeyError"] }], breakMode: "never" },
+      ] });
+      await s.send("configurationDone", {});
+      // The KeyError is denied, so the program just runs to its uncaught
+      // death with no stop on it.
+      await s.wait("terminated", () => s.events.find((e) => e.event === "terminated"));
+      assert.equal(s.stops().filter((e) => e.body.reason === "exception").length, 0,
+        `unwanted exception stops: ${JSON.stringify(s.stops())}`);
+    } finally {
+      s.child.kill();
     }
   });
 });

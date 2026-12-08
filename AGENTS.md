@@ -260,7 +260,21 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    console `return` raise CRuby's LocalJumpError from the program itself
    (`next` stays a parse error); and the helper source is one JS template
    literal - a prose backtick inside its comments ends the string and
-   terser then fails mid-"comment".
+   terser then fails mid-"comment". B5 (exception filters) learned: V8
+   pause-on-exceptions is unusable for Opal (state "uncaught" never fires,
+   and state "all" re-pauses ONE uncaught raise at every async-unwind hop,
+   after whose last resume node never finishes exiting) - the shipped
+   filter is a CDP breakpoint on the artifact's compiled `Kernel#raise`
+   body entry (`$def(self, '$raise', function` in opal/<v>/corelib/kernel.js:
+   every raise form funnels there, rethrows never re-enter it), with the
+   class name and rescue-shaped ancestor chain read there by an injected
+   `Opal.dbg.raiseInfo(arguments)` (the def is `function ($a)` with args
+   re-sliced from `arguments`, and an interpolated message is a BOXED
+   String - no `typeof === "string"` gate, `String()` unwraps both
+   shapes); and after an uncaught exception node HOLDS the debugged
+   process ("Waiting for the debugger to disconnect...") - the adapter
+   must close its CDP socket on that stderr line or `terminated` never
+   arrives.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

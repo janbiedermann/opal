@@ -43,7 +43,9 @@ File (Ruby Adapter)` runs the same artifact under the extension's built-in
 `opal` debug adapter: Ruby-positioned frames (the dispatch machinery hidden),
 Ruby values - locals through `#inspect`, Array/Hash/Struct trees expanding on
 click - a Ruby debug console (hover and watch included; a `%x{}` body's frame
-evaluates JavaScript), and a "Ruby raises" exception filter, with an
+evaluates JavaScript), a "Ruby raises" exception filter plus per-class
+exception breakpoints (a Ruby class name stops its raises and its
+subclasses', like `rescue`), with an
 `Opal: Ruby debugger on a directory build` launch snippet.
 
 **Projects** - `Opal: Gem Command`, `Opal: Bundle Command`,

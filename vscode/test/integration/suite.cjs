@@ -356,6 +356,59 @@ module.exports.run = async function run() {
     }
   });
 
+  // B5: the Ruby exception filters through the real UI. The "raised"
+  // filter stops the raise BEFORE it propagates (name from the raise site,
+  // the compiled Kernel#raise funnel), and continuing an UNCAUGHT raise
+  // must still end the session: node holds a debugged process after
+  // printing the uncaught trace ("Waiting for the debugger to
+  // disconnect..."), and closing the CDP socket is what releases it.
+  await test("the raised filter stops a Ruby raise in the editor (B5)", async () => {
+    const name = "ruby_adapter_raises";
+    const uri = write(`${name}.rb`, [
+      "i = 0",
+      "loop do",
+      "  i += 1",
+      "  raise KeyError, \"planned #{i}\" if i == 2",
+      "  sleep 0.2",
+      "  break if i >= 5",
+      "end",
+      "",
+    ].join("\n"));
+    await open(uri);
+    const events = [];
+    const seenMessages = new Set();
+    const tracker = vscode.debug.registerDebugAdapterTrackerFactory("opal", {
+      createDebugAdapterTracker: () => ({ onDidSendMessage: (m) => { if (m && !seenMessages.has(m)) { seenMessages.add(m); events.push(m); } } }),
+    });
+    const sessions = [];
+    const watchStart = vscode.debug.onDidStartDebugSession((s) => sessions.push(s));
+    const terminated = [];
+    const watchEnd = vscode.debug.onDidTerminateDebugSession((s) => terminated.push(s));
+    try {
+      await vscode.commands.executeCommand("opal.debugFileRuby");
+      const session = await waitFor("the opal session", () => sessions.find((s) => s.type === "opal") || null, 180000);
+      await waitFor("the entry stop", () =>
+        events.find((e) => e.event === "stopped" && e.body.reason === "entry") || false, 30000);
+      await session.customRequest("setExceptionBreakpoints", { filters: ["raised"] });
+      const mark = events.length;
+      session.customRequest("continue", {}).catch(() => {});
+      const stop = await waitFor("the exception stop", () =>
+        events.slice(mark).find((e) => e.event === "stopped" && e.body.reason === "exception") || false, 30000);
+      assert.equal(stop.body.description, "KeyError", `exception stop: ${JSON.stringify(stop.body)}`);
+      const info = await session.customRequest("exceptionInfo", { threadId: stop.body.threadId });
+      assert.equal(info.exceptionId, "KeyError", `exceptionInfo: ${JSON.stringify(info)}`);
+      assert.match(info.message || "", /planned 2/);
+      session.customRequest("continue", {}).catch(() => {});
+      await waitFor("the session to end after the uncaught raise", () => terminated.includes(session), 30000);
+    } finally {
+      tracker.dispose();
+      watchStart.dispose();
+      watchEnd.dispose();
+      const active = vscode.debug.activeDebugSession;
+      if (active) await vscode.debug.stopDebugging(active).catch(() => {});
+    }
+  });
+
   console.log(`[opal-e2e] ${passed.length} passed, ${failed.length} failed`);
   if (failed.length) {
     console.log(`[opal-e2e] failed: ${failed.join("; ")}`);

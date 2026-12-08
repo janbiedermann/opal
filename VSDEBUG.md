@@ -610,7 +610,7 @@ bridge in `builder.mjs` that the editor leg forced (§10 status).
 
 ## 11. Implementation plan — M-B: the `opal` DAP adapter
 
-Status: **M-B.0 + B1 + B2 + B3 + B4 COMPLETE** (Dec 8): the productized adapter lives in
+Status: **M-B.0 + B1 + B2 + B3 + B4 + B5 COMPLETE** (Dec 8): the productized adapter lives in
 `vscode/adapter/` (`framing`, `source_index`, `cdp`, `session`, `main`),
 bundled to `vendor/opal-dap.mjs` at vendor-assembly time
 (`npm run build-vscode` / `npm run build-vscode-adapter`), contributed as
@@ -739,16 +739,34 @@ so none of M-A is throwaway.
   code assigning new locals scopes them to that one evaluation;
   `return`/`next` from the console raise LocalJumpError (CRuby's own
   answer for a return with nothing to return from).
-* **B5 — exception filters (3-4 d, RISK — spike before scheduling):**
-  `setExceptionOptions` with Ruby class names; `exceptionInfo` resolves the
-  raised object's `$$class`. The hard part is Opal's `rescue` = every
-  compiled body under try/catch: V8's caught/uncaught granularity must be
-  narrowed by checking whether the throwing frame's function sits in an
-  active `Opal.rescue` (probe `Debugger.getStackTrace` + the paused-frame
-  scope for `Opal.exceptions` depth — feasibility unknown). This is the one
-  place where js-debug structurally cannot help, so it is B's headline
-  feature — but it is also the one stage that could partially fail; B0-B4
-  stand on their own without it.
+* **B5 — exception filters: DONE.** Shipped model (a revision of the
+  feasibility verdict below, forced by the first B5 leg): V8
+  pause-on-exceptions is unusable end-to-end. State "all" pauses once per
+  THROW, so one UNCAUGHT raise re-pauses at every async-unwind hop (the
+  loop/queue frames rethrow the same object), and after the last hop the
+  process never finishes exiting — `terminated` never arrives. State
+  "uncaught" stays dead (the queue boundary catches everything). The
+  filter is instead a plain CDP breakpoint on the artifact's compiled
+  `Kernel#raise` (`opal/<v>/corelib/kernel.js`,
+  `$def(self, '$raise', function`): every Ruby raise form — bare raise,
+  `raise Klass`, `raise Klass, msg`, and the runtime's own `$raise`
+  helper — funnels through that one body, rethrows never re-enter it, and
+  the uncaught death runs free. At the body-entry pause the adapter
+  evaluates `Opal.dbg.raiseInfo(arguments)` in the frame: CRuby's raise
+  normalization (bare raise repeats `$!`, a string argument →
+  RuntimeError, a class raises itself) plus the class's ancestor-NAME
+  chain, so `setExceptionOptions` names match like a rescue
+  (`StandardError` catches a `KeyError`); `breakMode:"never"` and the
+  always-denied `SystemExit` (the queue's exit hop) exclude. The
+  `raised` filter = stop on any non-denied raise. One more exit-path trap:
+  after an uncaught exception node holds the process
+  ("Waiting for the debugger to disconnect...") — the adapter watches the
+  child's stderr for that line and closes the CDP socket, which lets node
+  exit and `exited`/`terminated` land. Pins: three B5 sessions in
+  `vscode/test/adapter.test.mjs` (raised filter + exceptionInfo + the
+  SystemExit hop staying silent; rescue-shaped class match; the
+  never-break exclusion) and the editor flow "the raised filter stops a
+  Ruby raise in the editor".
 * **B6 — polish:** `stepOut`/`next` heuristics over hidden frames,
   `goto`-free, status-bar entry, `loadedSources`, documentation.
 
@@ -772,7 +790,10 @@ so none of M-A is throwaway.
     inspect round trip ~23 ms. With the filter OFF (the default) the cost
     is zero; ON, every throw pays a pause+resume.
   * Verdict: ship class-prefix filtering over `data.description`; keep the
-    allow-list default = no pauses.
+    allow-list default = no pauses. **REVISED by the B5 leg** — the
+    state-"all" channel re-pauses one uncaught raise per unwind hop and
+    wedges node's exit; what shipped is the compiled-`Kernel#raise`
+    breakpoint model (see the B5 bullet above).
 * Dual maintenance of source-map math vs js-debug — accepted: the map
   format is stable, the consumer is ~200 lines, and Ruby semantics force a
   separate adapter anyway.
