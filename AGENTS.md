@@ -947,10 +947,19 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
     all four legs — chrome mspec_ruby 253 names, firefox mspec_ruby 274,
     chrome mspec_opal 125, firefox mspec_opal 126; minitest_cruby -R chrome
     dies at load in `test/opal/unsupported_and_bugs.rb`'s browser branch on
-    both trees): `SUITE=opal` globs all of `spec/opal/**` and ignores the
+    both trees). They crept in unreported: until `5c15f169c` (2026-11-01,
+    "drill: keep async browser programs alive past page load") the browser
+    runners set no `OPAL_EXIT_CODE = "noexit"` sentinel, so the page shut
+    down at load with status 0 — EVERY non-zero exit was lost (even a suite
+    failing 6/6 exited 0), and async programs also died at their first
+    post-load timer/fetch. The suites only started failing at CI the day
+    the exit status came back; the failures themselves date from the
+    node-dependent additions that landed from 2026-10-18 on: `SUITE=opal`
+    globs all of `spec/opal/**` and ignores the
     `spec/selection/<platform>` exclusions, so the node-only gem/bundler
     specs (fs/process) and the zlib ones fail unfiltered in browsers, and
-    some mspec_ruby Zlib names sit outside the filter files. For a real A/B:
+    some mspec_ruby Zlib names (family selected into `common` by
+    `a9007b0bd`) sit outside the filter files. For a real A/B:
     the main checkout's `spec/{mspec,ruby}` are plain directories, *not*
     initialized submodules (`git submodule status` shows `-`) and their
     content drifts from the pins — run the legs from a `git worktree` with
