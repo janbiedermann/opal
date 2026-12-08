@@ -942,6 +942,25 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    multiply whenever filters activate new examples. Filter browser-infeasible
    names into `spec/filters/platform/<runner>/*.rb` (per runner) and re-run
    `npm run format-filters` — an unindented filter line is silently dropped.
+  - The browser legs are red on this branch already (established at seed 4242
+    between `432f07450` and the debug-arc tip: identical failure-name sets on
+    all four legs — chrome mspec_ruby 253 names, firefox mspec_ruby 274,
+    chrome mspec_opal 125, firefox mspec_opal 126; minitest_cruby -R chrome
+    dies at load in `test/opal/unsupported_and_bugs.rb`'s browser branch on
+    both trees): `SUITE=opal` globs all of `spec/opal/**` and ignores the
+    `spec/selection/<platform>` exclusions, so the node-only gem/bundler
+    specs (fs/process) and the zlib ones fail unfiltered in browsers, and
+    some mspec_ruby Zlib names sit outside the filter files. For a real A/B:
+    the main checkout's `spec/{mspec,ruby}` are plain directories, *not*
+    initialized submodules (`git submodule status` shows `-`) and their
+    content drifts from the pins — run the legs from a `git worktree` with
+    `git submodule update --init spec/mspec spec/ruby`, a `node_modules`
+    symlink, and `npm run build-parser` first (parser.mjs/convert.mjs/
+    field_order.mjs are gitignored build outputs); pin `RANDOM_SEED` or the
+    shuffle manufactures 2-3 contamination names. And a PATTERN isolation
+    leg dies in browsers on any spec using `__dir__` (platform `realpath`
+    is NotImplementedError), so order-dependent browser names cannot be
+    isolated that way — diff the full-run sets at one seed instead.
 - When porting Ruby bodies to `%x{}` JS: a raw `catch` that swallows an exception must call
   `$pop_exception(e)` (helper `pop_exception`) or `$!` leaks and later `raise`s get a wrong
   `cause`; JS regexes have no `\A`/`\Z` (use `^`/`$`); Opal `nil` is truthy in JS, so test
