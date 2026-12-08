@@ -5,14 +5,18 @@
 //                  position -> back), on a real artifact;
 //   bundle       - js_linker + terser produce a relocatable file;
 //   session e2e  - the DAP<->CDP spine over the built bundle: entry stop,
-//                  Ruby-line and x-string-mirror breakpoints, mapped
-//                  frames, scopes/variables pass-through, terminate.
+//                  Ruby-line and x-string-mirror breakpoints, the
+//                  Ruby-ified call stack (B2), Ruby values through the
+//                  debuggee's own #inspect with lazy expansion (B3) next to
+//                  the JavaScript view of the x-string body, terminate, and
+//                  the debuggee dying with the client.
 // The fixture artifact is a dir build of an ABSOLUTE entry path - exactly
 // what M-A's Debug File produces and what the map bridge pins.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,9 +37,9 @@ def greet(name)
   }
 end
 
-i = 0
+i = 0; data = { "a" => [1, 2, 3] } # (one line: the line-number pins below)
 loop do
-  puts greet("hi").length
+  puts data["a"].length, greet("hi").length
   i += 1
   break if i >= 3
   sleep 0.2
@@ -169,7 +173,13 @@ describe("the debug session end to end", () => {
       request("setBreakpoints", { source: { path: app }, breakpoints: [{ line: 13 }] });
       const rb = await wait("setBreakpoints rb", () => responses.get(seq));
       assert.equal(rb.body.breakpoints[0].verified, true, `ruby bp: ${rb.message || ""}`);
-      request("setBreakpoints", { source: { path: mirror }, breakpoints: [{ line: 4 }] });
+      // Ruby breakpoint (editor path) and mirror breakpoint. The mirror
+      // breakpoint lands on the body's `return` line (the mirror file is
+      // the body verbatim in a 2-line function shell), so the body's own
+      // JavaScript local `doubled` is already assigned at that stop.
+      const mirrorLine = readFileSync(mirror, "utf8").split("\n").findIndex((l) => l.includes("return doubled")) + 1;
+      assert.ok(mirrorLine > 1, "the mirror body line");
+      request("setBreakpoints", { source: { path: mirror }, breakpoints: [{ line: mirrorLine }] });
       const mb = await wait("setBreakpoints mirror", () => responses.get(seq));
       assert.equal(mb.body.breakpoints[0].verified, true, `mirror bp: ${mb.message || ""}`);
 
@@ -193,11 +203,29 @@ describe("the debug session end to end", () => {
 
       request("scopes", { frameId: top.id });
       const sc = await wait("scopes", () => responses.get(seq));
-      assert.ok(sc.body.scopes.length > 0, "no scopes");
-      const ref = sc.body.scopes.find((s) => s.variablesReference > 0);
-      request("variables", { variablesReference: ref.variablesReference });
+
+      // B3 (VSDEBUG.md §11): a Ruby frame answers ONE "Ruby locals" scope
+      // (the compiler's file bindings - $send, nil, Opal - are filtered
+      // out), every value renders through the debuggee's own #inspect, and
+      // a container expands lazily by path: clicking the Hash asks for its
+      // pairs, clicking a pair asks for that Array's elements.
+      assert.deepEqual(sc.body.scopes.map((s) => s.name), ["Ruby locals"]);
+      request("variables", { variablesReference: sc.body.scopes[0].variablesReference });
       const vars = await wait("variables", () => responses.get(seq));
-      assert.ok(vars.body.variables.length > 0, "no variables");
+      const byName = new Map(vars.body.variables.map((v) => [v.name, v]));
+      assert.ok(!byName.has("$send") && !byName.has("nil") && !byName.has("Opal"),
+        `compiler bindings leaked: ${[...byName.keys()]}`);
+      assert.equal(byName.get("i").value, "0", "Integer#inspect");
+      assert.equal(byName.get("data").value, '{"a" => [1, 2, 3]}', "Hash#inspect");
+      assert.ok(byName.get("data").variablesReference > 0, "a Hash must expand");
+      const expand = async (vref) => {
+        request("variables", { variablesReference: vref });
+        return (await wait(`variables ${vref}`, () => responses.get(seq))).body.variables;
+      };
+      const pairs = await expand(byName.get("data").variablesReference);
+      assert.deepEqual(pairs.map((v) => [v.name, v.value]), [['"a"', "[1, 2, 3]"]], "pairs keyed by the key's own inspect");
+      const items = await expand(pairs[0].variablesReference);
+      assert.deepEqual(items.map((v) => [v.name, v.value]), [["0", "1"], ["1", "2"], ["2", "3"]]);
 
       // B2 (VSDEBUG.md §11): the Ruby-ified call stack at this stop - the
       // raw CDP stack is ~20 frames (probe: 30 inside corelib each); the
@@ -212,9 +240,77 @@ describe("the debug session end to end", () => {
       assert.ok(st2.body.stackFrames.length <= 6, `too many frames: ${JSON.stringify(names)}`);
       assert.ok(!names.some((n) => /send|yield|\$\$\d|Module|Opal\./.test(n)), `machinery leaked: ${JSON.stringify(names)}`);
 
+      // B3's other half: the x-string body keeps the JAVASCRIPT view. The
+      // mirror breakpoint (set above, line 4 = the body's `return doubled`)
+      // stops inside the body; its frame is not a Ruby one, so the scopes
+      // are the raw CDP JavaScript scopes and JS locals read as JS.
+      mark = events.length;
+      request("continue", { threadId: 1 });
+      const stop2 = await wait("stop in the x-string body", stoppedAfter(mark));
+      assert.equal(stop2.body.reason, "breakpoint");
+      request("stackTrace", { threadId: 1, startFrame: 0, levels: 4 });
+      const st3 = await wait("stackTrace 3", () => responses.get(seq));
+      const jsTop = st3.body.stackFrames[0];
+      assert.match(jsTop.source.path, /app\.rb\.x\d+\.js$/, `mirror frame: ${jsTop.source.path}`);
+      request("scopes", { frameId: jsTop.id });
+      const jsSc = await wait("js scopes", () => responses.get(seq));
+      assert.ok(jsSc.body.scopes.length > 0 && !jsSc.body.scopes.some((s) => s.name === "Ruby locals"),
+        `mirror frame scopes: ${jsSc.body.scopes.map((s) => s.name)}`);
+      const jsVars = await expand(jsSc.body.scopes.find((s) => s.variablesReference).variablesReference);
+      assert.equal(jsVars.find((v) => v.name === "doubled").value, "hello hihello hi", "JS locals of the %x{} body");
+
       mark = events.length;
       request("terminate", {});
       await wait("terminated", () => events.slice(mark).find((e) => e.event === "terminated"));
+    } finally {
+      child.kill();
+    }
+  });
+
+  test("the debuggee dies when the client vanishes (no orphan on the inspect port)", async () => {
+    const child = spawn(process.execPath, [ADAPTER], { stdio: ["pipe", "pipe", "pipe"] });
+    const events = [];
+    const responses = new Map();
+    child.stdout.on("data", makeReader((m) => {
+      if (m.type === "event") events.push(m);
+      else responses.set(m.request_seq, m);
+    }));
+    let seq = 0;
+    const request = (command, args = {}) => {
+      seq += 1;
+      encodeMessage({ seq, type: "request", command, arguments: args }, (s) => child.stdin.write(s));
+      return seq;
+    };
+    const wait = (label, find, ms = 15000) => new Promise((res, rej) => {
+      const started = Date.now();
+      const iv = setInterval(() => {
+        const hit = find();
+        if (hit) { clearInterval(iv); res(hit); return; }
+        if (Date.now() - started > ms) { clearInterval(iv); rej(new Error(`timeout: ${label}`)); }
+      }, 20);
+    });
+    const portFree = () => new Promise((res) => {
+      const so = net.connect(9412, "127.0.0.1");
+      so.on("connect", () => { so.destroy(); res(false); });
+      so.on("error", () => res(true));
+    });
+    try {
+      request("initialize", { adapterID: "opal" });
+      await wait("initialize", () => responses.get(seq));
+      request("launch", { program: OUT, stopOnEntry: true, debugPort: 9412 });
+      await wait("launch", () => responses.get(seq));
+      request("setExceptionBreakpoints", { filters: [] });
+      await wait("setExceptionBreakpoints", () => responses.get(seq));
+      request("configurationDone", {});
+      await wait("configurationDone", () => responses.get(seq));
+      await wait("entry stop", () => events.find((e) => e.event === "stopped"));
+      assert.equal(await portFree(), false, "the debuggee should hold its port while attached");
+
+      // The client disappears without a terminate/disconnect (VS Code killed
+      // the adapter, a test aborted): the adapter must take the --inspect-brk
+      // child with it, or it sits at its breakpoint squatting the port.
+      child.stdin.end();
+      await wait("the inspect port to be released", () => portFree(), 15000);
     } finally {
       child.kill();
     }

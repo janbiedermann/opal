@@ -21,4 +21,10 @@ const session = new OpalSession({ event, respond, exit: (code) => process.exit(c
 // swallow it, the process exits on its own schedule.
 process.stdout.on("error", () => {});
 process.stdin.on("data", makeReader((msg) => { if (msg.type === "request") session.handle(msg); }));
-process.stdin.on("end", () => process.exit(0));
+// The client is gone (VS Code killed the adapter, or a test aborted): the
+// --inspect-brk debuggee must die with it, or it sits stopped at its
+// breakpoint forever and squats the inspect port for the next session.
+const hangUp = () => { session.close(); process.exit(0); };
+process.stdin.on("end", hangUp);
+process.on("SIGTERM", hangUp);
+process.on("SIGHUP", hangUp);

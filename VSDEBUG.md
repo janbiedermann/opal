@@ -610,7 +610,7 @@ bridge in `builder.mjs` that the editor leg forced (§10 status).
 
 ## 11. Implementation plan — M-B: the `opal` DAP adapter
 
-Status: **M-B.0 + B1 + B2 COMPLETE** (Dec 7): the productized adapter lives in
+Status: **M-B.0 + B1 + B2 + B3 COMPLETE** (Dec 8): the productized adapter lives in
 `vscode/adapter/` (`framing`, `source_index`, `cdp`, `session`, `main`),
 bundled to `vendor/opal-dap.mjs` at vendor-assembly time
 (`npm run build-vscode` / `npm run build-vscode-adapter`), contributed as
@@ -692,14 +692,29 @@ so none of M-A is throwaway.
   read back by scanning the mapped Ruby line up for its enclosing `def`.
   Pinned in the session e2e (top frame "block in <main>", a `#loop`
   frame, <=6 frames, no machinery names) and in the editor leg.
-* **B3 — Ruby values (3-5 d):** `variables` via
-  `Debugger.evaluateOnCallFrame` running an Opal-aware serializer: `#inspect`
-  with depth/size caps for leaves, lazily expanded Hash/Array trees keyed by
-  object ids (the adapter keeps a handle table; expansion re-evaluates
-  against the live object). Reuse the corelib renderer (already the
-  `#inspect` model) by *evaluating Ruby code in the debuggee* — never
-  re-implement rendering in the adapter. Acceptance: `{a: [1,2]}`, boxed
-  Strings, `pp`-style nesting render as Ruby text.
+* **B3 — Ruby values — DONE:** `variables` runs an Opal-aware serializer
+  *inside the debuggee* (`vscode/adapter/debug_helpers.mjs`, injected once
+  through CDP as `Opal.dbg`): leaves render through Ruby's own `#inspect`
+  (capped at 400 chars), and containers answer lazy entry lists
+  (`name`/`repr`/`expandable`) that the adapter expands by path - a 10k
+  Array costs one bounded call until it is clicked. Hash pairs go through
+  `#to_a` (corelib keeps object keys in a side `$$keys` map, so JS
+  iteration would show what the Ruby Hash does not); Struct members come
+  from the class's `$$struct_members` (corelib has no `$$is_struct`
+  instance flag); plain-object expansion reads ivars as *plain* JS
+  properties and names them `@ivar`. A Ruby frame answers ONE "Ruby
+  locals" scope (local + closure scope properties, minus the compiler's
+  bindings: `$`-prefixed temps, `Opal`, `nil`); a JavaScript frame (the
+  x-string mirror, unmapped JS) keeps the raw CDP pass-through - the M-A
+  model of a `%x{}` body debugged as JavaScript. Two V8 facts pinned by
+  probes (`tmp/dbg/b3_*.mjs`): a compiled app frame CANNOT see the bare
+  `Opal` (it is the `Opal.queue` callback's parameter, out of the block's
+  closure context) so every injected expression goes through
+  `globalThis.Opal`; and a top-level local is invisible in a block frame
+  unless the block READS it (V8 context slots) - the same limit js-debug
+  has. Acceptance met: `{ "a" => [1, 2, 3] }` renders as Ruby text,
+  expands pair by pair, while the mirror frame still shows `doubled`
+  as a JavaScript string.
 * **B4 — Ruby REPL / hover / watch (3-5 d):** `evaluate(context:"repl")` =
   compile with the vendored Compiler (`{ eval: true, scope_variables:
   <frame locals read over CDP> }`, the same bridge `exe/ruby` uses) then

@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CdpSession, inspectUrlFrom } from "./cdp.mjs";
+import { DEBUG_HELPERS_SRC } from "./debug_helpers.mjs";
 import { SourceIndex } from "./source_index.mjs";
 
 const ENTRY_FALLBACK_MS = 2000; // synthesize the entry stop if "Break on start" never shows
@@ -106,8 +107,9 @@ export class OpalSession {
     this.stopOnEntry = true;
     this.sourceIndex = null;
     this.cdpBpsBySource = new Map(); // source path -> CDP breakpointIds
-    this.scopeRefs = new Map(); // DAP variablesReference -> CDP objectId
+    this.scopeRefs = new Map(); // DAP variablesReference -> a js/locals/path handle
     this.scopeRefSeq = 0;
+    this.helpersOk = false; // Opal.dbg injected (needs the Opal global, so lazily)
     this.skipRe = [];
     this.exceptionAllow = null; // null: no exception pausing; Set: class names to stop on
     this.exceptionInfo = null; // the paused exception's {className, description}
@@ -298,13 +300,29 @@ export class OpalSession {
         const frame = this.frames[(request.arguments.frameId || 1) - 1];
         const scopes = [];
         if (frame && this.paused) {
-          for (const sc of this.paused.callFrames[frame.index].scopeChain) {
-            if (sc.type !== "local" && sc.type !== "closure") continue;
-            const objectId = sc.object.objectId || null;
-            if (!objectId) { scopes.push({ name: sc.name || sc.type, variablesReference: 0 }); continue; }
-            this.scopeRefSeq += 1;
-            this.scopeRefs.set(this.scopeRefSeq, objectId);
-            scopes.push({ name: sc.name || sc.type, variablesReference: this.scopeRefSeq });
+          // B3: a Ruby frame gets ONE "Ruby locals" scope - the values are
+          // rendered by the debuggee itself through #inspect, and
+          // containers expand lazily by path. A JavaScript frame (x-string
+          // mirror, or unmapped JS) keeps the raw CDP pass-through: that is
+          // exactly the M-A model, where a %x{} body is debugged AS
+          // JavaScript.
+          if (frame.ruby) {
+            const names = await this.localNamesFor(frame);
+            if (names && names.length) {
+              this.scopeRefSeq += 1;
+              this.scopeRefs.set(this.scopeRefSeq, { kind: "locals", frame: frame.index, names });
+              scopes.push({ name: "Ruby locals", variablesReference: this.scopeRefSeq, expensive: false });
+            }
+          }
+          if (!frame.ruby) {
+            for (const sc of this.paused.callFrames[frame.index].scopeChain) {
+              if (sc.type !== "local" && sc.type !== "closure") continue;
+              const objectId = sc.object.objectId || null;
+              if (!objectId) { scopes.push({ name: sc.name || sc.type, variablesReference: 0 }); continue; }
+              this.scopeRefSeq += 1;
+              this.scopeRefs.set(this.scopeRefSeq, { kind: "js", objectId });
+              scopes.push({ name: sc.name || sc.type, variablesReference: this.scopeRefSeq });
+            }
           }
         }
         this.response(request, { scopes });
@@ -312,11 +330,21 @@ export class OpalSession {
       }
 
       case "variables": {
-        const objectId = this.scopeRefs.get(request.arguments.variablesReference);
+        const handle = this.scopeRefs.get(request.arguments.variablesReference);
         let variables = [];
-        if (objectId) {
-          const r = await this.cdpCall("Runtime.getProperties", { objectId, ownProperties: true });
-          variables = ((r.result && r.result.result) || []).map((p) => this.variableFor(p));
+        if (handle && handle.kind === "js") {
+          const r = await this.cdpCall("Runtime.getProperties", { objectId: handle.objectId, ownProperties: true });
+          variables = (((r.result && r.result.result) || []).map((p) => this.variableFor(p)));
+        } else if (handle && handle.kind === "locals") {
+          const rendered = await this.dbgEval(handle.frame,
+            `globalThis.Opal.dbg.render({${handle.names.map((n) => `${n}: ${n}`).join(", ")}})`);
+          variables = this.rubyVars(rendered, handle);
+        } else if (handle && handle.kind === "path") {
+          const box = await this.dbgEval(handle.frame,
+            `globalThis.Opal.dbg.entries(globalThis.Opal.dbg.at(${handle.root}, ${JSON.stringify(handle.path)}))`);
+          variables = this.rubyVars(box && box.entries, handle);
+          if (box && box.total > (box.entries || []).length)
+            variables.push({ name: "\u2026", value: `${box.total - box.entries.length} more`, variablesReference: 0 });
         }
         this.response(request, { variables });
         break;
@@ -440,6 +468,9 @@ export class OpalSession {
       name: labels[i],
       line: k.line,
       column: k.frame.location.columnNumber + 1,
+      // B3: Ruby frames (mapped, not a mirror) get the #inspect value view;
+      // mirror and unmapped JavaScript frames keep the raw JS pass-through.
+      ruby: !!(k.orig && !/\.rb\.x\d+\.js$/.test(k.path)),
       source: { path: k.path, presentationHint: this.isSkipped(k.path) ? "subtle" : "normal" },
       presentationHint: this.isSkipped(k.path) ? "deemphasize" : "normal",
     }));
@@ -463,13 +494,93 @@ export class OpalSession {
     } catch { return null; }
   }
 
+  // B3 helpers (VSDEBUG.md §11): the Ruby value view.
+
+  // The Ruby-visible local names of a frame: the CDP local + closure scope
+  // properties, minus the compiler's bindings (the generated var line binds
+  // $send/$dstr/..., nil and Opal; probe tmp/dbg/b3_scopes.mjs). Blocks
+  // read the enclosing def's locals through the closure scopes, so all of
+  // those merge into one Ruby view (dedup keeps the innermost name).
+  async localNamesFor(frame) {
+    const cf = this.paused && this.paused.callFrames[frame.index];
+    if (!cf) return null;
+    const names = [];
+    for (const sc of cf.scopeChain) {
+      if (sc.type !== "local" && sc.type !== "closure" || !sc.object.objectId) continue;
+      try {
+        const r = await this.cdpCall("Runtime.getProperties", { objectId: sc.object.objectId, ownProperties: true });
+        for (const p of (r.result && r.result.result) || []) {
+          const n = p.name;
+          if (/^\$/.test(n) || n === "Opal" || n === "nil" || n === "arguments" || names.includes(n)) continue;
+          names.push(n);
+        }
+      } catch { /* a scope that answers nothing simply contributes nothing */ }
+    }
+    return names;
+  }
+
+  // One value-returning evaluate in the frame, through Opal.dbg (the
+  // serializer injected lazily - it needs the Opal global, which does not
+  // exist yet at the entry pause). null on any failure.
+  async dbgEval(cdpFrameIndex, expression) {
+    const frame = this.paused && this.paused.callFrames[cdpFrameIndex];
+    if (!frame) return null;
+    try {
+      if (!this.helpersOk) {
+        // The probe pin: a compiled app frame cannot see the bare `Opal`
+        // (it is the Opal.queue callback's PARAMETER, and V8 keeps that
+        // slot out of the block's closure context) - every injected
+        // expression must reach the runtime through `globalThis.Opal`.
+        const inj = await this.cdpCall("Runtime.evaluate", {
+          expression: `${DEBUG_HELPERS_SRC}\n;(typeof globalThis.Opal === "object" && !!globalThis.Opal.dbg)`,
+          returnByValue: true,
+        });
+        this.helpersOk = !!(inj.result && !inj.result.exceptionDetails && inj.result.result && inj.result.result.value);
+        if (!this.helpersOk) return null;
+      }
+      const r = await this.cdpCall("Debugger.evaluateOnCallFrame", { callFrameId: frame.callFrameId, expression, returnByValue: true });
+      const res = r.result;
+      if (!res || res.exceptionDetails || (res.result && res.result.subtype === "error")) return null;
+      return res.result ? res.result.value : null;
+    } catch { return null; }
+  }
+
+  // {name, key, repr, exp} rows -> DAP variables; expandable rows get a
+  // handle that re-resolves the value by path when clicked.
+  rubyVars(rows, handle) {
+    const out = [];
+    for (const it of rows || []) {
+      let ref = 0;
+      if (it.exp) {
+        this.scopeRefSeq += 1;
+        // A top-level local is its own root (path []); a nested entry
+        // extends its parent's path.
+        const root = handle.kind === "locals" ? it.key : handle.root;
+        const path = handle.kind === "locals" ? [] : handle.path.concat([it.key]);
+        this.scopeRefs.set(this.scopeRefSeq, { kind: "path", frame: handle.frame, root, path });
+        ref = this.scopeRefSeq;
+      }
+      out.push({ name: String(it.name), value: String(it.repr), variablesReference: ref });
+    }
+    return out;
+  }
+
+  // The client is gone (main.mjs calls this on stdin end / SIGTERM): the
+  // debuggee must not outlive the adapter.
+  close() {
+    if (this.child) { try { this.child.kill(); } catch { /* already gone */ } }
+    if (this.cdp && this.cdp.ws) { try { this.cdp.ws.close(); } catch { /* already gone */ } }
+  }
+
   isSkipped(path) {
     return !!path && this.skipRe.some((re) => re.test(path));
   }
 
   variableFor(p) {
     const v = p.value ?? p;
-    const ref = v && v.objectId ? (() => { this.scopeRefSeq += 1; this.scopeRefs.set(this.scopeRefSeq, v.objectId); return this.scopeRefSeq; })() : 0;
+    const ref = v && v.objectId
+      ? (() => { this.scopeRefSeq += 1; this.scopeRefs.set(this.scopeRefSeq, { kind: "js", objectId: v.objectId }); return this.scopeRefSeq; })()
+      : 0;
     const value = v
       ? (v.value !== undefined ? String(v.value) : (v.description ?? v.unserializableValue ?? String(v.type)))
       : "";
@@ -481,6 +592,7 @@ export class OpalSession {
     if (msg.method !== "Debugger.paused") return;
     const params = msg.params;
     this.paused = params;
+    this.scopeRefs.clear(); // every handle belongs to the previous stop
     this.exceptionInfo = null;
     if (!this.configured) return; // before configurationDone nothing stops on its own
     if (params.reason === "exception" && this.exceptionAllow) {

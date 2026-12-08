@@ -266,8 +266,9 @@ module.exports.run = async function run() {
       "  }",
       "end",
       "",
+      "counts = { 'hi' => [1, 2] }",
       "loop do",
-      "  puts greet('hi').length",
+      "  puts greet('hi').length, counts['hi'].length",
       "  sleep 0.2",
       "end",
       "",
@@ -294,7 +295,7 @@ module.exports.run = async function run() {
       // A gutter breakpoint on the Ruby loop line: VS Code sends it as a
       // setBreakpoints for the EDITOR path, the adapter maps it through the
       // artifact's own .map, and the stop's top frame names the editor file.
-      const rbBp = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(11, 2)));
+      const rbBp = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(12, 2)));
       await vscode.debug.addBreakpoints([rbBp]);
       await new Promise((resolve) => setTimeout(resolve, 1500));
       session.customRequest("continue", {}).catch(() => {});
@@ -302,13 +303,22 @@ module.exports.run = async function run() {
         events.find((e) => e.event === "stopped" && e.body.reason === "breakpoint") || false, 25000);
       const rbFrame = (await session.customRequest("stackTrace", { threadId: rbStop.body.threadId, startFrame: 0, levels: 1 })).stackFrames[0];
       assert.equal(rbFrame.source && rbFrame.source.path, uri.fsPath, "the Ruby frame names the editor file");
-      assert.equal(rbFrame.line, 12, "the frame stops on the loop line");
+      assert.equal(rbFrame.line, 13, "the frame stops on the loop line");
       // B2: the stack is Ruby-ified - this stop sits in the top-level loop
       // block, and the frame says so (the raw CDP stack is ~20 frames of
       // $send/yield machinery; those are hidden).
       assert.equal(rbFrame.name, "block in <main>", `frame label: ${rbFrame.name}`);
+
+      // B3: the values are Ruby. One "Ruby locals" scope (the compiler's
+      // bindings are filtered), #inspect rendering, and a container that
+      // expands on click.
       const scopes = await session.customRequest("scopes", { frameId: rbFrame.id });
-      assert.ok(scopes.scopes.length > 0, "the adapter serves scopes");
+      assert.deepEqual(scopes.scopes.map((s) => s.name), ["Ruby locals"], "the adapter serves scopes");
+      const vars = await session.customRequest("variables", { variablesReference: scopes.scopes[0].variablesReference });
+      const counts = vars.variables.find((v) => v.name === "counts");
+      assert.equal(counts.value, '{"hi" => [1, 2]}', "Hash#inspect in the editor UI");
+      const pairs = await session.customRequest("variables", { variablesReference: counts.variablesReference });
+      assert.deepEqual(pairs.variables.map((v) => [v.name, v.value]), [['"hi"', "[1, 2]"]]);
 
       // The x-string mirror through the adapter: a gutter breakpoint beside
       // the copied sources stops inside the body as JavaScript, on the

@@ -40,8 +40,10 @@ sources you edit, and the JavaScript inside `%x{}` x-strings breaks and steps
 at its own lines in the same session (x-string mirror sources). `opal.debug.*`
 settings plus an `Opal: Debug directory build` launch snippet. `Opal: Debug
 File (Ruby Adapter)` runs the same artifact under the extension's built-in
-`opal` debug adapter: Ruby-positioned frames and a "Ruby raises" exception
-filter, with an `Opal: Ruby debugger on a directory build` launch snippet.
+`opal` debug adapter: Ruby-positioned frames (the dispatch machinery hidden),
+Ruby values - locals through `#inspect`, Array/Hash/Struct trees expanding on
+click - and a "Ruby raises" exception filter, with an `Opal: Ruby debugger on
+a directory build` launch snippet.
 
 **Projects** - `Opal: Gem Command`, `Opal: Bundle Command`,
 `Opal: Open IRB Console`, `Opal: Serve` (+ `Opal: Open Preview`),

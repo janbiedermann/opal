@@ -233,7 +233,21 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    are anonymous - recover the name by scanning the mapped Ruby line up
    for its `def`); and a block's DAP label follows the LEXICAL ancestor
    in the same source ("block in <main>" for the program's `loop` block,
-   never "block in Kernel#loop").
+   never "block in Kernel#loop"). B3 (Ruby values) learned: inside a
+   compiled app frame the bare `Opal` identifier is the `Opal.queue`
+   callback's PARAMETER and is out of the block's closure context -
+   `typeof Opal` answers `"undefined"` and a use throws ReferenceError -
+   so every injected evaluate must reach the runtime as `globalThis.Opal`
+   (that is also why `Opal.dbg` is injected lazily: at the entry pause
+   there is no Opal yet); V8 keeps a context slot only for a local a
+   closure READS, so an uncaptured top-level local is invisible in a block
+   frame (js-debug has the same limit - pin fixtures with a local the
+   block actually uses); corelib Structs carry no `$$is_struct` instance
+   flag (the class holds `$$struct_members`), Hash iteration must go
+   through `#to_a` (the side `$$keys` map), and ivars read as plain JS
+   properties; and the adapter must kill its `--inspect-brk` child on
+   stdin end/SIGTERM or an aborted session leaves a debuggee squatting
+   the inspect port for the next run.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

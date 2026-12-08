@@ -80,9 +80,12 @@ configuration.
 
 `Opal: Debug File (Ruby Adapter)` builds the same artifact but runs it under
 the extension's own `opal` debug adapter instead of js-debug: call-stack
-frames come positioned in your Ruby, and the debugger's exception
-breakpoints gain a "Ruby raises" filter (all raises, before `rescue`), with
-per-class options. The **Opal: Create launch.json** snippets carry an
+frames come positioned in your Ruby (the Opal dispatch machinery is hidden),
+variables show Ruby values - locals rendered by `#inspect`, with Array,
+Hash and Struct trees expanding as you click them - while a `%x{}` body
+still reads as JavaScript, and the debugger's exception breakpoints gain a
+"Ruby raises" filter (all raises, before `rescue`), with per-class options.
+The **Opal: Create launch.json** snippets carry an
 `Opal: Ruby debugger on a directory build` entry for a hand-written
 `"type": "opal"` configuration.
 
