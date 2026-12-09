@@ -224,15 +224,35 @@ dependency — but it is not part of the recommended scope.
   probe model: blank lines are IGNORED_NEWLINE **tokens**, not multi-newline
   gaps, so the blank-run rule is a token-run rewrite — the corpus token
   invariant must compress/apply the same run policy when comparing.
-* **F2 — indent policy** (~2-3 days): AST-driven nesting (the Document's
-  parse is already in hand; `Document#locateNode`-style helpers exist),
-  with the modifier forms (`x if y`, `end if`), case/when, `do` vs `{`,
-  and `=>` one-line patterns treated as first-class; the on-type
-  auto-indent reuses the same indent answer. RuboCop-ish defaults (2-space
-  indent) so the repo's own `.rubocop.yml` style is representable — but
-  RuboCop stays the contributor-flow authority; no promise to match it.
-  Port reference: RuboCop's `Layout/IndentationWidth`, `Layout/EndAlignment`,
-  `Layout/LineEndStringConcatationIndentation` semantics.
+* **F2 — indent policy: DONE** (`computeIndents` in `features/formatter.mjs`).
+  One pre-order AST walk asserts the statement-start lines and the closing/
+  clause keywords (if/elsif/else, unless, while/until/for, case/when,
+  case-match/in, def/class/module/sclass/begin, do- and brace-blocks,
+  lambdas, rescue/else/ensure chains) at 2 spaces per level; top-level
+  statements anchor at column 0. Only asserted lines are rewritten —
+  continuation lines, heredoc bodies, x-string/regexp/percent interiors and
+  `__END__` stay verbatim, first-assertion-wins. Whole-line comments adopt
+  the next asserted line's indent (nothing unasserted between; `=begin`
+  blocks verbatim). Constructs anchored on continuation lines anchor on a
+  computed continuation indent (enclosing bracket / unfinished-operator
+  line + 2), which keeps `foo(bar,\nbaz) do` chains idempotent — the
+  aligned-RHS style of `x = if ... elsif` tails reflows to statement-aligned
+  clauses (a deliberate style choice, not RuboCop-exact: 124 of the repo's
+  own 619 Ruby files take indent edits this way and the corpus gate pins
+  that it stays token-identical + idempotent). Trap list: `unless` is its
+  own prism type (`UnlessNode`, `unless_keyword_loc`) — missing it silently
+  dropped the whole subtree's assertions; zero-length line-head gaps need
+  insertion ops (guard the same-line collapse against `gap === ""` or
+  `x=1` gains spaces); blank-line (IGNORED_NEWLINE) tokens must be excluded
+  from per-line token maps or comment alignment and continuation scans
+  abort on blank lines; prism's delimiter token names are BRACE_LEFT/
+  BRACE_RIGHT/BRACKET_LEFT_ARRAY/LAMBDA_BEGIN/EMBEXPR_BEGIN, and interpolation
+  must be skipped for bracket stacking (x-string bodies are one
+  STRING_CONTENT token — their JS braces are invisible anyway).
+  Deviation from plan: the on-type auto-indent does NOT reuse the indent
+  map yet — it fires on mid-typing buffers that usually do not parse, so
+  its previous-line heuristic stays; revisit if an AST-free answer is ever
+  needed there.
 * **F3 — seam + settings + docs** (~1 day): `opal.server.formatter` gains
   the `builtin` value (default stays ""/none so nothing changes under
   existing users; the extension may default NEW workspaces to builtin —

@@ -29,8 +29,51 @@ describe("whitespace edits, tokens untouched", () => {
     assert.equal(fmt("x = 1    # comment   text\n"), "x = 1 # comment   text\n");
   });
 
-  test("line-leading indent is F2's territory: kept verbatim", () => {
-    assert.equal(fmt("def m\n      x\n    end\n"), "def m\n      x\n    end\n");
+  test("F2: bodies, clause keywords and closers take a 2-space policy", () => {
+    assert.equal(fmt("class A\ndef m\nx\nend\nend\n"),
+      "class A\n  def m\n    x\n  end\nend\n");
+    assert.equal(fmt("  x = 1\n    y = 2\n"), "x = 1\ny = 2\n");
+    assert.equal(fmt("if a\nb\nelsif c\nd\nelse\ne\nend\n"),
+      "if a\n  b\nelsif c\n  d\nelse\n  e\nend\n");
+    assert.equal(fmt("def m\nx\nrescue E\ny\nensure\nz\nend\n"),
+      "def m\n  x\nrescue E\n  y\nensure\n  z\nend\n");
+    assert.equal(fmt("case c\nwhen 1\nd\nelse\ne\nend\n"),
+      "case c\nwhen 1\n  d\nelse\n  e\nend\n");
+    assert.equal(fmt("case c\nin Integer => e\nf\nend\n"),
+      "case c\nin Integer => e\n  f\nend\n");
+    assert.equal(fmt("begin\nb\nrescue\nr\nend\n"), "begin\n  b\nrescue\n  r\nend\n");
+  });
+
+  test("F2: do-blocks and braces indent the body and close under the opener line", () => {
+    assert.equal(fmt("list.each do |v|\nv\nend\n"), "list.each do |v|\n  v\nend\n");
+    assert.equal(fmt("list.map {\nv\n}\n"), "list.map {\n  v\n}\n");
+  });
+
+  test("F2: modifier forms gain nothing (they hold no body lines)", () => {
+    assert.equal(fmt("x = 1 if y\nputs 2 unless z\nrun while n\n"),
+      "x = 1 if y\nputs 2 unless z\nrun while n\n");
+    assert.equal(fmt("def endless = 42\n"), "def endless = 42\n");
+  });
+
+  test("F2: unasserted lines - continuations, literals, heredoc bodies - stay verbatim", () => {
+    // the `b)` continuation keeps its column; the def line anchors at 0 and
+    // the body takes the +2 policy
+    assert.equal(fmt("def m(a,\n     b)\nx\nend\n"), "def m(a,\n     b)\n  x\nend\n");
+    assert.equal(fmt("x = [\n1,\n]\n"), "x = [\n1,\n]\n");
+    assert.equal(fmt("a = <<~H\n   body   \nH\n"), "a = <<~H\n   body   \nH\n");
+    assert.equal(fmt("x = 1 +\n2\n"), "x = 1 +\n2\n");
+  });
+
+  test("F2: a construct anchored on a continuation line derives from the open bracket", () => {
+    // the `do` sits on a continuation line at column 0; its body/closer
+    // anchor on the `foo(` line's indent + 2, not on the drifted column
+    assert.equal(fmt("foo(bar,\nbaz) do\nx\nend\n"), "foo(bar,\nbaz) do\n    x\n  end\n");
+    assert.equal(fmt("foo(bar,\nbaz) do\nx\nend\n") === fmt(fmt("foo(bar,\nbaz) do\nx\nend\n")), true);
+  });
+
+  test("F2: whole-line comments align with the next asserted line", () => {
+    assert.equal(fmt("def m\n# c\nx\nend\n"), "def m\n  # c\n  x\nend\n");
+    assert.equal(fmt("foo(\n1,\n# inner\n2,\n)\n"), "foo(\n1,\n# inner\n2,\n)\n");
   });
 
   test("a final newline is ensured", () => {
