@@ -386,6 +386,36 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   is noise. `exe/lsp` grows +124 kB. Zero diagnostics over the repository's
   own 4245 bodies is the corpus gate in `spec/lib/lsp/xstring_lint.test.mjs`
   - the net for any shape change.
+- The builtin formatter (VSFORMAT.md phase C, docs/LSP.md §9 P9):
+  `lib/opal/language-server/features/formatter.mjs`, selected by the
+  `opal.server.formatter` / `OPAL_LSP_FORMATTER` value `builtin` (a
+  non-null value also flips the `documentFormattingProvider` capability;
+  empty keeps today's no-formatter answer). It edits whitespace only —
+  tokens emit verbatim, so x-string/heredoc/`%w`/`__END__` interiors can
+  never change — and answers per-gap TextEdits (never a whole-document
+  replace). The corpus gate (`spec/lib/lsp/formatter.test.mjs`) is the
+  repository's own Ruby trees: formatting must change no token sequence
+  (up to the blank-run policy), add no parse errors, and stay idempotent —
+  the same "the repo is the corpus" pattern as the x-string lint. Traps
+  that cost a cycle: prism's lex order puts heredoc bodies before the
+  invocation line's tokens, so ALWAYS sort tokens by `start`; blank lines
+  are `PM_TOKEN_IGNORED_NEWLINE` *tokens* (the blank-run collapse is a
+  token-run rewrite, and these tokens must be excluded from per-line maps
+  or comment alignment and continuation scans abort on blank lines);
+  `unless` is its own prism type (`UnlessNode`, `unless_keyword_loc`) —
+  missing it in the indent walk silently drops the subtree's assertions;
+  indent insertion needs zero-length-gap ops, so the same-line
+  single-space collapse must guard `gap === ""` (or `x=1` gains spaces);
+  the CRLF's `\r` belongs to the NEWLINE token, keep it when stripping
+  EOL whitespace; whitespace-only documents must not gain a final newline
+  (the token sequence would grow an IGNORED_NEWLINE — `stdlib/iconv.rb`
+  is the empty stub that proved it); an empty/comment-only token-less
+  document answers null. Style decisions (not RuboCop-exact): expression-
+  tail `if/case` (`x = if ...`) reflows to statement-aligned clause
+  keywords, and only AST-asserted lines are rewritten — continuation lines
+  stay verbatim, but constructs anchored on one use a computed
+  continuation indent (enclosing bracket / unfinished-operator line + 2)
+  so chains like `foo(bar,\nbaz) do` stay idempotent.
 - More x-string traps, each costing a debugging cycle: a **multiline**
   backtick body splices as a *statement* (in a method tail or assignment
   the value is silently dropped — `digest` returned undefined this way);
