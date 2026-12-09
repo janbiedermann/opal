@@ -1,9 +1,17 @@
 # VSFORMAT.md — formatting Ruby code in VS Code (working document)
 
-Status: research findings, Dec 2026. Branch `embrace_and_format` (based on
+Status: research findings, Dec 2026; **decided Dec 9: Option C now, Option D
+after it** (see §5/§7). Branch `embrace_and_format` (based on
 `embrace_and_debug` after VSDEBUG.md shipped). This is the formatter half of
 the design doc promised by `VS CODE.md` §8 decision 4 (the debugger half is
 `VSDEBUG.md`, shipped).
+
+The decision, as given: build the built-in layouter (C) on this branch first;
+then build the pretty-printer (D) rather than leave reflow to outside tools —
+using **rubyfmt and RuboCop as reference implementations**, porting code
+sections to JavaScript where that beats writing them fresh. Formatting the
+**JavaScript inside x-strings** is a named follow-on that starts only after D
+fully lands (§7 H).
 
 Everything below marked **VERIFIED** was probed in this repository (Node.js
 22, Opal tree at `fecb1298b`, CRuby 4.0.9 from rvm, `@ruby/prism` 2.1.0 WASM
@@ -149,7 +157,7 @@ user setup beyond the extension.
 | A | **External command (status quo)** | user configures `st`/`rubyfmt`/`rubocop` in `opal.server.formatter` | zero | stays, as the override |
 | B | `@prettier/plugin-ruby` | prettier plugin; 4.0.4 is a wrapper keeping **a Ruby syntax_tree server running** (README, VERIFIED Dec 2026); needs Ruby + gems + prettier | install burden, Ruby | strictly worse than A — the "JS bridge" still runs Ruby |
 | C | **Built-in token-model layouter** (in the LSP) | edit only inter-token whitespace of the token stream; tokens verbatim; magic comments/heredocs/DATA verbatim by construction | ~1-2 weeks (F1-F3) | **recommended**; probes green (§1, §4) |
-| D | Full pretty-printer (prettier-style reflow) | re-break long lines, normalize quotes/calls | months (syntax_tree ≈5 years, rubyfmt is a Rust rewrite; no published JS printer exists) | rejected as scope |
+| D | Full pretty-printer (prettier-style reflow) | re-break long lines, normalize quotes/calls | months if fresh (syntax_tree ≈5 years, rubyfmt is a Rust rewrite; no published JS printer exists) — much less as a **port of rubyfmt / RuboCop `Layout`** (decided route, §7 G) | phase 2: after C lands |
 | E | `@ruby/prism` WASM + printer | WASM parse, write a printer over it | WASM bundling + printer from scratch | rejected: the repo already ships the Prism *port* (pure JS, same grammar as the compiler); adding the WASM doubles the parser for zero gain |
 
 What "layouter" covers: indentation, trailing whitespace, blank-line
@@ -190,20 +198,32 @@ module) is natural later — the layouter is a pure JS module in
 `lib/opal/language-server/features/` like `xstring_lint.mjs`, no server
 dependency — but it is not part of the recommended scope.
 
-## 7. Plan sketch (F-stages), sizing ~1-2 weeks total
+## 7. Roadmap (decided Dec 9): C first (F-stages), then D as a port (G-stages), then x-strings (H)
+
+### Phase C — the built-in token-model layouter
 
 * **F0 — probes: DONE** (this document; recreate harnesses per Appendix A).
   The two corpus invariants (byte-exact token reconstruction; token-sequence
   identity under layout edits) become spec pins in F1, run over the repo's
   own 618-file Ruby tree — the same "zero diagnostics over the repository's
   own corpus is the gate" pattern as the x-string lint (ACORN.md).
-* **F1 — the layouter core** (~3-5 days): `features/formatter/` module —
-  token stream → minimal TextEdits (never a full-document replace: the
-  edits are per-gap, so cursors and undos stay precise). Separator model:
-  gap verbatim inside heredoc/`__END__` spans and around line
-  continuations; otherwise newline-preserving normalization + single-space
-  collapse. Empty-document rule per §4. Specs: the two corpus invariants +
-  idempotence + edit-shape (no whole-document edit).
+* **F1 — the layouter core: DONE** (`lib/opal/language-server/features/
+  formatter.mjs`, `perform(document)` + `formatSource(source)`; wired into
+  `features/formatting.mjs` through the `opal.server.formatter` value
+  `"builtin"`). Pin specs in `spec/lib/lsp/formatter.test.mjs`: the unit
+  semantics, the LSP edit shape, and the corpus gate (all four repo Ruby
+  trees: formatting adds no parse errors, preserves the token sequence up
+  to the blank-run policy, idempotent). Implementation choices as landed:
+  blank-line runs (`PM_TOKEN_IGNORED_NEWLINE` tokens) collapse to max 1,
+  leading/trailing runs drop entirely; line-leading indent kept verbatim
+  (that is F2's); same-line whitespace runs collapse to one space; EOL
+  whitespace stripped with the CRLF `\r` kept; final newline ensured except
+  empty documents and after `__END__` (its token spans the DATA section);
+  parse-error documents answer null (do not reflow what the parse gate
+  flagged); heredoc/continuation/BOM gaps verbatim. One correction to §4's
+  probe model: blank lines are IGNORED_NEWLINE **tokens**, not multi-newline
+  gaps, so the blank-run rule is a token-run rewrite — the corpus token
+  invariant must compress/apply the same run policy when comparing.
 * **F2 — indent policy** (~2-3 days): AST-driven nesting (the Document's
   parse is already in hand; `Document#locateNode`-style helpers exist),
   with the modifier forms (`x if y`, `end if`), case/when, `do` vs `{`,
@@ -211,16 +231,67 @@ dependency — but it is not part of the recommended scope.
   auto-indent reuses the same indent answer. RuboCop-ish defaults (2-space
   indent) so the repo's own `.rubocop.yml` style is representable — but
   RuboCop stays the contributor-flow authority; no promise to match it.
+  Port reference: RuboCop's `Layout/IndentationWidth`, `Layout/EndAlignment`,
+  `Layout/LineEndStringConcatationIndentation` semantics.
 * **F3 — seam + settings + docs** (~1 day): `opal.server.formatter` gains
   the `builtin` value (default stays ""/none so nothing changes under
   existing users; the extension may default NEW workspaces to builtin —
   open question); capability advertised when `builtin` or a command is
   set; `docs/LSP.md` §9 gets the new P-line, `docs/vscode.md` the Format
   block, `VS CODE.md` §"formatting" rows updated.
-* **F-open questions** to settle during F1: whether `rangeFormatting` joins
+* **F-open questions** to settle during F2: whether `rangeFormatting` joins
   later (cheap in this model); whether format-on-save should skip files
-  with parse errors (probably yes — do not reflow what the gate flagged);
+  with parse errors (F1's `perform` already answers null on parse errors);
   whether the baked-index/idle machinery should pre-warm the token lex.
+
+### Phase D — the pretty-printer, ported from rubyfmt + RuboCop
+
+Reference sources, picked in the decision: **rubyfmt** (Rust, MIT — its
+pretty-printing model is the Wadler-style group/fits algorithm over a token
+stream with heredoc/comment verbatim zones, which matches this codebase's
+token model directly) and **RuboCop** (Ruby, MIT — its `Layout` cops encode
+the target semantics: line breaking for arguments/chains, trailing commas,
+`Layout/LineLength` auto-correct, operator wrapping). Port code sections to
+JS where the algorithm is the value (rubyfmt's `formatter/` group machinery,
+RuboCop's per-node line-breaking rules); write fresh where the source is
+Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
+
+* **G0 — reference survey + fixture corpus** (~2-3 days): extract rubyfmt's
+  printing decisions and RuboCop's `Layout::*` auto-correct expectations
+  into a JS-readable fixture set (input → expected), so every later G-stage
+  is pinned by *their* behavior, not ours; identify which rubyfmt modules
+  port cleanly (group/doc machinery, `fits`) vs which stay ours (the token
+  source stays Opal's parser — G's printer consumes the F token stream, not
+  ripper).
+* **G1 — group/doc IR over the token stream**: split the F formatter into
+  "decompose into groups" + "fit groups to width"; verbatim zones
+  (heredocs, x-strings, DATA, comments) ride through as atomic segments.
+  Invariant upgrade: the token-sequence gate stays, so a reflow can still
+  never change tokens — only newline/space insertion.
+* **G2 — line breaking**: arguments, arrays/hashes, method chains,
+  conditionals; the rubyfmt precedence (break outer vs inner) ported from
+  its `formatter/*` cases.
+* **G3 — spacing/quote policy**: the rubocop `Layout` + style-ish surface
+  the token model can still do (space around operators, `{ }` block vs
+  `do end` untouched — that is semantics-adjacent, skip), trailing-comma
+  policy behind an option.
+* **G4 — settings + docs**: `tabSize`/line-width (`options.tabSize` from
+  the LSP FormattingOptions arrives already), opt-in quote style behind
+  options, docs/LSP.md §9 + docs/vscode.md updates.
+
+### Phase H — x-string JavaScript (starts after D fully lands)
+
+Format the JS *inside* `%x{}`/backtick bodies of `# backtick_javascript:
+true` files — as JavaScript (prettier is already the ecosystem tool, and the
+x-string lint feature already isolates and masks bodies, ACORN.md). Not in
+either phase above: the Ruby layouter must and does keep JS bodies verbatim
+(F1) until H gives them their own formatter; `--xstring-source-maps`
+(VSDEBUG.md) means mirror files exist for a prettier pass to align with.
+Design sketch for later: per-body prettier pass with the interpolation
+masking from `xstring_lint.mjs` (bodies parsed in both shapes), emitting
+Ruby-safe bodies (single-`}`/brace-balance constraints §4 are the hard
+edge — a JS reflow must not introduce unbalanced braces into a `%x{}`;
+switching the body's delimiter or escaping is a later question).
 
 ## Appendix A — probe harnesses (scratch, recreate as needed)
 

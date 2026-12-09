@@ -1056,6 +1056,28 @@ describe("the opal-language-server command", () => {
     }
   });
 
+  test('the formatter value "builtin" runs the built-in layouter', async () => {
+    const client = startServer();
+    client.send({ ...INITIALIZE,
+      params: { ...INITIALIZE.params, initializationOptions: { formatter: "builtin" } } });
+    const init = await client.next();
+    assert.equal(init.result.capabilities.documentFormattingProvider, true);
+    client.send({ jsonrpc: "2.0", method: "initialized" });
+    await openDoc(client, "file:///p7_builtin.rb", "x  =  1  \ny = 2\n");
+    const answer = await request(client, 97, "textDocument/formatting", {
+      textDocument: { uri: "file:///p7_builtin.rb" },
+      options: { tabSize: 2, insertSpaces: true },
+    });
+    // Per-gap whitespace edits, never a whole-document replace
+    // (VSFORMAT.md F1): collapse x..=, collapse =..1, strip EOL space.
+    assert.deepEqual(answer.result, [
+      { range: { start: { line: 0, character: 1 }, end: { line: 0, character: 3 } }, newText: " " },
+      { range: { start: { line: 0, character: 4 }, end: { line: 0, character: 6 } }, newText: " " },
+      { range: { start: { line: 0, character: 7 }, end: { line: 0, character: 9 } }, newText: "" },
+    ]);
+    client.send({ jsonrpc: "2.0", method: "exit" });
+  });
+
   test("extract to local variable refactors a single-line selection", async () => {
     const client = await handshake();
     await openDoc(client, "file:///p7b_extract.rb", "x = 1 + 2\n");
