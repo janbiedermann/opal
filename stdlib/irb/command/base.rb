@@ -71,7 +71,9 @@ module IRB
                 result << current.rstrip
                 current = indent.dup
               end
-              current << part unless current == indent && part.match?(/\A\s+\z/)
+              # (Opal Strings are immutable: build the line by concatenation,
+              # String#<< is a NotImplementedError stub)
+              current = current + part unless current == indent && part.match?(/\A\s+\z/)
             end
             result << current.rstrip unless current == indent
             result
