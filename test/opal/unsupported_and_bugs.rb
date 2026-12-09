@@ -66,7 +66,9 @@ unless %w[node nodejs].include?(::Opal.JS[:platform].JS[:name])
     unsupported :test_write_with_buffer_offset_and_length
     unsupported :test_write_zero_length
   end
-endif %w[firefox safari].include?(::Opal.JS[:platform].JS[:name])
+end
+
+if %w[firefox safari].include?(::Opal.JS[:platform].JS[:name])
   # The stack tests live in a file this suite does not load; create the class
   # as a TestCase so the #bug filter below is defined.
   Object.const_set(:TestOpalError, Class.new(Test::Unit::TestCase)) unless Object.const_defined?(:TestOpalError)
