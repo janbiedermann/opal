@@ -942,7 +942,38 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    multiply whenever filters activate new examples. Filter browser-infeasible
    names into `spec/filters/platform/<runner>/*.rb` (per runner) and re-run
    `npm run format-filters` — an unindented filter line is silently dropped.
-  - The browser legs are red on this branch already (established at seed 4242
+ - The browser legs (chrome/firefox x mspec_opal/mspec_ruby/minitest_cruby)
+   went green on the 2026-12-09 pass, at these seams: `Compiler.moduleName`
+   must drop the leading "/" of absolute paths - Opal.normalize skips empty
+   segments at require time, so an absolute-path module the Builder bundles
+   (the `fixture(__FILE__, ...)`-expanded `autoload` targets ruby/spec uses)
+   was registered under an Opal.modules key no runtime require could ever
+   ask, and one fix cleared the whole ruby/spec autoload cluster plus the
+   Module-family NameError cascade behind it. `dir_of_file`
+   (opal/runtime/method.rb) must rescue NotImplementedError from
+   `::File.realpath` - browsers raise it (not a SystemCallError), and without
+   the expand_path fallback `__dir__` kills every ruby spec file that
+   requires spec_helper (it calls `__dir__` at file top) at load in browsers.
+   `!` lines in spec/selection now expand directory entries, and SUITE=opal
+   honours the `spec/selection/<platform>` exclusions - the only way to drop
+   per-runner the files whose before hooks touch fs/FileUtils/IO.pipe, since
+   a filter cannot stop a dying hook and the inventory then fills with
+   "An exception occurred during: before :each" contamination names. The
+   mspec `ruby_exe` helper is browser-infeasible (its `File.exist?(RUBY_EXE)`
+   answers NotImplementedError): the END/magic-comment/at_exit/finalizer/
+   Warning/rand/English/process names die there and sit filtered per runner
+   in spec/filters/platform/<runner>/ (those files load ONLY for that runner
+   - firefox additionally filters the Exception#backtrace/caller/warn-uplevel
+   frame-shape names, which chrome passes). For the mspec_opal suite the
+   only name-level filters are `spec/filters/**/*_opal.rb`, loaded by every
+   runner, so they need `opal_filter "X", except: :nodejs do` to keep node
+   coverage (::NodeJS is defined on the node runner only). minitest_cruby
+   browsers died at load on an `end`+`if` glued into `endif` in
+   test/opal/unsupported_and_bugs.rb - `endif x` parses as a method call
+   (ruby -c says Syntax OK), so a node-hidden `unless %w[node nodejs]` body
+   NameErrors only in browser legs.
+ - (History, for A/B baselines) The browser legs were long red on this branch
+   (established at seed 4242
     between `432f07450` and the debug-arc tip: identical failure-name sets on
     all four legs — chrome mspec_ruby 253 names, firefox mspec_ruby 274,
     chrome mspec_opal 125, firefox mspec_opal 126; minitest_cruby -R chrome

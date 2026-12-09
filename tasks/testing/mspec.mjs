@@ -46,17 +46,20 @@ export function specFiles(env, platform = "nodejs") {
   }).filter((l) => {
     if (l.startsWith("#") || l === "") return false;
     if (l.startsWith("!")) {
-      excepting.push(l.replace("!", "spec/") + ".rb");
+      // A "!" line drops files from the selection - a directory entry expands
+      // like a selected one (its *.rb files), a plain name takes "<name>.rb".
+      const path = `spec/${l.replace("!", "")}`;
+      if (isDirectory(join(ROOT, path))) excepting.push(...glob(`${path}/*.rb`));
+      else excepting.push(`${path}.rb`);
       return false;
     }
     return true;
   });
-  const rubyspecs = lines
-    .flatMap((path) => {
-      path = `spec/${path}`;
-      return isDirectory(join(ROOT, path)) ? glob(`${path}/*.rb`) : [`${path}.rb`];
-    })
-    .filter((f) => !excepting.includes(f));
+  const expand = (path) => {
+    path = `spec/${path}`;
+    return isDirectory(join(ROOT, path)) ? glob(`${path}/*.rb`) : [`${path}.rb`];
+  };
+  const rubyspecs = lines.flatMap(expand).filter((f) => !excepting.includes(f));
 
   const add = (name, files) => {
     console.log(`Adding ${String(files.length).padStart(3)} files (${name})`);
@@ -68,7 +71,10 @@ export function specFiles(env, platform = "nodejs") {
     if (env.RUBYSPECS) files = files.filter((f) => rubyspecs.includes(f));
     return add(`PATTERN=${env.PATTERN}`, files.sort());
   }
-  if (env.SUITE === "opal") return add("spec/opal", glob("spec/{opal,lib/parser}/**/*_spec.rb"));
+  // SUITE=opal still honours the platform selection's "!" exclusions, so a
+  // runner can drop the files it cannot run (fs/process-based specs).
+  if (env.SUITE === "opal")
+    return add("spec/opal", glob("spec/{opal,lib/parser}/**/*_spec.rb").filter((f) => !excepting.includes(f)).sort());
   if (env.SUITE === "ruby") return add("spec/ruby", [...rubyspecs].sort());
   throw new Error("Please provide PATTERN (e.g. PATTERN=spec/ruby/core/numeric/**_spec.rb) or SUITE (ruby or opal)");
 }
