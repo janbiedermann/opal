@@ -280,13 +280,25 @@ JS where the algorithm is the value (rubyfmt's `formatter/` group machinery,
 RuboCop's per-node line-breaking rules); write fresh where the source is
 Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
 
-* **G0 — reference survey + fixture corpus** (~2-3 days): extract rubyfmt's
-  printing decisions and RuboCop's `Layout::*` auto-correct expectations
-  into a JS-readable fixture set (input → expected), so every later G-stage
-  is pinned by *their* behavior, not ours; identify which rubyfmt modules
-  port cleanly (group/doc machinery, `fits`) vs which stay ours (the token
-  source stays Opal's parser — G's printer consumes the F token stream, not
-  ripper).
+* **G0 — reference survey + fixture corpus: DONE.** Reference in hand:
+  rubyfmt fables-tales fork 0.14.1 (Rust, `librubyfmt/` ≈ 10k lines:
+  `format_prism.rs` walks the prism AST emitting abstract line tokens —
+  concrete pieces, `CollapsingNewLine`/`SoftNewline`/`SoftIndent`, and
+  `BreakableEntry` groups with per-kind delimiter pairs;
+  `render_queue_writer.rs` collapses a breakable to one line unless it
+  contains a hard element or would exceed `MAX_LINE_LENGTH = 120` — the
+  whole fit policy in one sentence). RuboCop 1.93 installed as the
+  `Layout` authority. The distilled corpus: `tasks/fmt/gen_rubyfmt_fixtures.mjs`
+  (run against a built checkout in `tmp/fmt/rubyfmt-src`) wrote
+  `spec/lib/fixtures/pretty_printer/rubyfmt.json` — 220 pairs whose
+  expected output preserves the input's token sequence (166 of the 388
+  pairs rewrite tokens — trailing-comma drops, block-pass rewrites — and
+  sit outside the whitespace model by construction; rubyfmt is idempotent
+  on 386/388, and its fixtures are MIT). `spec/lib/lsp/pretty_printer.test.mjs`
+  gates the corpus token-safe/parse-clean/idempotent and pins the
+  exact-match score at 168/220 for the current F1+F2 layouter; phase G
+  only raises it. The corpus immediately earned its keep: it exposed two
+  F-policy bugs (see AGENTS.md).
 * **G1 — group/doc IR over the token stream**: split the F formatter into
   "decompose into groups" + "fit groups to width"; verbatim zones
   (heredocs, x-strings, DATA, comments) ride through as atomic segments.

@@ -1,0 +1,1105 @@
+{
+ "source": "rubyfmt fixtures/small (github.com/fables-tales/rubyfmt, MIT), pairs whose expected output preserves the input's token sequence; regenerate with node tasks/fmt/gen_rubyfmt_fixtures.mjs",
+ "pairs": [
+  {
+   "name": "alias",
+   "input": "class Foo\n  def bees\n  end\n\n  alias :bees :cheese\nend\n",
+   "expected": "class Foo\n  def bees\n  end\n\n  alias :bees :cheese\nend\n"
+  },
+  {
+   "name": "alias_bare_kw",
+   "input": "alias bees defined?\n",
+   "expected": "alias bees defined?\n"
+  },
+  {
+   "name": "alias_equal",
+   "input": "alias == eql?\n",
+   "expected": "alias == eql?\n"
+  },
+  {
+   "name": "alias_global_var",
+   "input": "alias $bees     $not_the_bees\n",
+   "expected": "alias $bees $not_the_bees\n"
+  },
+  {
+   "name": "alias_string_symbol",
+   "input": "alias :\"a\" :\"b\"\n",
+   "expected": "alias :\"a\" :\"b\"\n"
+  },
+  {
+   "name": "aref_block_arg",
+   "input": "foo[&blk]\nself[&pr].should == :ok\nfoo.bar[&blk].baz\nfoo[1, &blk]\nfoo.[](&blk)\nfoo[]\n",
+   "expected": "foo[&blk]\nself[&pr].should == :ok\nfoo.bar[&blk].baz\nfoo[1, &blk]\nfoo.[](&blk)\nfoo[]\n"
+  },
+  {
+   "name": "aref_in_call_chain",
+   "input": "assert_equal(\n  1,\n  T.cast(T.must(pages[1]&.elements)[0], Name::Spacing::To::Extend::CodeQuality::AcrossManyLines).table[\n    :line_items\n  ]\n    .length\n)\n\nfoo.bar[some_really_long_index][another_really_long_index]\n  .baz\n  .qux\n\nresult.data[\n  :first_key,\n  :second_key\n]\n  .transform\n  .process\n\nouter_method(\n  inner.call[0]\n    .chain\n    .another\n)\n\nmatrix[row][col]\n  .value\n  .to_s\n  .upcase\n",
+   "expected": "assert_equal(\n  1,\n  T.cast(T.must(pages[1]&.elements)[0], Name::Spacing::To::Extend::CodeQuality::AcrossManyLines).table[\n    :line_items\n  ]\n    .length\n)\n\nfoo.bar[some_really_long_index][another_really_long_index]\n  .baz\n  .qux\n\nresult.data[\n  :first_key,\n  :second_key\n]\n  .transform\n  .process\n\nouter_method(\n  inner.call[0]\n    .chain\n    .another\n)\n\nmatrix[row][col]\n  .value\n  .to_s\n  .upcase\n"
+  },
+  {
+   "name": "aref_rest_param",
+   "input": "*foo[ \"\" ], foo[ \"\" ] = []\n",
+   "expected": "*foo[\"\"], foo[\"\"] = []\n"
+  },
+  {
+   "name": "args_forwarding",
+   "input": "def a( ... )\n  b(...)\nend\n",
+   "expected": "def a(...)\n  b(...)\nend\n"
+  },
+  {
+   "name": "args_forwarding_additional_args",
+   "input": "def a(...)\n  b(1, ...)\nend\n",
+   "expected": "def a(...)\n  b(1, ...)\nend\n"
+  },
+  {
+   "name": "args_forwarding_multiline",
+   "input": "def a(...)\n  if should_pass?\n    return b(\n      ...\n    )\n  end\nend\n",
+   "expected": "def a(...)\n  if should_pass?\n    return b(\n      ...\n    )\n  end\nend\n"
+  },
+  {
+   "name": "array_with_splat",
+   "input": "[file, *scoped_id.split(\":\").map(&method(:Integer))]\n\n[\n  *list,\n  # put this at the end\n  other_thing\n]\n\n[\n  \"\",\n  # Comment one\n  # Comment two\n  *[]\n]\n",
+   "expected": "[file, *scoped_id.split(\":\").map(&method(:Integer))]\n\n[\n  *list,\n  # put this at the end\n  other_thing\n]\n\n[\n  \"\",\n  # Comment one\n  # Comment two\n  *[]\n]\n"
+  },
+  {
+   "name": "assoc_double_splat",
+   "input": "foo(bar: :baz, **qux)\n\nexpected_header_hash = {\n  **defaults,\n  \"In-Reply-To\" => \"thee, thou\"\n}\n",
+   "expected": "foo(bar: :baz, **qux)\n\nexpected_header_hash = {\n  **defaults,\n  \"In-Reply-To\" => \"thee, thou\"\n}\n"
+  },
+  {
+   "name": "attr_write_array_comments",
+   "input": "a.items = [\n  # First item comment\n  1,\n  # Second item comment\n  2\n]\n\nx.list = [\n  \"value\"\n  # trailing\n]\n\nfoo.bar.values = [\n  # inside array\n  :a,\n  :b\n]\n",
+   "expected": "a.items = [\n  # First item comment\n  1,\n  # Second item comment\n  2\n]\n\nx.list = [\n  \"value\"\n  # trailing\n]\n\nfoo.bar.values = [\n  # inside array\n  :a,\n  :b\n]\n"
+  },
+  {
+   "name": "attr_write_hash_comments",
+   "input": "a.bees = {\n  # Stuff\n  honey: \"hive\"\n}\n\nx.config = {\n  # First setting\n  debug: true,\n  # Second setting\n  verbose: false\n}\n\ny.options = {\n  enabled: true\n  # trailing comment\n}\n\nobj.data = {\n  # Comment line 1\n  # Comment line 2\n  key: \"value\"\n}\n\nfoo.bar.baz = {\n  # inside hash\n  item: 123\n}\n\nmaybe&.setting = {\n  # safe navigation comment\n  value: nil\n}\n",
+   "expected": "a.bees = {\n  # Stuff\n  honey: \"hive\"\n}\n\nx.config = {\n  # First setting\n  debug: true,\n  # Second setting\n  verbose: false\n}\n\ny.options = {\n  enabled: true\n  # trailing comment\n}\n\nobj.data = {\n  # Comment line 1\n  # Comment line 2\n  key: \"value\"\n}\n\nfoo.bar.baz = {\n  # inside hash\n  item: 123\n}\n\nmaybe&.setting = {\n  # safe navigation comment\n  value: nil\n}\n"
+  },
+  {
+   "name": "backtick_symbol",
+   "input": ":`\n",
+   "expected": ":`\n"
+  },
+  {
+   "name": "backticks",
+   "input": "`ls`\n",
+   "expected": "`ls`\n"
+  },
+  {
+   "name": "bare_alias",
+   "input": "class Foo\n  alias bees cheese\n\n  def bees\n    :bees\n  end\nend\n",
+   "expected": "class Foo\n  alias bees cheese\n\n  def bees\n    :bees\n  end\nend\n"
+  },
+  {
+   "name": "bare_assoc_multiple",
+   "input": "foo(a, :a => b)\nfoo(a, :a => b, :b => c)\nfoo(a, :a => b, :b => c, :longlonglonglonglonglonglonglonglonglonglonglonglonglong => longlong)\n",
+   "expected": "foo(a, :a => b)\nfoo(a, :a => b, :b => c)\nfoo(a, :a => b, :b => c, :longlonglonglonglonglonglonglonglonglonglonglonglonglong => longlong)\n"
+  },
+  {
+   "name": "bare_rescue_comments",
+   "input": "def example\n  # going to do something\n  do_something!\n  # did something\nrescue\n  # going to try to rescue\n  try_to_rescue!\n  # tried to rescue\nrescue\n  # going to try other stuff since that didn't work\n  other_stuff_if_that_didnt_work!\n  # tried other stuff since that didn't work\nend\n  ",
+   "expected": "def example\n  # going to do something\n  do_something!\n  # did something\nrescue\n  # going to try to rescue\n  try_to_rescue!\n  # tried to rescue\nrescue\n  # going to try other stuff since that didn't work\n  other_stuff_if_that_didnt_work!\n  # tried other stuff since that didn't work\nend\n"
+  },
+  {
+   "name": "bare_rescue_newline",
+   "input": "def valid?(new_value)\n  @Validator.call(new_value)\nrescue\n\n  false\nend\n",
+   "expected": "def valid?(new_value)\n  @Validator.call(new_value)\nrescue\n\n  false\nend\n"
+  },
+  {
+   "name": "bare_return_comment",
+   "input": "if foo\n  # Here are some comments\n  # before a return\n  return\nend\n",
+   "expected": "if foo\n  # Here are some comments\n  # before a return\n  return\nend\n"
+  },
+  {
+   "name": "begin_block",
+   "input": "BEGIN {\n  a\n}\n",
+   "expected": "BEGIN {\n  a\n}\n"
+  },
+  {
+   "name": "begin_block_comment",
+   "input": "def foo\n  begin\n    # Call this method\n    this_method\n\n    # Then call that method\n    that_method\n  rescue => e\n  end\nend\n",
+   "expected": "def foo\n  begin\n    # Call this method\n    this_method\n\n    # Then call that method\n    that_method\n  rescue => e\n  end\nend\n"
+  },
+  {
+   "name": "binary_raise",
+   "input": "a || raise(Omg)\n",
+   "expected": "a || raise(Omg)\n"
+  },
+  {
+   "name": "bitwise_not",
+   "input": "Banana = ~Orange\n",
+   "expected": "Banana = ~Orange\n"
+  },
+  {
+   "name": "block_argument",
+   "input": "T.let(\n  case foo\n  when A\n    'A'\n  when B\n    'B'\n  end,\n  String\n)\n",
+   "expected": "T.let(\n  case foo\n  when A\n    \"A\"\n  when B\n    \"B\"\n  end,\n  String\n)\n"
+  },
+  {
+   "name": "block_ending_with_comment",
+   "input": "def a\n  my_block do\n    puts(\"howdy\")\n    # says howdy\n  end\nend\n",
+   "expected": "def a\n  my_block do\n    puts(\"howdy\")\n    # says howdy\n  end\nend\n"
+  },
+  {
+   "name": "block_ensure",
+   "input": "it \"calls the function\" do\n  # temporarily set this\n  ENV[\"CALL\"] = \"the function\"\n  the_function.call\nensure\n  # reset\n  ENV[\"CALL\"] = nil\n  # maybe something rubocop disable\nend\n\nit \"calls the function again\" do\n  ENV[\"CALL\"] = \"the function again\"\n  the_function.call\nensure\n  # reset\n  ENV[\"CALL\"] = nil\n  # maybe something rubocop disable\nend\n",
+   "expected": "it \"calls the function\" do\n  # temporarily set this\n  ENV[\"CALL\"] = \"the function\"\n  the_function.call\nensure\n  # reset\n  ENV[\"CALL\"] = nil\n  # maybe something rubocop disable\nend\n\nit \"calls the function again\" do\n  ENV[\"CALL\"] = \"the function again\"\n  the_function.call\nensure\n  # reset\n  ENV[\"CALL\"] = nil\n  # maybe something rubocop disable\nend\n"
+  },
+  {
+   "name": "block_pass_call_no_parens",
+   "input": "def a = 1\ndef b = 1\n\ndef c(&d)\n  b(&d)\n  b = 1\n  b(&d)\n\n  a(&d)\n  a.(&d)\nend\n",
+   "expected": "def a = 1\ndef b = 1\n\ndef c(&d)\n  b(&d)\n  b = 1\n  b(&d)\n\n  a(&d)\n  a.(&d)\nend\n"
+  },
+  {
+   "name": "blockarg",
+   "input": "class Foo\n  def bees(&blk)\n  end\nend\n",
+   "expected": "class Foo\n  def bees(&blk)\n  end\nend\n"
+  },
+  {
+   "name": "blocks_with_only_comments",
+   "input": "def foo\n  my_block do\n    # hi\n  end\n\n  # So many comments!\n  heavily_commented_block do\n    # Side by side, their faces blurred,\n    # The earl and countess lie in stone,\n    # Their proper habits vaguely shown\n    # As jointed armour, stiffened pleat,\n    # And that faint hint of the absurd—\n\n    # The little dogs under their feet.\n  end\n\n  # More comments!!\n  commented_brace_block {\n    # Such plainness of the pre-baroque\n    # Hardly involves the eye, until\n    # It meets his left-hand gauntlet, still\n    # Clasped empty in the other; and\n    # One sees, with a sharp tender shock,\n\n    # His hand withdrawn, holding her hand.\n  }\n\n  method_call\nend\n",
+   "expected": "def foo\n  my_block do\n    # hi\n  end\n\n  # So many comments!\n  heavily_commented_block do\n    # Side by side, their faces blurred,\n    # The earl and countess lie in stone,\n    # Their proper habits vaguely shown\n    # As jointed armour, stiffened pleat,\n    # And that faint hint of the absurd—\n\n    # The little dogs under their feet.\n  end\n\n  # More comments!!\n  commented_brace_block {\n    # Such plainness of the pre-baroque\n    # Hardly involves the eye, until\n    # It meets his left-hand gauntlet, still\n    # Clasped empty in the other; and\n    # One sees, with a sharp tender shock,\n\n    # His hand withdrawn, holding her hand.\n  }\n\n  method_call\nend\n"
+  },
+  {
+   "name": "bracket_method_call_on_module_with_no_args",
+   "input": "Set[]\nSet[ ]\n",
+   "expected": "Set[]\nSet[]\n"
+  },
+  {
+   "name": "break_all_the_things",
+   "input": "def foo(\n  aqwoeifjqwoiefjqwoifjoqiwfjoiqwefj,\n  cqwefqwefqwjeofijqwoeifjqwoiefjqwoiefjoiqwejfoqiwejfoi=nil\n)\nend\n\ndef foo(\n  a,\n  b=nil\n)\nend\n\n{:a => :b}\n\na do |;x|\nend\n\na do |\n;qwioefijqwoiefjoqiwefjoqwiejfqwe, qwoiefjqowiejfoiqwejfoiqwjfoiqwejfiowqejfqwieqwoeifjoqwiejfiowqefjoijf\n|\nend\n\na = [\n  fqwoijfqwoiefjqwioefjqw,\n  qwefoijqwefoiweq,\n  qwefqwefewq,\n  fqewfqwef,\n  qwefqwefewq,\n  qwefqwef,\n  qewfweq\n]\n",
+   "expected": "def foo(\n  aqwoeifjqwoiefjqwoifjoqiwfjoiqwefj,\n  cqwefqwefqwjeofijqwoeifjqwoiefjqwoiefjoiqwejfoqiwejfoi = nil\n)\nend\n\ndef foo(\n  a,\n  b = nil\n)\nend\n\n{:a => :b}\n\na do |;x|\nend\n\na do |\n;qwioefijqwoiefjoqiwefjoqwiejfqwe, qwoiefjqowiejfoiqwejfoiqwjfoiqwejfiowqejfqwieqwoeifjoqwiejfiowqefjoijf\n  |\nend\n\na = [\n  fqwoijfqwoiefjqwioefjqw,\n  qwefoijqwefoiweq,\n  qwefqwefewq,\n  fqewfqwef,\n  qwefqwefewq,\n  qwefqwef,\n  qewfweq\n]\n"
+  },
+  {
+   "name": "call_and_write",
+   "input": "obj.foo &&= 1\nobj.bar &&= \"hello\"\nself.x &&= true\na::b &&= c\n",
+   "expected": "obj.foo &&= 1\nobj.bar &&= \"hello\"\nself.x &&= true\na::b &&= c\n"
+  },
+  {
+   "name": "call_operator_write",
+   "input": "obj.foo += 1\nobj.bar -= 2\nself.x *= 3\na::b /= 4\nobj.value <<= 1\n",
+   "expected": "obj.foo += 1\nobj.bar -= 2\nself.x *= 3\na::b /= 4\nobj.value <<= 1\n"
+  },
+  {
+   "name": "call_target",
+   "input": "a.b, c.d = 1, 2\nself.x, self.y = foo, bar\nobj.attr, other.prop = values\na.b, c.d, e.f = 1, 2, 3\n",
+   "expected": "a.b, c.d = 1, 2\nself.x, self.y = foo, bar\nobj.attr, other.prop = values\na.b, c.d, e.f = 1, 2, 3\n"
+  },
+  {
+   "name": "cannibalization_1",
+   "input": "@example << bees\nfoo\n",
+   "expected": "@example << bees\nfoo\n"
+  },
+  {
+   "name": "cannibalization_2",
+   "input": "begin\nend\n\nand_then_something_else\n",
+   "expected": "begin\nend\n\nand_then_something_else\n"
+  },
+  {
+   "name": "cannibalization_3",
+   "input": "class Foo\n  def initialize\n    super(something)\n\n    call\n  end\nend\n",
+   "expected": "class Foo\n  def initialize\n    super(something)\n\n    call\n  end\nend\n"
+  },
+  {
+   "name": "case",
+   "input": "class Foo\n  def self.machine\n    case a\n    when b == c\n    when a\n    else\n    end\n\n    case\n    when bees\n    end\n\n    case\n    when [c, d]\n    end\n  end\nend\n",
+   "expected": "class Foo\n  def self.machine\n    case a\n    when b == c\n    when a\n    else\n    end\n\n    case\n    when bees\n    end\n\n    case\n    when [c, d]\n    end\n  end\nend\n"
+  },
+  {
+   "name": "case_else",
+   "input": "case\nwhen Concurrent.on_jruby?\n  JavaNonConcurrentPriorityQueue\nelse\n  RubyNonConcurrentPriorityQueue\nend\n",
+   "expected": "case\nwhen Concurrent.on_jruby?\n  JavaNonConcurrentPriorityQueue\nelse\n  RubyNonConcurrentPriorityQueue\nend\n"
+  },
+  {
+   "name": "case_multi",
+   "input": "case\nwhen a, b, c\n  a\nend\n",
+   "expected": "case\nwhen a, b, c\n  a\nend\n"
+  },
+  {
+   "name": "chain_cond",
+   "input": "f(a { b if c }.d)\nf(a { b unless c }.d)\n",
+   "expected": "f(a { b if c }.d)\nf(a { b unless c }.d)\n"
+  },
+  {
+   "name": "class_comment",
+   "input": "#adsf\nclass Foo\n  #but this one doesn't get a proceeding newline\n  a\nend\n\n# this one gets a proceeding newline because it is prefixed by an end\nclass Bees\n  foo\n\n  # this one gets a proceeding newline because it's prefixed by a statement\n  class Bar\n  end\n  # this one gets a proceeding newline because it's prefixed by a statement\n\n  def bees\n    # no proceeding newline here\n    a\n  end\n\n  def empty_method\n    # comment inside empty method\n    # second line of comment\n    # third line of comment\n    # fourth line of comment\n  end\n  # comment after empty method\n\n  def empty_method_end_of_file\n    # comment inside empty method\n    # second line of comment\n    # third line of comment\n    # fourth line of comment\n  end\n  # comment after empty method\nend\n",
+   "expected": "# adsf\nclass Foo\n  # but this one doesn't get a proceeding newline\n  a\nend\n\n# this one gets a proceeding newline because it is prefixed by an end\nclass Bees\n  foo\n\n  # this one gets a proceeding newline because it's prefixed by a statement\n  class Bar\n  end\n  # this one gets a proceeding newline because it's prefixed by a statement\n\n  def bees\n    # no proceeding newline here\n    a\n  end\n\n  def empty_method\n    # comment inside empty method\n    # second line of comment\n    # third line of comment\n    # fourth line of comment\n  end\n  # comment after empty method\n\n  def empty_method_end_of_file\n    # comment inside empty method\n    # second line of comment\n    # third line of comment\n    # fourth line of comment\n  end\n  # comment after empty method\nend\n"
+  },
+  {
+   "name": "class_methods_respect_parens",
+   "input": "class Foo\n  attr_reader :a\n  attr_writer(*SOME_CONST)\nend\n",
+   "expected": "class Foo\n  attr_reader :a\n  attr_writer(*SOME_CONST)\nend\n"
+  },
+  {
+   "name": "comment_at_least_one_leading_space",
+   "input": "#! /usr/bin/env ruby\n# frozen_string_literal: true\n\n#### #### AUTHOR: coder204coolgizmos ### ##\n\n##DATE: 2026-06-27\n##   Cool Gizmos, Inc.\n\n#### ####\n###----------\n#: asdf\n#| asdf\n#** doc doc\n#\n#\n#This is a class that frobs a gizmo. It:\n#  * frobs the sprog\n#  * then turns the sprog into the gizmo.\n#### #\n#### #\n#Keep this class here.\nclass Foo\n  #inner class comment\n\n  #method description comment\n  def self.b(&_blk)\n    yield\n  end\n\n  #method description comment\n  def self.a\n    #some method comment\n\n    x = b do\n      #some comment inside the block\n      y = 4\n      # some other comment\n    end\n  end\nend\n",
+   "expected": "#! /usr/bin/env ruby\n# frozen_string_literal: true\n\n#### #### AUTHOR: coder204coolgizmos ### ##\n\n## DATE: 2026-06-27\n##   Cool Gizmos, Inc.\n\n#### ####\n###----------\n#: asdf\n#| asdf\n#** doc doc\n#\n#\n# This is a class that frobs a gizmo. It:\n#  * frobs the sprog\n#  * then turns the sprog into the gizmo.\n#### #\n#### #\n# Keep this class here.\nclass Foo\n  # inner class comment\n\n  # method description comment\n  def self.b(&_blk)\n    yield\n  end\n\n  # method description comment\n  def self.a\n    # some method comment\n\n    x = b do\n      # some comment inside the block\n      y = 4\n      # some other comment\n    end\n  end\nend\n"
+  },
+  {
+   "name": "comment_in_block_inside_array",
+   "input": "[\n  thing.map do |_class_name|\n    # Don't create flags for any limiters that look like they're meant\n    # to be abstract.\n    foo!\n    # Similar to how `rate_limiter_name` is implemented in\n    # `AbstractRedisLimiter`, we only get a \"short\" name if the\n    # limiter is one of the known legacy packages.\n    #\n    # For the purposes of flag generation, don't generate a flag for\n    # limiters outside of them. They can (and should) still provide\n    # their own flag in `flags.yaml` as for any other type of flag.\n    name_arts[0]\n  end\n]\n",
+   "expected": "[\n  thing.map do |_class_name|\n    # Don't create flags for any limiters that look like they're meant\n    # to be abstract.\n    foo!\n    # Similar to how `rate_limiter_name` is implemented in\n    # `AbstractRedisLimiter`, we only get a \"short\" name if the\n    # limiter is one of the known legacy packages.\n    #\n    # For the purposes of flag generation, don't generate a flag for\n    # limiters outside of them. They can (and should) still provide\n    # their own flag in `flags.yaml` as for any other type of flag.\n    name_arts[0]\n  end\n]\n"
+  },
+  {
+   "name": "comment_in_module_are_tight",
+   "input": "module Concurrent\n\n  # Methods form module A included to a module B, which is already included into class C,\n  # will not be visible in the C class. If this module is extended to B then A's methods\n  # are correctly made visible to C.\n  module ReInclude\n    def foo\n      1\n    end\n  end\nend\n",
+   "expected": "module Concurrent\n\n  # Methods form module A included to a module B, which is already included into class C,\n  # will not be visible in the C class. If this module is extended to B then A's methods\n  # are correctly made visible to C.\n  module ReInclude\n    def foo\n      1\n    end\n  end\nend\n"
+  },
+  {
+   "name": "comment_on_inheritence",
+   "input": "class CustomNotification < Struct\n  # hi\nend\n",
+   "expected": "class CustomNotification < Struct\n  # hi\nend\n"
+  },
+  {
+   "name": "comment_when",
+   "input": "case value\nwhen\n    Some::Extremely::Long::Name::For::The::Constant::BeingChecked,\n    Some::Extremely::Long::Other::Name::For::An::Alternative::One,\n    Something::Completely::Different\n  # You don't expect me to explain this, do you?\n  bees\nelse\n  more_bees\nend\n",
+   "expected": "case value\nwhen\n    Some::Extremely::Long::Name::For::The::Constant::BeingChecked,\n    Some::Extremely::Long::Other::Name::For::An::Alternative::One,\n    Something::Completely::Different\n  # You don't expect me to explain this, do you?\n  bees\nelse\n  more_bees\nend\n"
+  },
+  {
+   "name": "comments_inside_array",
+   "input": "      [\n        Opus::Support::Command::TrackCaseAndConversation::TRACKING_LOCK,\n        # rubocop:disable PrisonGuard/PrivateModule\n        Opus::CIBot::Private::Model::PullRequest::TASK_LOCK,\n        # rubocop:enable PrisonGuard/PrivateModule\n        \"mastercom_network_dispute_claim_records_nil\",\n        \"mastercom_network_dispute_claim_record_locker_nil\",\n        \"issuing_funding_obligation_past_due_notification\",\n        # rubocop:disable PrisonGuard/PrivateModule\n        Opus::BankConnections::Network::Private::Command::RefreshImplicitEdgeCache::TASK_LOCK\n        # rubocop:enable PrisonGuard/PrivateModule\n      ]\n",
+   "expected": "[\n  Opus::Support::Command::TrackCaseAndConversation::TRACKING_LOCK,\n  # rubocop:disable PrisonGuard/PrivateModule\n  Opus::CIBot::Private::Model::PullRequest::TASK_LOCK,\n  # rubocop:enable PrisonGuard/PrivateModule\n  \"mastercom_network_dispute_claim_records_nil\",\n  \"mastercom_network_dispute_claim_record_locker_nil\",\n  \"issuing_funding_obligation_past_due_notification\",\n  # rubocop:disable PrisonGuard/PrivateModule\n  Opus::BankConnections::Network::Private::Command::RefreshImplicitEdgeCache::TASK_LOCK\n  # rubocop:enable PrisonGuard/PrivateModule\n]\n"
+  },
+  {
+   "name": "complex_numbers",
+   "input": "a = 1i\nb = 1i * 1i\nc = 12.3ri\n",
+   "expected": "a = 1i\nb = 1i * 1i\nc = 12.3ri\n"
+  },
+  {
+   "name": "complex_params",
+   "input": "def foo(a, b=nil, *args, &blk)\nend\n",
+   "expected": "def foo(a, b = nil, *args, &blk)\nend\n"
+  },
+  {
+   "name": "conditional_assign",
+   "input": "def foo\n  a = if a == b\n        puts(\"bees\")\n      elsif \"hi\"\n        \"hi2\"\n      else\n        puts(\"hi\")\n      end\nend\n",
+   "expected": "def foo\n  a = if a == b\n    puts(\"bees\")\n  elsif \"hi\"\n    \"hi2\"\n  else\n    puts(\"hi\")\n  end\nend\n"
+  },
+  {
+   "name": "conditionals_with_ending_comments",
+   "input": "spooky_expression_to_break_stuff!\n\nif is_true?\n  foo!\n  # did the thing\nelsif other_condition?\n  foo!\n  # still did the thing\nelse\n  foo!\n  # did the thing again\nend\n\nunless is_false?\n  foo!\n  # did the thing again\nelse\n  foo!\n  # did the thing\nend\n",
+   "expected": "spooky_expression_to_break_stuff!\n\nif is_true?\n  foo!\n  # did the thing\nelsif other_condition?\n  foo!\n  # still did the thing\nelse\n  foo!\n  # did the thing again\nend\n\nunless is_false?\n  foo!\n  # did the thing again\nelse\n  foo!\n  # did the thing\nend\n"
+  },
+  {
+   "name": "const_path_field_assignment",
+   "input": "Foo::Bar = 1\n",
+   "expected": "Foo::Bar = 1\n"
+  },
+  {
+   "name": "const_path_ref_class_definition",
+   "input": "class A::B\nend\n",
+   "expected": "class A::B\nend\n"
+  },
+  {
+   "name": "constant_opassign",
+   "input": "FOO &&= bar\nFOO  &&=  bar\n\nFOO ||= bar\nFOO  ||=  bar\n\nFOO += 1\nFOO  +=  1\nFOO -= 2\nFOO *= 3\n\nFoo::BAR &&= baz\nFoo::BAR  &&=  baz\n::BAR &&= baz\n\nFoo::BAR ||= baz\nFoo::BAR  ||=  baz\n::BAR ||= baz\n\nFoo::BAR += 1\nFoo::BAR  +=  1\n::BAR += 1\nFoo::BAR -= 2\n",
+   "expected": "FOO &&= bar\nFOO &&= bar\n\nFOO ||= bar\nFOO ||= bar\n\nFOO += 1\nFOO += 1\nFOO -= 2\nFOO *= 3\n\nFoo::BAR &&= baz\nFoo::BAR &&= baz\n::BAR &&= baz\n\nFoo::BAR ||= baz\nFoo::BAR ||= baz\n::BAR ||= baz\n\nFoo::BAR += 1\nFoo::BAR += 1\n::BAR += 1\nFoo::BAR -= 2\n"
+  },
+  {
+   "name": "constant_target",
+   "input": "FOO, x = values\nFOO,x = values\nFOO, BAR = 1, 2\n\nFoo::BAR, x = values\nFoo::BAR,x = values\n::BAR, x = values\nFoo::BAR, Baz::QUX = 1, 2\n",
+   "expected": "FOO, x = values\nFOO, x = values\nFOO, BAR = 1, 2\n\nFoo::BAR, x = values\nFoo::BAR, x = values\n::BAR, x = values\nFoo::BAR, Baz::QUX = 1, 2\n"
+  },
+  {
+   "name": "cursed_call_01",
+   "input": "  @Actor.spawn(\n    *args,\n    type: type,\n    &body\n  )\n",
+   "expected": "@Actor.spawn(\n  *args,\n  type: type,\n  &body\n)\n"
+  },
+  {
+   "name": "cvar",
+   "input": "class Cvar\n  @@converter = NullConverter\nend\n",
+   "expected": "class Cvar\n  @@converter = NullConverter\nend\n"
+  },
+  {
+   "name": "cvar_symbol",
+   "input": ":@@tacos\n",
+   "expected": ":@@tacos\n"
+  },
+  {
+   "name": "def_const",
+   "input": "def self.Array\nend\n\ndef Array\nend\n",
+   "expected": "def self.Array\nend\n\ndef Array\nend\n"
+  },
+  {
+   "name": "def_with_kw",
+   "input": "def defined?\nend\n",
+   "expected": "def defined?\nend\n"
+  },
+  {
+   "name": "defined",
+   "input": "defined?(::Baz)\n",
+   "expected": "defined?(::Baz)\n"
+  },
+  {
+   "name": "definitions_with_comments",
+   "input": "class Foo\n  def example(\n    # comment\n    a,\n    # comment\n    b:\n    # comment\n  )\n    # Some comments inside\n    # these are so insightful\n  end\n\n  def self.example(\n    # comment\n    a,\n    # comment\n    b:\n    # comment\n  )\n    # Some comments inside\n    # these are so insightful\n  end\nend\n",
+   "expected": "class Foo\n  def example(\n    # comment\n    a,\n    # comment\n    b:\n    # comment\n  )\n    # Some comments inside\n    # these are so insightful\n  end\n\n  def self.example(\n    # comment\n    a,\n    # comment\n    b:\n    # comment\n  )\n    # Some comments inside\n    # these are so insightful\n  end\nend\n"
+  },
+  {
+   "name": "defs_comment",
+   "input": "class A\n  def self.m\n    # @@formatted_op_names.compute_if_absent(operation_name) do\n    #   operation_name.to_s.split('_').collect(&:capitalize).join\n    # end\n    operation_name\n  end\nend\n",
+   "expected": "class A\n  def self.m\n    # @@formatted_op_names.compute_if_absent(operation_name) do\n    #   operation_name.to_s.split('_').collect(&:capitalize).join\n    # end\n    operation_name\n  end\nend\n"
+  },
+  {
+   "name": "defs_end_comment",
+   "input": "class A\n  def self.m\n    operation_name\n    # @@formatted_op_names.compute_if_absent(operation_name) do\n    #   operation_name.to_s.split('_').collect(&:capitalize).join\n    # end\n  end\nend\n",
+   "expected": "class A\n  def self.m\n    operation_name\n    # @@formatted_op_names.compute_if_absent(operation_name) do\n    #   operation_name.to_s.split('_').collect(&:capitalize).join\n    # end\n  end\nend\n"
+  },
+  {
+   "name": "defs_kw",
+   "input": "def self.for\nend\n",
+   "expected": "def self.for\nend\n"
+  },
+  {
+   "name": "dot2",
+   "input": "class Foo\n  def bees\n    [1,2,3][1..3]\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    [1, 2, 3][1..3]\n  end\nend\n"
+  },
+  {
+   "name": "dot3",
+   "input": "0...1\n",
+   "expected": "0...1\n"
+  },
+  {
+   "name": "double_splat",
+   "input": "foo(**kwargs)\n",
+   "expected": "foo(**kwargs)\n"
+  },
+  {
+   "name": "empty_block",
+   "input": "foo {}\n",
+   "expected": "foo { }\n"
+  },
+  {
+   "name": "empty_heredocs",
+   "input": "empty = <<~EMPTY\nEMPTY\n\nempty = <<-EMPTY\nEMPTY\n\nempty = <<EMPTY\nEMPTY\n\nempty = [\n  <<~EMPTY\n  EMPTY\n]\n\nempty = [\n  <<-EMPTY\n  EMPTY\n]\n\nempty = [\n  <<EMPTY\nEMPTY\n]\n",
+   "expected": "empty = <<~EMPTY\nEMPTY\n\nempty = <<-EMPTY\nEMPTY\n\nempty = <<EMPTY\nEMPTY\n\nempty = [\n  <<~EMPTY\n  EMPTY\n]\n\nempty = [\n  <<-EMPTY\n  EMPTY\n]\n\nempty = [\n  <<EMPTY\nEMPTY\n]\n"
+  },
+  {
+   "name": "empty_string_literal",
+   "input": "def foo\n  # Does nothing\n  \"\"\n  \n  \"\" \\\n    \"a\" \\\n    \"b\"\nend \n",
+   "expected": "def foo\n  # Does nothing\n  \"\"\n\n  \"\" \\\n    \"a\" \\\n    \"b\"\nend\n"
+  },
+  {
+   "name": "end_block",
+   "input": "END {\n  a\n}\n",
+   "expected": "END {\n  a\n}\n"
+  },
+  {
+   "name": "end_of_file_comments",
+   "input": "#\n# a\n#\n\nb\n\n#\n# a\n#\n",
+   "expected": "#\n# a\n#\n\nb\n\n#\n# a\n#\n"
+  },
+  {
+   "name": "endless_chain",
+   "input": "def first_valid = items.filter_map { |item| item if item.valid? }.first\n\ndef self.visible_names = items.filter_map { |item| item.name unless item.hidden? }.sort\n\ndef generated_class = Class.new { def name = \"generated\" }.new\n\ndef install_method = -> { def answer = 42 }.call\n\ndef first_name = items.map { |item| item.name }.first\n",
+   "expected": "def first_valid = items.filter_map { |item| item if item.valid? }.first\n\ndef self.visible_names = items.filter_map { |item| item.name unless item.hidden? }.sort\n\ndef generated_class = Class.new { def name = \"generated\" }.new\n\ndef install_method = -> { def answer = 42 }.call\n\ndef first_name = items.map { |item| item.name }.first\n"
+  },
+  {
+   "name": "first_rest_param",
+   "input": "def spawn(\n  *args,\n    type: @Actor.class,\n  channel: Promises::Channel.new,\n  environment: Environment,\n  name: nil,\n  executor: default_executor,\n  link: false,\n  monitor: false,\n  &body\n)\nend\n",
+   "expected": "def spawn(\n  *args,\n  type: @Actor.class,\n  channel: Promises::Channel.new,\n  environment: Environment,\n  name: nil,\n  executor: default_executor,\n  link: false,\n  monitor: false,\n  &body\n)\nend\n"
+  },
+  {
+   "name": "gvar_masgn",
+   "input": "$foo,   $bar = 1, 2\n$a, $b, $c = values\n",
+   "expected": "$foo, $bar = 1, 2\n$a, $b, $c = values\n"
+  },
+  {
+   "name": "gvar_opassign",
+   "input": "$foo ||= 1\n$bar    &&=    2\n$baz += 3\n$qux -= 4\n$quux *= 5\n",
+   "expected": "$foo ||= 1\n$bar &&= 2\n$baz += 3\n$qux -= 4\n$quux *= 5\n"
+  },
+  {
+   "name": "gvar_symbol",
+   "input": ":$a\n",
+   "expected": ":$a\n"
+  },
+  {
+   "name": "gvar_write",
+   "input": "$foo = 1\n$bar    =    \"hello\"\n$baz = :symbol\n",
+   "expected": "$foo = 1\n$bar = \"hello\"\n$baz = :symbol\n"
+  },
+  {
+   "name": "hash_comments",
+   "input": "{\n  # The rain has finally stopped;\n  # now just a thin stream trickles from the root.\n  all_night_the_incessant: \"cry of insects\",\n  # Wide awake, unable to sleep\n  leaning_on_my_pillow: \"I watch the pure bright rays of sunshine\"\n  # O, that my priest's robe were wide enough\n  # to gather up all the suffering people\n  # In this floating world.\n}\n",
+   "expected": "{\n  # The rain has finally stopped;\n  # now just a thin stream trickles from the root.\n  all_night_the_incessant: \"cry of insects\",\n  # Wide awake, unable to sleep\n  leaning_on_my_pillow: \"I watch the pure bright rays of sunshine\"\n  # O, that my priest's robe were wide enough\n  # to gather up all the suffering people\n  # In this floating world.\n}\n"
+  },
+  {
+   "name": "hash_interpolated_symbol_shorthand",
+   "input": "{ \"#{x}\": 1 }\n",
+   "expected": "{\"#{x}\": 1}\n"
+  },
+  {
+   "name": "hash_interpolated_symbol_shorthand_kwarg",
+   "input": "foo(\"#{x}\": 1)\n",
+   "expected": "foo(\"#{x}\": 1)\n"
+  },
+  {
+   "name": "hash_interpolated_symbol_shorthand_multi",
+   "input": "{ \"#{x}\": 1, \"#{y}\": 2 }\n{ a: 1, \"#{x}\": 2 }\n",
+   "expected": "{\"#{x}\": 1, \"#{y}\": 2}\n{a: 1, \"#{x}\": 2}\n"
+  },
+  {
+   "name": "heredoc_comment_header",
+   "input": "def cool_message\n  puts(\"cool\")\n\n  # Hey here's a cool message\n  # it's really cool\n  # I don't know, I need many lines of comments.\n  <<~TEXT\n  cool message here\n  share it\n  TEXT\nend\n",
+   "expected": "def cool_message\n  puts(\"cool\")\n\n  # Hey here's a cool message\n  # it's really cool\n  # I don't know, I need many lines of comments.\n  <<~TEXT\n    cool message here\n    share it\n  TEXT\nend\n"
+  },
+  {
+   "name": "heredoc_escape_sequence_indent",
+   "input": "<<~EOS\n  \\t*Source: /bats task\n  \\t*By*: #{self.created_by}\n  \\t*Filepath*: #{filename}\n  \\t*Tokens*: #{self.fields[:tokens]}\nEOS\n",
+   "expected": "<<~EOS\n  \\t*Source: /bats task\n  \\t*By*: #{self.created_by}\n  \\t*Filepath*: #{filename}\n  \\t*Tokens*: #{self.fields[:tokens]}\nEOS\n"
+  },
+  {
+   "name": "heredoc_indented_whitespace",
+   "input": "def foo\n  <<~THING\n  awfweaf \n    awefawef\n    \n    \n    \n  hi there\n  THING\n\n  <<-THING\n  \n  hi there\n  THING\nend\n",
+   "expected": "def foo\n  <<~THING\n    awfweaf\n      awefawef\n\n\n\n    hi there\n  THING\n\n  <<-THING\n\n  hi there\n  THING\nend\n"
+  },
+  {
+   "name": "heredoc_mixed_escape_lines",
+   "input": "<<~EOS\n  \\tLine starting with tab escape\n  Normal line without escape\n  \\sLine starting with space escape\n  Another normal line\n  \\t\\sLine with both escapes\nEOS\n",
+   "expected": "<<~EOS\n  \\tLine starting with tab escape\n  Normal line without escape\n  \\sLine starting with space escape\n  Another normal line\n  \\t\\sLine with both escapes\nEOS\n"
+  },
+  {
+   "name": "heredoc_multiple_escape_indent",
+   "input": "<<~EOS\n  \\t\\t\\tTriple tab escape\n  \\t\\tDouble tab escape\n  \\tSingle tab escape\nEOS\n",
+   "expected": "<<~EOS\n  \\t\\t\\tTriple tab escape\n  \\t\\tDouble tab escape\n  \\tSingle tab escape\nEOS\n"
+  },
+  {
+   "name": "heredoc_nonuniform_escape_indent",
+   "input": "<<~EOS\n    \\tMore indented line with escape\n  Less indented line\n    \\sAnother more indented with space escape\n  Back to less indent\nEOS\n",
+   "expected": "<<~EOS\n    \\tMore indented line with escape\n  Less indented line\n    \\sAnother more indented with space escape\n  Back to less indent\nEOS\n"
+  },
+  {
+   "name": "heredoc_space_escape_indent",
+   "input": "<<~EOS\n  \\sLeading space escape\n  \\s\\sDouble space escape\n  \\t\\sMixed tab and space escape\nEOS\n",
+   "expected": "<<~EOS\n  \\sLeading space escape\n  \\s\\sDouble space escape\n  \\t\\sMixed tab and space escape\nEOS\n"
+  },
+  {
+   "name": "heredoc_trailing_stuff",
+   "input": "module Adapter\n  class Test\n    describe \"start does\" do\n      it \"well\" do\n        Dir.mktmpdir do |root|\n\n          example_files.each { |file|\n            something_to_fill_the_block = do_work(file)\n\n            # Need a comment in here to botch things up.\n            more_work = do_work\n\n            error_message = <<~EOS\n              X with #{more_computation}.\n              This is outdated.\n\n              Another line\n\n              #{insert_computed_thing}\n            EOS\n            call_the_thing(with_an_arg, error_message)\n          }\n        end\n      end\n\n      it \"well\" do\n        Dir.mktmpdir do |root|\n\n          example_files.each { |file|\n            something_to_fill_the_block = do_work(file)\n\n            # Need a comment in here to botch things up.\n            more_work = do_work\n\n            error_message = <<~EOS\n              X with #{more_computation}.\n              This is outdated.\n\n              Another line\n\n              #{insert_computed_thing}\n            EOS\n            more_work\n          }\n        end\n      end\n    end\n  end\nend\n",
+   "expected": "module Adapter\n  class Test\n    describe \"start does\" do\n      it \"well\" do\n        Dir.mktmpdir do |root|\n\n          example_files.each { |file|\n            something_to_fill_the_block = do_work(file)\n\n            # Need a comment in here to botch things up.\n            more_work = do_work\n\n            error_message = <<~EOS\n              X with #{more_computation}.\n              This is outdated.\n\n              Another line\n\n              #{insert_computed_thing}\n            EOS\n            call_the_thing(with_an_arg, error_message)\n          }\n        end\n      end\n\n      it \"well\" do\n        Dir.mktmpdir do |root|\n\n          example_files.each { |file|\n            something_to_fill_the_block = do_work(file)\n\n            # Need a comment in here to botch things up.\n            more_work = do_work\n\n            error_message = <<~EOS\n              X with #{more_computation}.\n              This is outdated.\n\n              Another line\n\n              #{insert_computed_thing}\n            EOS\n            more_work\n          }\n        end\n      end\n    end\n  end\nend\n"
+  },
+  {
+   "name": "heredocs_with_comments",
+   "input": "HTML_HEADER = <<-EOF\n<!DOCTYPE html>\n<html lang='en'>\n<head>\n  <title>RSpec results</title>\n  <meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n  <meta http-equiv=\"Expires\" content=\"-1\" />\n  <meta http-equiv=\"Pragma\" content=\"no-cache\" />\n  <style type=\"text/css\">\n  body {\n    margin: 0;\n    padding: 0;\n    background: #fff;\n    font-size: 80%;\n  }\n  </style>\n  <script type=\"text/javascript\">\n    // <![CDATA[\n#{GLOBAL_SCRIPTS}\n    // ]]>\n  </script>\n  <style type=\"text/css\">\n#{GLOBAL_STYLES}\n  </style>\n</head>\n<body>\nEOF\n",
+   "expected": "HTML_HEADER = <<-EOF\n<!DOCTYPE html>\n<html lang='en'>\n<head>\n  <title>RSpec results</title>\n  <meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n  <meta http-equiv=\"Expires\" content=\"-1\" />\n  <meta http-equiv=\"Pragma\" content=\"no-cache\" />\n  <style type=\"text/css\">\n  body {\n    margin: 0;\n    padding: 0;\n    background: #fff;\n    font-size: 80%;\n  }\n  </style>\n  <script type=\"text/javascript\">\n    // <![CDATA[\n#{GLOBAL_SCRIPTS}\n    // ]]>\n  </script>\n  <style type=\"text/css\">\n#{GLOBAL_STYLES}\n  </style>\n</head>\n<body>\nEOF\n"
+  },
+  {
+   "name": "if_without_extra_parts",
+   "input": "class Foo\n  def bees\n    if a\n    end\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    if a\n    end\n  end\nend\n"
+  },
+  {
+   "name": "index_and_write",
+   "input": "foo[bar] &&= value\nfoo[0] &&= 1\nhash[:key] &&= \"new_value\"\narray[i + 1] &&= compute_value\nobj.data[key] &&= fallback\n",
+   "expected": "foo[bar] &&= value\nfoo[0] &&= 1\nhash[:key] &&= \"new_value\"\narray[i + 1] &&= compute_value\nobj.data[key] &&= fallback\n"
+  },
+  {
+   "name": "index_operator_write",
+   "input": "foo[bar] += value\nfoo[0] -= 1\nhash[:key] *= 2\narray[i + 1] /= divisor\nobj.data[key] += increment\ncounter[name] |= flag\nbits[index] &= mask\n",
+   "expected": "foo[bar] += value\nfoo[0] -= 1\nhash[:key] *= 2\narray[i + 1] /= divisor\nobj.data[key] += increment\ncounter[name] |= flag\nbits[index] &= mask\n"
+  },
+  {
+   "name": "inline_rescue",
+   "input": "a rescue b\n",
+   "expected": "a rescue b\n"
+  },
+  {
+   "name": "interpolated_regex",
+   "input": "/hello #{world}/\n/#{prefix}_foo_#{suffix}/i\n/\\A#{pattern}\\z/m\n%r{#{path}/files}\n",
+   "expected": "/hello #{world}/\n/#{prefix}_foo_#{suffix}/i\n/\\A#{pattern}\\z/m\n%r{#{path}/files}\n"
+  },
+  {
+   "name": "interpolated_x_string",
+   "input": "`echo #{name}`\n`ls #{dir}/files`\n`cat #{file} | grep #{pattern}`\n",
+   "expected": "`echo #{name}`\n`ls #{dir}/files`\n`cat #{file} | grep #{pattern}`\n"
+  },
+  {
+   "name": "it_parameter_complex",
+   "input": "result = [1, 2, 3, 4, 5]\n  .select { it.even? }\n  .map { it * 10 }\n  .reduce(0) { |sum, n| sum + n }\n",
+   "expected": "result = [1, 2, 3, 4, 5]\n  .select { it.even? }\n  .map { it * 10 }\n  .reduce(0) { |sum, n| sum + n }\n"
+  },
+  {
+   "name": "it_parameter_method_chain",
+   "input": "[\"hello\", \"world\"].map { it.upcase }\n",
+   "expected": "[\"hello\", \"world\"].map { it.upcase }\n"
+  },
+  {
+   "name": "it_parameter_multiline",
+   "input": "[1, 2, 3].map do\n  it * 2\nend\n",
+   "expected": "[1, 2, 3].map do\n  it * 2\nend\n"
+  },
+  {
+   "name": "it_parameter_nested",
+   "input": "[[1, 2], [3, 4]].map { it.map { it * 2 } }\n",
+   "expected": "[[1, 2], [3, 4]].map { it.map { it * 2 } }\n"
+  },
+  {
+   "name": "it_parameter_simple",
+   "input": "[1, 2, 3].map { it * 2 }\n",
+   "expected": "[1, 2, 3].map { it * 2 }\n"
+  },
+  {
+   "name": "ivar",
+   "input": "class Ivar\n  @converter = NullConverter\nend\n",
+   "expected": "class Ivar\n  @converter = NullConverter\nend\n"
+  },
+  {
+   "name": "ivar_symbol",
+   "input": ":@bees\n",
+   "expected": ":@bees\n"
+  },
+  {
+   "name": "kw_symbol",
+   "input": ":if\n",
+   "expected": ":if\n"
+  },
+  {
+   "name": "kwargs",
+   "input": "def foo(c, d=nil, a:, b: 3)\nend\n\nfoo(a: 1, b: 2)\n",
+   "expected": "def foo(c, d = nil, a:, b: 3)\nend\n\nfoo(a: 1, b: 2)\n"
+  },
+  {
+   "name": "kwargs_multiline",
+   "input": "a(\n  kwarg: bees\n)\n",
+   "expected": "a(\n  kwarg: bees\n)\n"
+  },
+  {
+   "name": "lambda_trailing_comment",
+   "input": "->(local) {\n  cached_connections = applications.map {|x| x}\n  return cached_connections.size == applications.size\n  # for now assume cache miss\n}\n\n-> {\n  y = x + 1\n  y * 2\n  # trailing comment\n}\n\n->(local) do\n  cached_connections = applications.map {|x| x}\n  return cached_connections.size == applications.size\n  # for now assume cache miss\nend\n\n-> do\n  y = x + 1\n  y * 2\n  # trailing comment\nend\n",
+   "expected": "-> (local) {\n  cached_connections = applications.map { |x| x }\n  return cached_connections.size == applications.size\n  # for now assume cache miss\n}\n\n-> {\n  y = x + 1\n  y * 2\n  # trailing comment\n}\n\n-> (local) do\n  cached_connections = applications.map { |x| x }\n  return cached_connections.size == applications.size\n  # for now assume cache miss\nend\n\n-> do\n  y = x + 1\n  y * 2\n  # trailing comment\nend\n"
+  },
+  {
+   "name": "line_broken_top_const_field",
+   "input": "::A\n::B::C = 3\n",
+   "expected": "::A\n::B::C = 3\n"
+  },
+  {
+   "name": "long_raise",
+   "input": "raise ArgumentError, \"this error message is very long very long it's cool lol look how long it is\"\n",
+   "expected": "raise ArgumentError, \"this error message is very long very long it's cool lol look how long it is\"\n"
+  },
+  {
+   "name": "many_arg_types",
+   "input": "class Foo\n  def self.machine\n    a.b(:a, :b, *c, &blk)\n  end\nend\n",
+   "expected": "class Foo\n  def self.machine\n    a.b(:a, :b, *c, &blk)\n  end\nend\n"
+  },
+  {
+   "name": "many_opassigns",
+   "input": "a ||= 10\na[10] ||= 3\na.b ||= 10\n(Foo.new).bar ||= 3\n",
+   "expected": "a ||= 10\na[10] ||= 3\na.b ||= 10\n(Foo.new).bar ||= 3\n"
+  },
+  {
+   "name": "many_splats",
+   "input": "[file, *scoped_id.split(\":\").map(&method(:Integer))]\n[*self,c,*d,e,nil,*a]\n[*a]\na.b(:a, :b, *c, &blk)\n[*[], *[]]\n",
+   "expected": "[file, *scoped_id.split(\":\").map(&method(:Integer))]\n[*self, c, *d, e, nil, *a]\n[*a]\na.b(:a, :b, *c, &blk)\n[*[], *[]]\n"
+  },
+  {
+   "name": "map_curly",
+   "input": "module Foo\n  def slowest_examples\n    groups.map { |a,b| b }\n    groups.map { |a,b|\n      a\n    }\n  end\nend\n",
+   "expected": "module Foo\n  def slowest_examples\n    groups.map { |a, b| b }\n    groups.map { |a, b|\n      a\n    }\n  end\nend\n"
+  },
+  {
+   "name": "massign",
+   "input": "class Foo\n  def bees\n    a, b = [1, 2]\n    (a, b) = [1, 2]\n    *nums = [a, b, c]\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    a, b = [1, 2]\n    (a, b) = [1, 2]\n    *nums = [a, b, c]\n  end\nend\n"
+  },
+  {
+   "name": "massign_omg",
+   "input": "desc = *foo\na = 1, *foo\na, b = 1, 2, *foo, a, *d\n(a, b) = 1, 2, *foo, a, *d\n",
+   "expected": "desc = *foo\na = 1, *foo\na, b = 1, 2, *foo, a, *d\n(a, b) = 1, 2, *foo, a, *d\n"
+  },
+  {
+   "name": "memoist",
+   "input": "memoize def foo\nend\n\nmemoize def foo(x, y, z)\n  aboiqjfdw\n  foo(bar, 1, 2)\nend\n",
+   "expected": "memoize def foo\nend\n\nmemoize def foo(x, y, z)\n  aboiqjfdw\n  foo(bar, 1, 2)\nend\n"
+  },
+  {
+   "name": "mlhs_params",
+   "input": "def foo((a, *x))\nend\n",
+   "expected": "def foo((a, *x))\nend\n"
+  },
+  {
+   "name": "mlhs_paren",
+   "input": "call do |arg, (paren1, paren2, (paren3, paren4))|\nend\n",
+   "expected": "call do |arg, (paren1, paren2, (paren3, paren4))|\nend\n"
+  },
+  {
+   "name": "more_breaks",
+   "input": "def a(&blk)\n  blk.call\nend\n\na do |\n  qweqweoiruqweoiruqweoiruqwioeruioeqwuoriqwuerioqewr,\n  qweoruiqweuroiqweurioqwueroieqwurioqwuerioqweuioruqweoir\n|\nend\n\n[\n  qwer,\n  qwer,\n  qwer,\n  qwer,\n  qwe,\n  rqw,\n  er,\n  qwe,\n  rqw,\n  erqw,\n  erqwe,\n  rqw,\n  er,\n  qwer,\n  qwe,\n  r,\n  qwer,\n  qwer,\n  qwe,\n  rqw,\n  erq,\n  wer,\n  qwer,\n  qwe,\n  r\n]\n\n[a, *b, c, *d]\n[\n  a,\n  *b,\n  c,\n  *d,\n  dqwefqwef,\n  qwef,\n  qwe,\n  fqwe,\n  fqwe,\n  fqwe,\n  fqwe,\n  fqwef,\n  qwef,\n  qwef,\n  qwe,\n  fqwe,\n  fqwe,\n  fqw,\n  efwqe,\n  fqe\n]\n",
+   "expected": "def a(&blk)\n  blk.call\nend\n\na do |\n    qweqweoiruqweoiruqweoiruqwioeruioeqwuoriqwuerioqewr,\n    qweoruiqweuroiqweurioqwueroieqwurioqwuerioqweuioruqweoir\n  |\nend\n\n[\n  qwer,\n  qwer,\n  qwer,\n  qwer,\n  qwe,\n  rqw,\n  er,\n  qwe,\n  rqw,\n  erqw,\n  erqwe,\n  rqw,\n  er,\n  qwer,\n  qwe,\n  r,\n  qwer,\n  qwer,\n  qwe,\n  rqw,\n  erq,\n  wer,\n  qwer,\n  qwe,\n  r\n]\n\n[a, *b, c, *d]\n[\n  a,\n  *b,\n  c,\n  *d,\n  dqwefqwef,\n  qwef,\n  qwe,\n  fqwe,\n  fqwe,\n  fqwe,\n  fqwe,\n  fqwef,\n  qwef,\n  qwef,\n  qwe,\n  fqwe,\n  fqwe,\n  fqw,\n  efwqe,\n  fqe\n]\n"
+  },
+  {
+   "name": "mrhs_add_star_2",
+   "input": "a = *d\na, b = 1, *d\n",
+   "expected": "a = *d\na, b = 1, *d\n"
+  },
+  {
+   "name": "mrhs_add_star",
+   "input": "desc = *foo\n",
+   "expected": "desc = *foo\n"
+  },
+  {
+   "name": "mrhs_new_from_args",
+   "input": "class Foo\n  def bees\n    a, b, c, d = a, b, c, d\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    a, b, c, d = a, b, c, d\n  end\nend\n"
+  },
+  {
+   "name": "multi_assign_method",
+   "input": "foo.bar = 1,2\n",
+   "expected": "foo.bar = 1, 2\n"
+  },
+  {
+   "name": "multi_return",
+   "input": "def foo2\n  return a\nend\n\ndef foo\n  return a,b,c\nend\n",
+   "expected": "def foo2\n  return a\nend\n\ndef foo\n  return a, b, c\nend\n"
+  },
+  {
+   "name": "multi_variable_binding",
+   "input": "def foo\n  some, method = self.method()\n  some, method = self.field.method\nend\n\ndef bar\n  (other, method) = self.method()\n  (other, method) = self.field.method\nend\n",
+   "expected": "def foo\n  some, method = self.method()\n  some, method = self.field.method\nend\n\ndef bar\n  (other, method) = self.method()\n  (other, method) = self.field.method\nend\n"
+  },
+  {
+   "name": "multiline_defs",
+   "input": "class Example\n  def example(\n    a,\n    b,\n    c:,\n    d: nil,\n    &blk\n  )\n    some_stuff!\n  end\n\n  def self.example(\n    a,\n    b,\n    c:,\n    d: nil,\n    &blk\n  )\n    some_stuff!\n  end\nend\n",
+   "expected": "class Example\n  def example(\n    a,\n    b,\n    c:,\n    d: nil,\n    &blk\n  )\n    some_stuff!\n  end\n\n  def self.example(\n    a,\n    b,\n    c:,\n    d: nil,\n    &blk\n  )\n    some_stuff!\n  end\nend\n"
+  },
+  {
+   "name": "multiline_method_params",
+   "input": "class ThingDoer\n  def self.do_some_things(\n    a:,\n    b:,\n    c:\n  )\n    do_stuff!\n  end\n\n  def do_some_things(\n    a:,\n    b:,\n    c:\n  )\n    do_stuff!\n  end\nend\n",
+   "expected": "class ThingDoer\n  def self.do_some_things(\n    a:,\n    b:,\n    c:\n  )\n    do_stuff!\n  end\n\n  def do_some_things(\n    a:,\n    b:,\n    c:\n  )\n    do_stuff!\n  end\nend\n"
+  },
+  {
+   "name": "multiline_single_quotes",
+   "input": "example = 'a\n  b\n     c\n d\n'\n\ndj_khaled_another_one = '\n  there\\'s a bunch of stuff in here\n  like newline characters(\\n) that don\\'t\n  \\n \\n actually become whitespace!\\n\n'\n\nquery = '\n  group {\n    person {\n      attribute {\n        slug\n      }\n    }\n    created\n    updated\n    otherPeople {\n      name\n    }\n  }\n'\n\nstring_with_slash = '\n  example \\\n  someone wrote this for some reason \\\\\n'\n",
+   "expected": "example = \"a\n  b\n     c\n d\n\"\n\ndj_khaled_another_one = \"\n  there's a bunch of stuff in here\n  like newline characters(\\\\n) that don't\n  \\\\n \\\\n actually become whitespace!\\\\n\n\"\n\nquery = \"\n  group {\n    person {\n      attribute {\n        slug\n      }\n    }\n    created\n    updated\n    otherPeople {\n      name\n    }\n  }\n\"\n\nstring_with_slash = \"\n  example \\\\\n  someone wrote this for some reason \\\\\n\"\n"
+  },
+  {
+   "name": "multiline_when_with_comment",
+   "input": "case num\nwhen\n  1,\n  2\n  # a\nend\n",
+   "expected": "case num\nwhen\n    1,\n    2\n  # a\nend\n"
+  },
+  {
+   "name": "nbsp",
+   "input": "\"​\"\n",
+   "expected": "\"​\"\n"
+  },
+  {
+   "name": "nested_block_breakable",
+   "input": "Util::Callsite.capture_query_callsite(collection: self.collection_name, allow_disabling: true) do\n  for_each_this do |obj|\n  end\nend\n",
+   "expected": "Util::Callsite.capture_query_callsite(collection: self.collection_name, allow_disabling: true) do\n  for_each_this do |obj|\n  end\nend\n"
+  },
+  {
+   "name": "nested_destructuring",
+   "input": "_a, (_b, _c) = []\n",
+   "expected": "_a, (_b, _c) = []\n"
+  },
+  {
+   "name": "next_with_args_inline_if",
+   "input": "items.map do |config|\n  next config if config.is_a?(UrlConfig)\nend\n",
+   "expected": "items.map do |config|\n  next config if config.is_a?(UrlConfig)\nend\n"
+  },
+  {
+   "name": "next_with_comments",
+   "input": "def foo\n  things.each do |thing|\n    if thing?\n      do_stuff\n    elsif other_thing?\n      # skip\n      next\n    end\n  end\nend\n\ndef foo\n  things.each do |thing|\n    if thing?\n      do_stuff\n    elsif other_thing?\n      # skip\n      next 1\n    end\n  end\nend\n",
+   "expected": "def foo\n  things.each do |thing|\n    if thing?\n      do_stuff\n    elsif other_thing?\n      # skip\n      next\n    end\n  end\nend\n\ndef foo\n  things.each do |thing|\n    if thing?\n      do_stuff\n    elsif other_thing?\n      # skip\n      next 1\n    end\n  end\nend\n"
+  },
+  {
+   "name": "no_mangle_jpy",
+   "input": "class Foo\n  def bar\n    '禁止商材'\n  end\nend\n",
+   "expected": "class Foo\n  def bar\n    \"禁止商材\"\n  end\nend\n"
+  },
+  {
+   "name": "no_multiline_call_in_string_embexpr",
+   "input": "<<~FOO\n  This is a #{omg.why_would_anyone_make_this(super_duper: \"extra long call in the middle\", of_this_embexpr: \"but like hey it probably exists somewhere and when it breaks it looks awful\").because_this.will_become_a_multiline_chain} sentences.\nFOO\n\ndef foo\n  \"This is a #{omg.why_would_anyone_make_this(super_duper: \"extra long call in the middle\", of_this_embexpr: \"but like hey it probably exists somewhere and when it breaks it looks awful\").because_this.will_become_a_multiline_chain} sentences.\"\nend\n",
+   "expected": "<<~FOO\n  This is a #{omg.why_would_anyone_make_this(super_duper: \"extra long call in the middle\", of_this_embexpr: \"but like hey it probably exists somewhere and when it breaks it looks awful\").because_this.will_become_a_multiline_chain} sentences.\nFOO\n\ndef foo\n  \"This is a #{omg.why_would_anyone_make_this(super_duper: \"extra long call in the middle\", of_this_embexpr: \"but like hey it probably exists somewhere and when it breaks it looks awful\").because_this.will_become_a_multiline_chain} sentences.\"\nend\n"
+  },
+  {
+   "name": "not",
+   "input": "a if not b\n",
+   "expected": "a if not b\n"
+  },
+  {
+   "name": "op_defs",
+   "input": "class Pet\n  def +(pet)\n  end\n\n  def <<(foo)\n  end\nend\n",
+   "expected": "class Pet\n  def +(pet)\n  end\n\n  def <<(foo)\n  end\nend\n"
+  },
+  {
+   "name": "opassign",
+   "input": "a ||= b\na &&= b\n",
+   "expected": "a ||= b\na &&= b\n"
+  },
+  {
+   "name": "optional_arg_in_middle",
+   "input": "def foo(c, a=1, b, e)\nend\n",
+   "expected": "def foo(c, a = 1, b, e)\nend\n"
+  },
+  {
+   "name": "other_requires",
+   "input": "ThingToCall.call(\n  require: \"not a regular require\",\n  other: \"value\"\n)\n\nrequire = bees!\nfoo(require: bar)\n\n{\n  :require => foo,\n  :other => 1\n}\n\n\"require#{foo}\"\n\nx = {require: 1, other: 2}\ny = {require:, other:}\n\ndef thing(require:)\n  require\nend\n",
+   "expected": "ThingToCall.call(\n  require: \"not a regular require\",\n  other: \"value\"\n)\n\nrequire = bees!\nfoo(require: bar)\n\n{\n  :require => foo,\n  :other => 1\n}\n\n\"require#{foo}\"\n\nx = {require: 1, other: 2}\ny = {require:, other:}\n\ndef thing(require:)\n  require\nend\n"
+  },
+  {
+   "name": "paren_with_multiple_expressions",
+   "input": "(\n  a\n  b\n)\n",
+   "expected": "(\n  a\n  b\n)\n"
+  },
+  {
+   "name": "percent_q_literal_backslash_before_quote",
+   "input": "y = %q{\\'}\nz = %q(it\\'s)\n",
+   "expected": "y = \"\\\\'\"\nz = \"it\\\\'s\"\n"
+  },
+  {
+   "name": "percent_q_upper_double_quote_delimiter",
+   "input": "x = %Q\"a\\\"b\"\ny = %\"a\\\"b\"\n",
+   "expected": "x = \"a\\\"b\"\ny = \"a\\\"b\"\n"
+  },
+  {
+   "name": "preserve_slash_u_strings",
+   "input": "class Foo\n  def bar\n    \"\\u0000\"\n  end\nend\n",
+   "expected": "class Foo\n  def bar\n    \"\\u0000\"\n  end\nend\n"
+  },
+  {
+   "name": "private_gets_trailing_blankline",
+   "input": "class Foo\n  def a\n  end\n\n  private\n\n  def bees\n  end\nend\n",
+   "expected": "class Foo\n  def a\n  end\n\n  private\n\n  def bees\n  end\nend\n"
+  },
+  {
+   "name": "procs",
+   "input": "foo(&a)\nfoo(&:b)\nfoo(\n  &:c\n)\nfoo(&(x||z))\n\nfoo do\nend\n\nfoo { x }\n",
+   "expected": "foo(&a)\nfoo(&:b)\nfoo(\n  &:c\n)\nfoo(&(x || z))\n\nfoo do\nend\n\nfoo { x }\n"
+  },
+  {
+   "name": "raise_args_forwarding",
+   "input": "def a(...) = raise(...)\n\ndef b(...) = raise(self, ...)\n\ndef c(...)\n  raise(ArgumentError, ...)\nend\n\nclass Error < StandardError\n  def self.call(...) = raise(self, ...)\nend\n",
+   "expected": "def a(...) = raise(...)\n\ndef b(...) = raise(self, ...)\n\ndef c(...)\n  raise(ArgumentError, ...)\nend\n\nclass Error < StandardError\n  def self.call(...) = raise(self, ...)\nend\n"
+  },
+  {
+   "name": "raise_omitted_hash_value",
+   "input": "def boom(cause)\n  raise(ArgumentError, \"message\", cause:)\nend\n\ndef retry_with(cause)\n  raise(RetryError, cause:)\n  cleanup\nend\n\nraise(Error, cause:) if cause\n",
+   "expected": "def boom(cause)\n  raise(ArgumentError, \"message\", cause:)\nend\n\ndef retry_with(cause)\n  raise(RetryError, cause:)\n  cleanup\nend\n\nraise(Error, cause:) if cause\n"
+  },
+  {
+   "name": "raise_star",
+   "input": "Proc.new { raise(*args) }\n",
+   "expected": "Proc.new { raise(*args) }\n"
+  },
+  {
+   "name": "rationals",
+   "input": "a = 12r\nb = 12.3r\n",
+   "expected": "a = 12r\nb = 12.3r\n"
+  },
+  {
+   "name": "redo",
+   "input": "class Foo\n  def bees\n    loop do\n      redo\n    end\n  end\nend\n\nFoo.machine\n",
+   "expected": "class Foo\n  def bees\n    loop do\n      redo\n    end\n  end\nend\n\nFoo.machine\n"
+  },
+  {
+   "name": "regexp_literal",
+   "input": "class Foo\n  def bees\n    %r{}\n    %r{bees}\n    /_color\\z/i\n    /_c.*olor\\z/i\n    /_c.*(ol)(or)\\z/i\n    /_c.*([ol])(or)\\z/i\n    /_c.*(\\[ol])(or)\\z/i\n    %r({})\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    %r{}\n    %r{bees}\n    /_color\\z/i\n    /_c.*olor\\z/i\n    /_c.*(ol)(or)\\z/i\n    /_c.*([ol])(or)\\z/i\n    /_c.*(\\[ol])(or)\\z/i\n    %r({})\n  end\nend\n"
+  },
+  {
+   "name": "req_optional_params",
+   "input": "module Foo\n  def slowest_examples(example, exception_presenter=Foo)\n  end\nend\n",
+   "expected": "module Foo\n  def slowest_examples(example, exception_presenter = Foo)\n  end\nend\n"
+  },
+  {
+   "name": "require_rails",
+   "input": "require \"bees\"\n\ndef foo\n  a.require(:bar)\nend\n",
+   "expected": "require \"bees\"\n\ndef foo\n  a.require(:bar)\nend\n"
+  },
+  {
+   "name": "require_relative",
+   "input": "require_relative \"../../blah\"\n",
+   "expected": "require_relative \"../../blah\"\n"
+  },
+  {
+   "name": "rescue_multiple",
+   "input": "class Foo\n  def bees\n  rescue A, B\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n  rescue A, B\n  end\nend\n"
+  },
+  {
+   "name": "rescue_no_class",
+   "input": "begin\nrescue => e\nend\n",
+   "expected": "begin\nrescue => e\nend\n"
+  },
+  {
+   "name": "rest_param_unpacking",
+   "input": "@header_line, _, *@row_lines = string.lines.to_a\n",
+   "expected": "@header_line, _, *@row_lines = string.lines.to_a\n"
+  },
+  {
+   "name": "retry",
+   "input": "class Foo\n  def bees\n    begin\n    rescue\n      retry\n    end\n  end\nend\n\nFoo.machine\n",
+   "expected": "class Foo\n  def bees\n    begin\n    rescue\n      retry\n    end\n  end\nend\n\nFoo.machine\n"
+  },
+  {
+   "name": "return0",
+   "input": "class Foo\n  def bees\n    return if a\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    return if a\n  end\nend\n"
+  },
+  {
+   "name": "shareable_constant",
+   "input": "# shareable_constant_value: literal\nCONST = { a: 1,   b:   2 }\n",
+   "expected": "# shareable_constant_value: literal\nCONST = {a: 1, b: 2}\n"
+  },
+  {
+   "name": "shorthand_hash",
+   "input": "a = 1\nb = 2\n\nsingle_line = {a:, b:}\n\nmulti_line = {\n    a:,\n    b:\n}\n",
+   "expected": "a = 1\nb = 2\n\nsingle_line = {a:, b:}\n\nmulti_line = {\n  a:,\n  b:\n}\n"
+  },
+  {
+   "name": "single_massign",
+   "input": "a, = foo\n",
+   "expected": "a, = foo\n"
+  },
+  {
+   "name": "single_quoted_backslash_hash_no_interpolation",
+   "input": "puts('\\#foo')\nputs('a\\#{b}c')\nputs('\\\\#{x}')\n",
+   "expected": "puts(\"\\\\#foo\")\nputs(\"a\\\\\\#{b}c\")\nputs(\"\\\\\\#{x}\")\n"
+  },
+  {
+   "name": "single_quoted_hash_interpolation_escape",
+   "input": "$g = 1\nputs('\"\\#$g\"')\n\n@g = 2\nputs('\"\\#@g\"')\n\nx = 3\nputs('\"\\#{x}\"')\nputs(%q{text with \\#{x} test})\n",
+   "expected": "$g = 1\nputs(\"\\\"\\\\\\#$g\\\"\")\n\n@g = 2\nputs(\"\\\"\\\\\\#@g\\\"\")\n\nx = 3\nputs(\"\\\"\\\\\\#{x}\\\"\")\nputs(\"text with \\\\\\#{x} test\")\n"
+  },
+  {
+   "name": "source_keywords",
+   "input": "__ENCODING__\n\n__FILE__\n\n__LINE__\n",
+   "expected": "__ENCODING__\n\n__FILE__\n\n__LINE__\n"
+  },
+  {
+   "name": "splat_case",
+   "input": "case\nwhen *a\nwhen c\nwhen d,e,f\nend\n",
+   "expected": "case\nwhen *a\nwhen c\nwhen d, e, f\nend\n"
+  },
+  {
+   "name": "splat_rescue",
+   "input": "begin\nrescue *a, b\nend\n",
+   "expected": "begin\nrescue *a, b\nend\n"
+  },
+  {
+   "name": "sqb_no_parens",
+   "input": "class Foo\n  def bees\n    a[1]\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    a[1]\n  end\nend\n"
+  },
+  {
+   "name": "star",
+   "input": "def slowest_examples\n  new(*options.keys)\nend\n",
+   "expected": "def slowest_examples\n  new(*options.keys)\nend\n"
+  },
+  {
+   "name": "start_of_file_comments",
+   "input": "#!/usr/bin/env ruby\n#frozen_string_literal: true\n\ndef foo\n  a\nend\n",
+   "expected": "#!/usr/bin/env ruby\n# frozen_string_literal: true\n\ndef foo\n  a\nend\n"
+  },
+  {
+   "name": "static_call",
+   "input": "CGI::escape(\"foo\")\n",
+   "expected": "CGI::escape(\"foo\")\n"
+  },
+  {
+   "name": "stmt_followed_by_do_block",
+   "input": "a\n\nb do\nend\n\ndef foo\n  a do\n  end\nend\n\na do\n  b do\n  end\nend\n",
+   "expected": "a\n\nb do\nend\n\ndef foo\n  a do\n  end\nend\n\na do\n  b do\n  end\nend\n"
+  },
+  {
+   "name": "string_concat",
+   "input": "\"One\" \"Two\" \"Three\" \"Four\"\n",
+   "expected": "\"One\" \\\n  \"Two\" \\\n  \"Three\" \\\n  \"Four\"\n"
+  },
+  {
+   "name": "string_concat_indent",
+   "input": "def foo\n  \"a\" \\\n    \"b\"\nend\n",
+   "expected": "def foo\n  \"a\" \\\n    \"b\"\nend\n"
+  },
+  {
+   "name": "string_first_item_is_embed",
+   "input": "__send__(:\"#{name}=\", value)\n",
+   "expected": "__send__(:\"#{name}=\", value)\n"
+  },
+  {
+   "name": "string_literal_with_class_interp",
+   "input": "a = \"bees\" \\\n  \"bees #{e.class} bees\"\n",
+   "expected": "a = \"bees\" \\\n  \"bees #{e.class} bees\"\n"
+  },
+  {
+   "name": "string_literals_with_escaped_quotes",
+   "input": "a = '\"'\n",
+   "expected": "a = \"\\\"\"\n"
+  },
+  {
+   "name": "super_comment",
+   "input": "def foo\n  asdfo\n\n  # do the super\n  super\nend\n",
+   "expected": "def foo\n  asdfo\n\n  # do the super\n  super\nend\n"
+  },
+  {
+   "name": "super_in_call_chain",
+   "input": "class Foo < Bar\n  def initialize(a)\n    @a = a\n    super().do_stuff!\n    super.other_stuff!\n  end\nend\n",
+   "expected": "class Foo < Bar\n  def initialize(a)\n    @a = a\n    super().do_stuff!\n    super.other_stuff!\n  end\nend\n"
+  },
+  {
+   "name": "super_keyword_comment_ordering",
+   "input": "def having_fun_isnt_hard_when_you_have_a_library_card\n  super\n  # Calling \"method_call\" after super\n  method_call\nend\n",
+   "expected": "def having_fun_isnt_hard_when_you_have_a_library_card\n  super\n  # Calling \"method_call\" after super\n  method_call\nend\n"
+  },
+  {
+   "name": "super_keyword_comment_ordering_spaces",
+   "input": "def having_fun_isnt_hard_when_you_have_a_library_card\n  super\n\n  # Calling \"method_call\" after super\n  method_call\nend\n",
+   "expected": "def having_fun_isnt_hard_when_you_have_a_library_card\n  super\n\n  # Calling \"method_call\" after super\n  method_call\nend\n"
+  },
+  {
+   "name": "super_with_block",
+   "input": "super do\nend\n\nsuper(1) do\nend\n\nclass X\n  def m(&blk)\n    # super-duper\n    super do |x|\n      yield(maybe_track(\"*\", x))\n    end\n  end\nend\n",
+   "expected": "super do\nend\n\nsuper(1) do\nend\n\nclass X\n  def m(&blk)\n    # super-duper\n    super do |x|\n      yield(maybe_track(\"*\", x))\n    end\n  end\nend\n"
+  },
+  {
+   "name": "super_with_empty_paren",
+   "input": "def bees\n  super()\nend\n",
+   "expected": "def bees\n  super()\nend\n"
+  },
+  {
+   "name": "symbol_arg",
+   "input": "assert_something(\n  foo,\n  :>,\n  0\n)\n",
+   "expected": "assert_something(\n  foo,\n  :>,\n  0\n)\n"
+  },
+  {
+   "name": "symbol_op",
+   "input": ":+\n",
+   "expected": ":+\n"
+  },
+  {
+   "name": "ternary",
+   "input": "success ? true : false\n",
+   "expected": "success ? true : false\n"
+  },
+  {
+   "name": "ternary_with_heredocs",
+   "input": "puts(\n  true ? <<EOS : <<EOS\n  foo\nEOS\n  bar\nEOS\n)\n",
+   "expected": "puts(\n  true ? <<EOS : <<EOS\n  foo\nEOS\n  bar\nEOS\n)\n"
+  },
+  {
+   "name": "to_proc_operator",
+   "input": "module Foo\n  def slowest_examples\n    example.bees(a, &:foo)\n\n    example.map(&:foo)\n  end\nend\n",
+   "expected": "module Foo\n  def slowest_examples\n    example.bees(a, &:foo)\n\n    example.map(&:foo)\n  end\nend\n"
+  },
+  {
+   "name": "top_const_field_assignment",
+   "input": "::Foo = 1\n",
+   "expected": "::Foo = 1\n"
+  },
+  {
+   "name": "top_const_ref",
+   "input": "class ::String\nend\n",
+   "expected": "class ::String\nend\n"
+  },
+  {
+   "name": "trailing_empty_star",
+   "input": "class Foo\n  def self.machine(a, b, *)\n  end\nend\n",
+   "expected": "class Foo\n  def self.machine(a, b, *)\n  end\nend\n"
+  },
+  {
+   "name": "unary",
+   "input": "def slowest_examples\n  -example.execution_result.run_time\n  +bees\n  !fees\nend\n",
+   "expected": "def slowest_examples\n  -example.execution_result.run_time\n  +bees\n  !fees\nend\n"
+  },
+  {
+   "name": "unary_numeric_sign_space_preserved",
+   "input": "+1.foo\n+ 1.foo\n+      1.foo\n-1.foo\n- 1.foo\nx = + 1\ny = - 1\n+ 1.0.foo\n- 1r.foo\n+ 1i.foo\n+1.0.foo\n-1r.foo\n+1i.foo\n+ +1\n+ -1\n+ foo.bar\n- foo.bar\n",
+   "expected": "+1.foo\n+ 1.foo\n+ 1.foo\n-1.foo\n- 1.foo\nx = + 1\ny = - 1\n+ 1.0.foo\n- 1r.foo\n+ 1i.foo\n+1.0.foo\n-1r.foo\n+1i.foo\n+ +1\n+ -1\n+foo.bar\n-foo.bar\n"
+  },
+  {
+   "name": "undef",
+   "input": "undef items_for\nundef :\"foo\"\n",
+   "expected": "undef items_for\nundef :\"foo\"\n"
+  },
+  {
+   "name": "unless",
+   "input": "unless a\nelse\nend\n\nunless a\nend\n",
+   "expected": "unless a\nelse\nend\n\nunless a\nend\n"
+  },
+  {
+   "name": "unless_mod",
+   "input": "a unless b\n",
+   "expected": "a unless b\n"
+  },
+  {
+   "name": "utf8_bom_header",
+   "input": "﻿# encoding: utf-8\n\nclass Foo\nend\n",
+   "expected": "﻿# encoding: utf-8\n\nclass Foo\nend\n"
+  },
+  {
+   "name": "w_arrays",
+   "input": "class Foo\n  def bees\n    a = %w[a b c]\n    a = %w[]\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    a = %w[a b c]\n    a = %w[]\n  end\nend\n"
+  },
+  {
+   "name": "weird_percent_strings",
+   "input": "%q|a b c|\n",
+   "expected": "\"a b c\"\n"
+  },
+  {
+   "name": "when_indent",
+   "input": "case type\nwhen AttemptType::WellsFargoUsUsdAchCredits\n  # pending for wellsACH\n  trace_number_response = TraceNumberResponse.pending\nelse\n# Default for all non-supported attempt types\n  trace_number_response = TraceNumberResponse.unsupported\nend\n\ncase type\nwhen Thing\n  # Do Nothing\n# Just Vibe\nelse\n# Default for all non-supported attempt types\n  T.absurd\nend\n\ncase type\nwhen Thing\n  # Do Nothing\nelse\n  # Still do nothing\nend\n",
+   "expected": "case type\nwhen AttemptType::WellsFargoUsUsdAchCredits\n  # pending for wellsACH\n  trace_number_response = TraceNumberResponse.pending\nelse\n  # Default for all non-supported attempt types\n  trace_number_response = TraceNumberResponse.unsupported\nend\n\ncase type\nwhen Thing\n  # Do Nothing\n  # Just Vibe\nelse\n  # Default for all non-supported attempt types\n  T.absurd\nend\n\ncase type\nwhen Thing\n  # Do Nothing\nelse\n  # Still do nothing\nend\n"
+  },
+  {
+   "name": "while",
+   "input": "while a == b\n  puts(\"a\")\nend\n",
+   "expected": "while a == b\n  puts(\"a\")\nend\n"
+  },
+  {
+   "name": "while_block_comment",
+   "input": "while do_something\n  # hi there\n  do_something_else\nend\n\nuntil do_something\n  # hi there\n  do_something_else\nend\n",
+   "expected": "while do_something\n  # hi there\n  do_something_else\nend\n\nuntil do_something\n  # hi there\n  do_something_else\nend\n"
+  },
+  {
+   "name": "yield0",
+   "input": "def foo\n  yield\nend\n",
+   "expected": "def foo\n  yield\nend\n"
+  },
+  {
+   "name": "yield0_in_ifop",
+   "input": "class Foo\n  def bees\n    x ? yield : nil\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    x ? yield : nil\n  end\nend\n"
+  },
+  {
+   "name": "yield",
+   "input": "class Foo\n  def bees\n    yield call(foo)\n  end\nend\n\ndef self.rubyfmt(&blk)\n  yield \"hello\"\n  # We've now yielded are about to set foo to 1\n  foo = 1\nend\n",
+   "expected": "class Foo\n  def bees\n    yield call(foo)\n  end\nend\n\ndef self.rubyfmt(&blk)\n  yield \"hello\"\n  # We've now yielded are about to set foo to 1\n  foo = 1\nend\n"
+  },
+  {
+   "name": "yield_comment",
+   "input": "def foo\n  asdfo\n\n  # do the yield\n  yield\nend\n",
+   "expected": "def foo\n  asdfo\n\n  # do the yield\n  yield\nend\n"
+  },
+  {
+   "name": "yield_in_ifop",
+   "input": "class Foo\n  def bees\n    x ? yield(x) : nil\n  end\nend\n",
+   "expected": "class Foo\n  def bees\n    x ? yield(x) : nil\n  end\nend\n"
+  },
+  {
+   "name": "yield_keyword_comment_ordering",
+   "input": "def having_fun_isnt_hard_when_you_have_a_library_card\n  yield\n  # Calling \"method_call\" after yield\n  method_call\nend\n",
+   "expected": "def having_fun_isnt_hard_when_you_have_a_library_card\n  yield\n  # Calling \"method_call\" after yield\n  method_call\nend\n"
+  },
+  {
+   "name": "yield_keyword_comment_ordering_spaces",
+   "input": "def having_fun_isnt_hard_when_you_have_a_library_card\n  yield\n\n  # Calling \"method_call\" after yield\n  method_call\nend\n",
+   "expected": "def having_fun_isnt_hard_when_you_have_a_library_card\n  yield\n\n  # Calling \"method_call\" after yield\n  method_call\nend\n"
+  },
+  {
+   "name": "yield_with_paren",
+   "input": "def bees!\n  return path if yield(path)\nend\n",
+   "expected": "def bees!\n  return path if yield(path)\nend\n"
+  },
+  {
+   "name": "zsuper",
+   "input": "def foo\n  super\nend\n",
+   "expected": "def foo\n  super\nend\n"
+  }
+ ]
+}

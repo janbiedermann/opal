@@ -415,7 +415,35 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   keywords, and only AST-asserted lines are rewritten — continuation lines
   stay verbatim, but constructs anchored on one use a computed
   continuation indent (enclosing bracket / unfinished-operator line + 2)
-  so chains like `foo(bar,\nbaz) do` stay idempotent.
+  so chains like `foo(bar,\nbaz) do` stay idempotent. The blank-line model
+  is line-based, not token-count-based: prism lexes a line's own newline as
+  a NEWLINE token *or* an IGNORED_NEWLINE token depending on lex state
+  (after `do |x|`, after a trailing operator, a comment line), and a
+  COMMENT token's span eats its line's newline — so a run of k blank
+  tokens means k or k-1 blank lines depending on whether the previous
+  token already closed its line; count newline CHARACTERS in the run and
+  subtract one only when the run's first newline is a line terminator
+  (the `do |x|\n\nbody` single blank = two tokens tripped this; so did
+  `# c\n\n\n# d`, where the comment closes its line from OUTSIDE the run).
+  A blank run after an unfinished line (`x = 1 +\n\n  2`) keeps its blank
+  line. Trailing spaces after the last newline must not add a second
+  final newline (test `source.slice(0, cursor)`, not `source`). The corpus
+  gate compares token TYPES+TEXTS with IGNORED_NEWLINE tokens filtered
+  (they are pure line structure the policy moves; NEWLINE separators
+  must match, plus the documented final-newline addition).
+- The rubyfmt fixture scoreboard (`spec/lib/lsp/pretty_printer.test.mjs`,
+  VSFORMAT.md G0): `spec/lib/fixtures/pretty_printer/rubyfmt.json` holds
+  the 220 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected
+  output preserves the token sequence — regenerate with `node
+  tasks/fmt/gen_rubyfmt_fixtures.mjs` against a built checkout under
+  `tmp/fmt/rubyfmt-src` (`git clone --depth 1 https://github.com/
+  fables-tales/rubyfmt && cargo build --release`; the binary is
+  `target/release/rubyfmt-main`, 166/388 pairs rewrite tokens and stay
+  out). It hard-gates token-safety/parse/idempotence on that adversarial
+  corpus and pins the exact-match score (168/220 at F1+F2) as the phase-G
+  ratchet. rubyfmt's whole fit policy: a breakable group renders single-
+  line unless it holds a hard element or exceeds 120 columns
+  (`render_queue_writer.rs`).
 - More x-string traps, each costing a debugging cycle: a **multiline**
   backtick body splices as a *statement* (in a method tail or assignment
   the value is silently dropped — `digest` returned undefined this way);
