@@ -100,6 +100,24 @@ describe("Builder", () => {
     assert.ok(newBuilder().build("stringio", { requirable: true }).toString().includes('Opal.modules["stringio"]'));
   });
 
+  test("registers an absolute-path module under the name Opal.normalize asks", () => {
+    // Opal.normalize drops the leading "/" at require time (its segment walk
+    // skips empty parts), so an absolute path the Builder bundles - like the
+    // fixture()-expanded autoload target ruby/spec uses - must be registered
+    // without it, or no runtime require can find the module back.
+    const dir = mkdtempSync(join(tmpdir(), "opal-abs-mod-"));
+    try {
+      writeFileSync(join(dir, "target.rb"), "ABS_TARGET = 42");
+      const out = newBuilder()
+        .buildStr(`autoload :AbsTarget, ${JSON.stringify(join(dir, "target.rb"))}\n`, join(dir, "prog.rb"))
+        .toString();
+      assert.ok(out.includes(`Opal.modules["${join(dir, "target").slice(1)}"]`));
+      assert.doesNotMatch(out, /Opal\.modules\["\/tmp\//);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("preserves the output order", () => {
     // (file5 is a .rb.erb template)
     const order = [...builderWithPaths().build("fixtures/build_order").toString().matchAll(/(FILE_[0-9]+)/g)].map((m) => m[1]);

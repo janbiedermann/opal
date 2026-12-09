@@ -85,13 +85,16 @@ class ::String < `String`
       return boxed;
     }
 
-    // The mutable character data of a boxed String: the [[StringData]] slot
-    // of a String object cannot be rewritten (its index properties are
-    // non-writable), so a boxed string that mutates (String#<<, #concat,
-    // #clear, ...) keeps its characters here instead. A boxed string must
-    // carry the slot from its first mutation: with a stale slot already
-    // present (an index written by outside JS) the primitive base and the
-    // slot would disagree.
+    // The character data of a boxed String rewritten in place: the
+    // [[StringData]] slot of a String object cannot be rewritten (its index
+    // properties are non-writable), so an in-place buffer write keeps its
+    // characters here instead. This seam serves the out-parameter APIs that
+    // CRuby documents as rewriting a caller's String - IO#read's out_string,
+    // Array#pack's buffer, the StringIO backend - NOT String mutators: Opal
+    // Strings carry no mutable character API (corelib/unsupported.rb keeps
+    // the NotImplementedError stubs). A rewritten box must carry the slot
+    // from its first write: with a stale slot already present (an index
+    // written by outside JS) the primitive base and the slot would disagree.
     function string_data(string) {
       return typeof string === "string" ? string : (string.$$chars ?? string.valueOf());
     }
@@ -112,8 +115,8 @@ class ::String < `String`
     Opal.set_string_data = set_string_data;
 
     // Every reader in corelib goes through valueOf (see the note at the top
-    // of this file), so the override gives the mutating methods one place
-    // to write. Primitives reach here through the boxing of `this`: they
+    // of this file), so the override gives the in-place buffer writes one
+    // visible place. Primitives reach here through the boxing of `this`: they
     // carry no $$chars and answer themselves. (The native valueOf is
     // captured and called for the unmutated case: `+this` inside valueOf
     // would run ToPrimitive, which calls this very valueOf again on a
@@ -135,62 +138,8 @@ class ::String < `String`
       return this.$$chars !== undefined ? this.$$chars : native_to_string.call(this);
     });
 
-    // The body of String#<< and String#concat: append one argument (a
-    // String-like object, or an Integer codepoint) to a boxed receiver.
-    // CRuby keeps the receiver's tag, except that an untagged receiver
-    // adopts the argument's tag ("".encode(US_ASCII) << "x".encode(UTF_8)
-    // is UTF-8); two non-empty different tags go through the same
-    // Encoding.compatible? check the other multi-string operations use.
-    function string_append(self, arg) {
-      // (Opal.deny_frozen_access is the corelib's shared frozen guard; it is
-      // not one of this file's # helpers: bindings, so name it through Opal)
-      if (typeof self === "string")
-        $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + self + '"', new Map([["receiver", self]]));
-      Opal.deny_frozen_access(self);
-
-      let chars, adopt = null;
-      if (typeof arg === "number") {
-        if (arg < 0 || arg > 0x10FFFF || (arg >= 0xD800 && arg <= 0xDFFF) ||
-            (self.encoding && self.encoding.name !== "UTF-8" &&
-             self.encoding.name !== "ASCII-8BIT" && self.encoding.name !== "US-ASCII" && arg > 0xFF))
-          $raise(Opal.RangeError, arg + " out of char range");
-        chars = String.fromCodePoint(arg);
-      } else {
-        arg = $coerce_to(arg, Opal.String, 'to_str');
-        chars = string_data(arg);
-        const self_enc = resolved_encoding(self), arg_enc = resolved_encoding(arg);
-        if (self_enc && arg_enc && self_enc !== arg_enc) {
-          const comp = #{::Encoding}['$compatible?'](self, arg);
-          if (comp === nil) {
-            if (string_data(self).length !== 0 && chars.length !== 0) {
-              $raise(Opal.Encoding['$const_get']('CompatibilityError'),
-                'incompatible character encodings: ' + self_enc.name + ' and ' + arg_enc.name);
-            }
-          } else {
-            // CRuby associates the compatible encoding into the receiver
-            // (rb_str_buf_append's rb_enc_check): "" << "x".b adopts
-            // BINARY, and an ASCII-only UTF-8 receiver << "\x9c".b turns
-            // BINARY too; an ASCII-only argument answers the receiver's
-            // own tag, which makes that assignment a no-op.
-            adopt = comp;
-          }
-        }
-      }
-
-      const before = string_data(self);
-      set_string_data(self, before + chars);
-      if (adopt) {
-        self.encoding = adopt;
-        self.binary_encoding = adopt;
-      }
-      if (self.encoding === undefined && arg.encoding !== undefined) {
-        self.encoding = arg.encoding;
-        self.binary_encoding = arg.binary_encoding;
-      }
-      return self;
-    }
-    // the def bodies below are separate x-strings, they reach it through Opal
-    Opal.string_append = string_append;
+    // (String#<<, #concat and #clear are NotImplementedError stubs in
+    // corelib/unsupported.rb: Opal Strings carry no mutable character API.)
 
     let UTF8_ENCODING; // the Encoding::UTF-8 object, taken on first use
 
@@ -1105,9 +1054,9 @@ class ::String < `String`
   def +@
     # (CRuby's +@ copies "optimized" literal strings and answers self for
     # anything already mutable. A primitive String is Opal's frozen literal,
-    # so the copy becomes a boxed String object: the mutating methods carry
-    # its characters in the $$chars slot (see the note at the top of this
-    # file); boxed receivers are already mutable and answer themselves.)
+    # so the copy becomes a boxed String object (the $$chars seam at the top
+    # of this file is what lets the IO#read/Array#pack/StringIO buffer writes
+    # rewrite such a box in place); boxed strings answer themselves.)
     %x{
       if (typeof self === 'string' || self.$$frozen) return self.$dup();
       return self;
@@ -1125,19 +1074,6 @@ class ::String < `String`
   # site, so instance_method(:dedup) == instance_method(:-@) holds through
   # the alias's shared body).
   alias dedup -@
-
-  def <<(string)
-    # Appends the given argument to self, returning self; an Integer arg
-    # is appended as its codepoint. Frozen receivers raise FrozenError -
-    # a String literal is frozen, so this lands on boxed strings (+"x",
-    # String.new, dup, and literals in files with
-    # # frozen_string_literal: false).
-    %x{
-      if (arguments.length !== 1)
-        $raise(Opal.ArgumentError, "wrong number of arguments (given " + arguments.length + ", expected 1)");
-      return Opal.string_append(self, string);
-    }
-  end
 
   def <=>(other)
     if other.respond_to? :to_str
@@ -1767,32 +1703,22 @@ class ::String < `String`
     }
   end
 
-  def clear
-    # Empties self, returning self; see String#<< for the boxed-receiver
-    # note. The encoding tags survive.
-    %x{
-      if (typeof self === "string")
-        $raise(Opal.FrozenError, 'can\'t modify frozen String: "' + self + '"', new Map([["receiver", self]]));
-      Opal.deny_frozen_access(self);
-      set_string_data(self, "");
-      return self;
-    }
-  end
+  # (String#clear is a NotImplementedError stub in corelib/unsupported.rb.)
 
   # Ruby 4.1 bit operations: bit_get/bit_set?/bit_count read, while
-  # bit_set/bit_clear/bit_flip rewrite the receiver and answer self,
-  # bitwise_and/or/xor/not answer a new BINARY-tagged String, and the
-  # bang pair of the bitwise family rewrites the receiver. Bit offsets
-  # count BYTES: Opal Strings carry characters, so the family is exact
-  # for ASCII-compatible tags (the binary-tagged receivers ruby/spec
-  # pins) and treats characters as bytes otherwise. The mutating
-  # methods work through the boxed-receiver $$chars layer (the specs
-  # mutate +@ boxes); a frozen receiver is refused only when the box
-  # carries $$frozen - a frozen String LITERAL reaches the body as an
-  # unfrozen auto-box, indistinguishable from a real one, and the
-  # ".freeze raises FrozenError" examples stay filtered as the
-  # frozen-literal model gap (the same reason a primitive-variable
-  # mutation answers a mutated copy without mutating the variable).
+  # bit_set/bit_clear/bit_flip and the bang pair of the bitwise family
+  # answer the modified copy, bitwise_and/or/xor/not answer a new
+  # BINARY-tagged String. Bit offsets count BYTES: Opal Strings carry
+  # characters, so the family is exact for ASCII-compatible tags (the
+  # binary-tagged receivers ruby/spec pins) and treats characters as bytes
+  # otherwise. Opal Strings are immutable, so the bangs and bit_set/
+  # bit_clear/bit_flip never rewrite the receiver - the copy-and-return
+  # model of bytesplice/append_as_bytes; the "returns self" and read-back
+  # examples stay filtered as the mutation model gap. A frozen String
+  # literal is an immutable primitive carrying no $$frozen flag, so the
+  # frozen guard cannot see it: the ".freeze raises FrozenError" examples
+  # stay filtered as the frozen-literal model gap, exactly as the
+  # bytesplice/append_as_bytes ones.
   %x{
     function bit_lsb(lsb_first) {
       if (lsb_first === undefined || lsb_first === true) return true;
@@ -1840,7 +1766,10 @@ class ::String < `String`
     }
 
     // mode: 0 set, 1 clear, 2 flip
-    function bit_mutate(self, begin, len, lsb, mode) {
+    // bit_set/bit_clear/bit_flip answer the modified copy (mode: 0 set,
+    // 1 clear, 2 flip): Opal Strings are immutable, so the receiver is
+    // never rewritten (the bytesplice/append_as_bytes copy-and-return model).
+    function bit_copy(self, begin, len, lsb, mode) {
       var data = string_data(self), n = data.length, codes = new Array(n);
       for (var i = 0; i < n; i++) codes[i] = data.charCodeAt(i);
       bit_each(begin, len, lsb, function (bit, bi, mask) {
@@ -1848,7 +1777,7 @@ class ::String < `String`
                 : mode === 1 ? (codes[bi] & ~mask & 0xff)
                 : (codes[bi] ^ mask);
       });
-      set_string_data(self, String.fromCharCode.apply(null, codes));
+      return Opal.str(String.fromCharCode.apply(null, codes), self.$encoding());
     }
 
     function bit_combine(a, b, mode) {
@@ -1901,8 +1830,7 @@ class ::String < `String`
           #{::Kernel.raise ::IndexError, "bit range out of range"};
       }
 
-      bit_mutate(self, begin, len, lsb, mode);
-      return self;
+      return bit_copy(self, begin, len, lsb, mode);
     }
 
     // Shared body of the bitwise bangs (mode 3 is bitwise_not!).
@@ -1918,8 +1846,7 @@ class ::String < `String`
         out = bit_combine(a, string_data(other), mode);
       }
 
-      set_string_data(self, out);
-      return self;
+      return Opal.str(out, self.$encoding());
     }
   }
 
@@ -2091,13 +2018,7 @@ class ::String < `String`
     }
   end
 
-  def concat(*args)
-    # Appends each argument to self, returning self; see String#<<.
-    %x{
-      for (const arg of args) Opal.string_append(self, arg);
-      return self;
-    }
-  end
+  # (String#concat is a NotImplementedError stub in corelib/unsupported.rb.)
 
   def count(*sets)
     %x{
