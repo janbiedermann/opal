@@ -1,8 +1,16 @@
 # VSDEBUG.md — visual debugging of Opal programs in VS Code (working document)
 
-Status: research findings, Dec 2026. Branch `embrace_and_debug`. This is the
+Status: **shipped**, Dec 2026. Branch `embrace_and_debug`. This is the
 design doc promised by `VS CODE.md` §8 decision 4 (debugger half; the formatter
-doc is still pending). Nothing here is implemented yet.
+doc is still pending). Both milestones implemented: **M-A** (js-debug flow:
+the compiler option `--xstring-source-maps`, the extension command
+`Opal: Debug File`, the dir-mode map bridge in `builder.mjs`) and **M-B**
+(the `opal` DAP adapter: `vscode/adapter/` bundled to `vendor/opal-dap.mjs`,
+contributed as debug type `"opal"`, command `Opal: Debug File (Ruby
+Adapter)`). §10 and §11 carry the as-built state; §7/§8 read as the decided
+history. Every leg runs in CI: the `vscode` suite's e2e (`vscode/test/
+adapter.test.mjs`) plus the headless editor leg (`vscode/test/editor.test.mjs`
+driving `vscode/test/integration/suite.cjs`).
 
 Everything below marked **VERIFIED** was probed end-to-end in this repository
 (VS Code 1.149 headless, bundled js-debug 1.140.1, Node.js 22/24, Opal tree at
@@ -53,7 +61,9 @@ stack, variables, exception handling, debug console — for all three shapes of
   rejected with evidence (§8).
 * Recommended sequence: **A first, then B's features folded into an inline
   adapter** — the extension can ship A's launch-config generation immediately
-  without any new debugger code.
+  without any new debugger code. **Done in that order**: M-A shipped first
+  (§10), then M-B's inline adapter (§11); both are pinned by the editor leg
+  under their own commands.
 
 ## 2. How VS Code debugging composes
 
