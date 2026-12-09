@@ -935,13 +935,15 @@ module ::Opal
     real =
       begin
         ::File.realpath(path)
-      rescue ::SystemCallError
+      rescue ::SystemCallError, ::NotImplementedError
+        # (browser platforms answer NotImplementedError for realpath - the
+        # expand_path fallback below is the honest dirname there)
         begin
           # (the JS concatenation, not "…#{}…" : this file boots before
           # runtime/string defines Opal.dstr, so the helper line here would
           # capture an undefined $dstr for the whole process)
           ::File.realpath(`String(#{path}) + ".rb"`)
-        rescue ::SystemCallError
+        rescue ::SystemCallError, ::NotImplementedError
           ::File.expand_path(path)
         end
       end
