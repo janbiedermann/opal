@@ -88,11 +88,20 @@ describe("whitespace edits, tokens untouched", () => {
     assert.equal(fmt("\n\nx = 1\n"), "x = 1\n");
     assert.equal(fmt("x = 1\n\n\n"), "x = 1\n");
     assert.equal(fmt("x = 1\n\ny = 2\n"), "x = 1\n\ny = 2\n");
+    // prism lexes the newline of an OPEN construct (its terminator needs no
+    // NEWLINE token) as a blank token too: one blank line after `do |x|` is
+    // one blank line, not two.
+    assert.equal(fmt("foo do |x|\n\n  x\nend\n"), "foo do |x|\n\n  x\nend\n");
+    assert.equal(fmt("foo do |x|\n\n\n  x\nend\n"), "foo do |x|\n\n  x\nend\n");
   });
 
   test("line continuations survive (their newline is a blank token too)", () => {
+    // prism lexes the newline of an unfinished line (`+`) as IGNORED_NEWLINE
+    // like a blank line's. The run's first newline closes the unfinished
+    // line, so a blank line after it is a real blank and stays (max one).
     assert.equal(fmt("x = 1 +\n  2\n"), "x = 1 +\n  2\n");
-    assert.equal(fmt("x = 1 +\n\n  2\n"), "x = 1 +\n  2\n");
+    assert.equal(fmt("x = 1 +\n\n  2\n"), "x = 1 +\n\n  2\n");
+    assert.equal(fmt("x = 1 +\n\n\n  2\n"), "x = 1 +\n\n  2\n");
   });
 
   test("a document that does not parse is left to the parse gate", () => {
@@ -191,19 +200,15 @@ describe("the corpus gate: formatting Opal's own Ruby never changes a program", 
     .sort((a, b) => a.start - b.start)
     .map((t) => [t.type, src.slice(t.start, t.end)]);
 
-  // The blank-run policy applied to a token sequence: interior runs of
-  // blank tokens collapse to one, leading/trailing runs drop.
-  const withPolicy = (ts) => {
-    const out = [];
-    for (let i = 0; i < ts.length; i++) {
-      if (ts[i][0] !== BLANK) { out.push(ts[i]); continue; }
-      let j = i;
-      while (j + 1 < ts.length && ts[j + 1][0] === BLANK) j++;
-      if (i > 0 && j + 1 < ts.length) out.push(ts[i]);
-      i = j;
-    }
-    return out;
-  };
+  // The gate: every token survives. IGNORED_NEWLINE tokens (blank lines
+  // and open-construct terminators) are pure line structure - the
+  // blank-run policy in layout() moves them and the unit tests pin that
+  // policy. NEWLINE tokens, the statement separators, must match, with
+  // one exception: the final-newline rule adds one when the source lacks
+  // it (a promise, see the unit tests).
+  const meaningful = (src) => tokens(src)
+    .filter(([t]) => t !== BLANK)
+    .map(([t, x]) => `${t}\u0000${x}`).join("\u0001");
 
   const files = [];
   const walk = (dir) => {
@@ -227,8 +232,8 @@ describe("the corpus gate: formatting Opal's own Ruby never changes a program", 
         failures.push(`${f}: formatting introduced a parse error`);
         continue;
       }
-      const a = withPolicy(tokens(src)).map(([t, x]) => `${t}\u0000${x}`).join("\u0001");
-      const b = tokens(out).map(([t, x]) => `${t}\u0000${x}`).join("\u0001");
+      const a = meaningful(src);
+      const b = meaningful(out);
       if (a !== b) failures.push(`${f}: the token sequence changed`);
       if (fmt(out) !== out) failures.push(`${f}: not idempotent`);
     }
