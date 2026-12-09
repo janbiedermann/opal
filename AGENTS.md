@@ -1691,29 +1691,39 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (the shape): a bang that "computes and answers the new value" on a
   primitive while really mutating (and raising FrozenError) on a box is a
   semantic divergence inside one class String - a hard no-go (a whole
-  String-mutators batch was REVERTED for exactly this). Mutable String
-  methods - the bang pair, `[]=`, `slice!`, `setbyte`, `insert`, `prepend`,
-  `replace` - stay NotImplementedError stubs in corelib/unsupported.rb:
-  Opal does not support mutating Strings, and won't in the foreseeable
-  future; their specs stay filtered as the mutation/frozen-literal model
-  gap. The pre-existing `<<`/`concat`/`clear` box layer predates this rule:
-  don't widen its divergence.
-- Boxed mutable String mutation (`<<`/`concat`/`clear`, the String family close):
-  a `new String(...)` object cannot rewrite its [[StringData]] slot (its index
-  properties are non-writable), so a mutating boxed string keeps its characters in
-  an own `$$chars` property that `String.prototype.valueOf`/`#toString` read. Both
-  natives must be CAPTURED before the overrides (calling `this.toString()`, or
-  `String.prototype.valueOf`, after them re-enters and overflows the stack - and
+  String-mutators batch was REVERTED for exactly this, and so was the
+  `<<`/`concat`/`clear` boxed-String layer that briefly shipped: Opal has
+  NO mutable String API). All mutators - the bang pair, `[]=`, `slice!`,
+  `setbyte`, `insert`, `prepend`, `replace`, `<<`, `concat`, `clear` -
+  stay NotImplementedError stubs in corelib/unsupported.rb: their specs
+  stay filtered as the mutation/frozen-literal model gap. The Ruby-4.1
+  bit mutators (`bit_set`/`bit_clear`/`bit_flip`,
+  `bitwise_and!`/`or!`/`xor!`/`not!`) answer the modified COPY like
+  bytesplice/append_as_bytes, their "returns self"/read-back examples
+  filtered with it. Specs whose OWN harness accumulates into a String
+  die too and are filtered per family: mspec's `ScratchPad <<` (the
+  IO#puts family, ARGF.getc's shared example, the endless-method
+  method_spec name), and ruby/spec's zlib chunk pins (`+'' << chunk`
+  bodies and one before-each). Ported Ruby code concatenates instead
+  (`msg += ...`, or Array + `join` - see the gem/bundler builder rule;
+  stdlib/irb/command/base.rb `wrap_lines` was the last String-receiver
+  `<<` and went to `current = current + part`).
+- Internal `$$chars` seam (NOT a String API): the out-parameter APIs CRuby
+  documents as rewriting a caller's String in place - IO#read's
+  `out_string`, Array#pack's buffer, the StringIO backend (`commit_string`)
+  - write boxed receivers through `Opal.string_data`/`Opal.set_string_data`:
+  a `new String(...)` object cannot rewrite its [[StringData]] slot (its
+  index properties are non-writable), so the rewritten box keeps its
+  characters in an own `$$chars` property that `String.prototype.valueOf`
+  and `#toString` read. Both natives must be CAPTURED before the
+  overrides (calling `this.toString()`, or `String.prototype.valueOf`,
+  after them re-enters and overflows the stack - and
   `+this` inside valueOf is the same ToPrimitive trap). valueOf must answer a
   primitive: the compiler emits `switch (x.valueOf())` for case/when and a switch
   compares with === (a boxed answer silently misses every `when` - it killed mspec's
   boot through `SpecGuard.ruby_version`). The base value and length/index views stay
   stale (non-configurable): every corelib reader goes through valueOf/toString, the
-  contract stated at the top of corelib/string.rb. `Opal.string_append` is the shared
-  guard body (primitive receiver -> FrozenError, Integer-codepoint RangeError,
-  to_str coercion, Encoding.compatible? check, empty receiver adopts the argument's
-  tag); `<<`/`concat`/`clear` had to be REMOVED from the corelib/unsupported.rb stub
-  list - it loads after and would redefine them. Stub pairs need a real `alias`
+  contract stated at the top of corelib/string.rb. Stub pairs need a real `alias`
   where CRuby has one (next!/succ!): the define_method loop answers two bodies and
   the `instance_method(:x) == instance_method(:y)` pins fail. What stays unfixable:
   CRuby 3.4+ copies "optimized" literals through +@ and Opal marks literals as
@@ -1725,9 +1735,10 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   ToPrimitive through the overridden `toString` and see the current
   characters. An `if (self.length === 0)` guard in a corelib fast path is a
   latent bug that any *new* in-place box writer turns live (the StringIO
-  family's eager `commit_string` did): `String#chomp` returning self on a
-  `+""`+`<<` box silenced exe/irb's result echo (the port buffers each
-  result through `StringIO.new(+'')` + ColorPrinter). string.rb's readers
+  family's eager `commit_string` did): `String#chomp` returning self on an
+  in-place-rewritten `StringIO.new(+'')` backend box silenced exe/irb's
+  result echo (the port buffers each result through `StringIO.new(+'')` +
+  ColorPrinter). string.rb's readers
   now valueOf first (`empty?`'s comment there is the pattern); grep
   `self\.length` before adding a String fast path. UTF-16/32-style
   `Encoding#bytes`/`#byte_at` still read native views, so in-place
@@ -2732,11 +2743,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (probed against the CRuby fixture, contra the RFC). `String#*` must
   re-tag its result `Opal.str(result, self.$encoding())` (an untagged
   answer re-reads ASCII-8BIT characters as UTF-8 - `[0xCF].pack*2` answers
-  [195,143,195,143]) and `String#<<` associates the *compatible* encoding
-  into the receiver, like CRuby's rb_str_buf_append: the empty receiver
-  adopts the argument's tag and an ASCII-only UTF-8 receiver `<< "\x9c".b`
-  turns BINARY - go through `Encoding.compatible?`'s returned object,
-  identity against the tag object does not hold. GzipReader's paragraph
+  [195,143,195,143]). The chunk-accumulation specs (`+'' << chunk` bodies)
+  sit filtered as the mutable-String model gap. GzipReader's paragraph
   `gets("")` returns through the first `\n\n` but drains the further
   newlines after it (probed). `Deflate#set_dictionary` (node has no
   deflateSetDictionary) and `Deflate#params` (the spec mutates its String
