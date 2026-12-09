@@ -280,7 +280,7 @@
         "opal.server.formatter": {
           "type": "string",
           "default": "",
-          "description": "Optional external formatter command (e.g. \"st --baseline\"); the server pipes the document to it and applies its stdout. Leave empty to advertise no formatter."
+          "description": "Formatter: \"builtin\" runs the server's whitespace-only formatter (indent + spacing, never changes tokens); or an external command (e.g. \"st --baseline\") the server pipes the document to and applies its stdout. Leave empty to advertise no formatter."
         },
         "opal.server.trace": {
           "type": "string",

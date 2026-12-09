@@ -253,12 +253,16 @@ dependency — but it is not part of the recommended scope.
   map yet — it fires on mid-typing buffers that usually do not parse, so
   its previous-line heuristic stays; revisit if an AST-free answer is ever
   needed there.
-* **F3 — seam + settings + docs** (~1 day): `opal.server.formatter` gains
-  the `builtin` value (default stays ""/none so nothing changes under
-  existing users; the extension may default NEW workspaces to builtin —
-  open question); capability advertised when `builtin` or a command is
-  set; `docs/LSP.md` §9 gets the new P-line, `docs/vscode.md` the Format
-  block, `VS CODE.md` §"formatting" rows updated.
+* **F3 — seam + settings + docs: DONE.** `opal.server.formatter` takes the
+  value `builtin` (free-form string stays, so any command still works;
+  default stays "" = none, nothing changes under existing users — the
+  extension does NOT default new workspaces to builtin). The capability
+  gate already keyed on the value being non-null, so `builtin` advertises
+  it with no server change; `OPAL_LSP_FORMATTER=builtin` works for
+  environment clients. Docs: docs/LSP.md §9 gains the P9 entry, docs/vscode.md
+  fixed the stale `opal.format.command` mention (the real key is
+  `opal.server.formatter`), `VS CODE.md` capability + limits rows updated,
+  the extension's setting description documents the new value.
 * **F-open questions** to settle during F2: whether `rangeFormatting` joins
   later (cheap in this model); whether format-on-save should skip files
   with parse errors (F1's `perform` already answers null on parse errors);

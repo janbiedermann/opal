@@ -66,7 +66,7 @@ checkout paths baked").
 | onTypeFormatting | triggers `{`, `\n`, `|`, `d`: `end` completion, auto-indent, comment continuation |
 | codeAction | kinds `quickfix`, `refactor.extract` |
 | diagnosticProvider | per-document push **and** pull; `workspaceDiagnostics: false` |
-| formatting | advertised **only** when a formatter command is configured (`server.mjs:312`) |
+| formatting | advertised **only** when a formatter is configured — the value `builtin` or a command (`server.mjs:312`) |
 | `opalLspShowSyntaxTreeProvider`, `opalLspCompileToJsProvider` | custom (see §1.3) |
 
 `initializationOptions` read by the server: `opalHome` (a checkout: navigation
@@ -118,8 +118,10 @@ knowledge**. Without `opalHome`, navigation into corelib dumps sources to
 `~/.cache/opal-lsp/sources` (`indexer/file_resolver.mjs:1-29`). Live indexing
 covers the client's workspace: bounded walk (depth ≤ 6, 300 files,
 `global_state.mjs:13, 78-98`), index-on-idle only for the 12 index-reading
-methods (`server.mjs:45-58`). Formatter = a `spawnSync` of a user command
-(`features/formatting.mjs:11-20`); the repo ships no formatter.
+methods (`server.mjs:45-58`). Formatter: the value `builtin` runs the
+server's whitespace-only layouter (`features/formatter.mjs`, docs/LSP.md
+§9 P9); any other non-empty value is a `spawnSync` of a user command
+(`features/formatting.mjs`).
 
 ### 1.5 Tests
 
@@ -357,7 +359,8 @@ the tested shape), `Opal: Serve` (`exe/up -p`, port pick, simple-browser preview
 in a webview), and `Opal: Lint workspace` (the `--check` gate over the folder).
 
 **Explicitly not promised** (documented limits): a debugger (§8 Q5 — no DAP
-today), a built-in formatter (deferred by design), full ruby/spec runs (needs
+today), line-breaking reflow (the builtin formatter is whitespace + indent
+only, VSFORMAT.md phase G), full ruby/spec runs (needs
 submodules), browser legs without a browser, native extensions in gems.
 
 ## 6. Toolchain work the plan requires

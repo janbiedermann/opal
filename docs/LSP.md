@@ -79,7 +79,7 @@ As built (shipped in full; the capability table below is what
 | `hoverProvider`, `signatureHelpProvider` (triggers `(`, `,`), `typeHierarchyProvider` | P4a |
 | `completionProvider` (resolve, triggers `. : @ " '`) | P4b |
 | `codeActionProvider` (quickfix + `refactor.extract`/`refactor.extract.method`), `executeCommandProvider` (`opalLsp/compileToJs`, `opalLsp/showSyntaxTree`) | P5 / P7 |
-| `documentFormattingProvider` — only advertised when a formatter command is configured | P7 |
+| `documentFormattingProvider` — only advertised when a formatter (`builtin` or an external command) is configured | P7 / P9 |
 | the x-string JavaScript gate rides the parse/diagnostic path, no capability of its own | M5 (ACORN.md) |
 
 Out of scope for the protocol as shipped: documentLink, notebooks, call
@@ -430,6 +430,22 @@ are built, and it travels inside the executable in ready-to-use form.
   cached per-type field list *regressed* documentSymbol ~15% in the
   bundled exe — measure node-walk changes on the bundle, not on ESM
   micro probes.
+- **P9 — builtin formatter (2026-12-09, VSFORMAT.md F1+F2).** The
+  `opal.server.formatter` value `builtin` (also `OPAL_LSP_FORMATTER`) runs
+  `features/formatter.mjs` instead of spawning: a token-model layouter,
+  whitespace-only by construction — tokens emit verbatim, so x-string
+  bodies, heredocs, `%w` separators, comment text and `__END__` DATA can
+  never change. It answers per-gap TextEdits (never a whole-document
+  replace), refuses parse-error documents, collapses same-line whitespace
+  and blank-line runs, ensures the final newline, and applies a 2-space
+  AST-driven indent policy (statement starts, clause/closing keywords,
+  whole-line comments; continuations and literal interiors stay verbatim).
+  The corpus gate is the repository itself: `spec/lib/lsp/formatter.test.mjs`
+  pins that formatting all 619 corelib/stdlib files changes no token
+  sequence (up to the blank-run policy), adds no parse errors, and is
+  idempotent. Reflow (line breaking, rubyfmt/RuboCop-style argument
+  wrapping) is phase G of VSFORMAT.md; JavaScript inside x-strings is
+  phase H.
 
 ## 10. Risks / spikes (first-week resolutions)
 
