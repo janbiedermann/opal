@@ -1,19 +1,23 @@
+require 'stringio'
 require 'spec_helper'
 
-# A boxed String that mutates (String#<<, String#clear, or an in-place
-# StringIO backend) keeps its characters in an own $$chars property: the
+# A boxed String rewritten in place (an in-place StringIO backend, or an
+# IO#read/Array#pack out buffer written through corelib/string's
+# $$chars seam) keeps its characters in an own $$chars property: the
 # JavaScript base value and the length/index views of the String object are
 # non-configurable and stay stale (the contract at the top of
 # opal/corelib/string.rb). A reader that guards on the native `self.length`
 # therefore answers about the stale view instead of the current characters -
-# chomp returning self on a +""+"2\n" box is what took IRB's result echo
+# chomp returning self on a rewritten box is what took IRB's result echo
 # down. These readers must go through valueOf; pinned here so a fast path
-# cannot quietly re-introduce a native read.
-describe 'String readers on a boxed mutated String' do
+# cannot quietly re-introduce a native read. (String itself carries no
+# mutable character API - the mutators are NotImplementedError stubs in
+# corelib/unsupported.rb - so the box is rewritten through StringIO.)
+describe 'String readers on an in-place rewritten boxed String' do
   def boxed(content)
-    s = +''
-    s << content unless content.nil?
-    s
+    io = StringIO.new(+'')
+    io << content.to_s unless content.nil?
+    io.string
   end
 
   it 'answers #hash of the same content' do

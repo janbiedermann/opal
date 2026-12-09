@@ -28,6 +28,25 @@ opal_filter "String" do
   fails "String#append_bytes doesn't allow to mutate frozen strings" # Expected FrozenError but no exception was raised ("helloâ\u0082" was returned)
   fails "String#append_bytes truncates integers to the least significant byte" # Expected [] == [49, 50, 51, 0, 1] to be truthy but was false
   fails "String#append_bytes wraps negative integers" # Expected [] == [255, 0, 255] to be truthy but was false
+  fails "String#bit_clear clears a bit in LSB-first order by default and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_clear clears a bit in MSB-first order" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_clear clears a region given as a Range" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_clear clears a region given as offset and length and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_clear preserves byte order when using MSB-first order" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_flip flips a bit in LSB-first order by default and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_flip flips a bit in MSB-first order" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_flip flips a region given as a Range" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_flip flips a region given as offset and length and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_flip preserves byte order when using MSB-first order" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_set preserves byte order when using MSB-first order" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_set sets a bit in LSB-first order by default and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_set sets a bit in MSB-first order" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_set sets a region given as a Range" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bit_set sets a region given as offset and length and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bitwise_and! replaces self with the byte-wise AND and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bitwise_not! inverts every bit in self and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bitwise_or! replaces self with the byte-wise OR and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
+  fails "String#bitwise_xor! replaces self with the byte-wise XOR and returns self" # the copy-and-return class, like bytesplice: Opal Strings are immutable, the bit mutators answer the modified copy and never rewrite the receiver
   fails "String#byteindex raises on type errors raises a TypeError if passed a Symbol" # Symbol is String, so a Symbol pattern cannot be refused with a TypeError
   fails "String#byteindex with Regexp supports \\G which matches at the given start offset" # Expected nil == 5 to be truthy but was false
   fails "String#byteindex with String raises an Encoding::CompatibilityError if the encodings are incompatible" # Expected CompatibilityError but no exception was raised (3 was returned)
