@@ -1703,8 +1703,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   filtered with it. Specs whose OWN harness accumulates into a String
   die too and are filtered per family: mspec's `ScratchPad <<` (the
   IO#puts family, ARGF.getc's shared example, the endless-method
-  method_spec name), and ruby/spec's zlib chunk pins (`+'' << chunk`
-  bodies and one before-each). Ported Ruby code concatenates instead
+  method_spec name). Ported Ruby code concatenates instead
   (`msg += ...`, or Array + `join` - see the gem/bundler builder rule;
   stdlib/irb/command/base.rb `wrap_lines` was the last String-receiver
   `<<` and went to `current = current + part`).
@@ -2719,37 +2718,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   = 1; t)` - SyntaxError), and a statement x-string under a memoized `begin`
   splices `try {...}` between commas. Keep the x-string in statement position and
   read the value back with a single-expression backtick:
-  `%x{ window._x = build() }` then `` `window._x` ``; or move the whole
-  try/catch into a class-body JS helper and call it with one backtick
-  (the shape `stdlib/zlib.rb` uses for every node:zlib sync call now).
-- `stdlib/zlib.rb` on node: node has no synchronous incremental deflate, so
-  the streaming classes ride their own JavaScript - a faithful port of
-  zlib-ng's table inflate (the lext/dext tables carry `16+extra` - bit 16
-  says "combined entry"; the decode splits CODE_BITS from LENEXT/DISTEXT,
-  which need their own resumable states) - plus STORED framing for a
-  streaming Deflate. Traps that each cost a cycle: the header's FCHECK
-  modulus covers the FLEVEL bits too (`(cmf<<8|fbits)%31` - a header of
-  78 81 instead of 78 9c reads "incorrect header check" everywhere); the
-  chunking arithmetic is pinned by ruby/spec (2 + 5+N per 16384-byte stored
-  block + 4 adler; `$stored_complete` gates the delivery, and chunk output
-  must stay resumable - a `break` in the block leaves the rest for
-  `finish`/`inflate(nil)`, hence `$inflate_out_chunk`); node:zlib throws
-  raw JS Errors that escape every Ruby rescue (the sync helpers wrap them
-  as Zlib::DataError, 'unexpected end' as Zlib::BufError); the engine's
-  `dictid` state seeds the window EXACTLY once - `set_dictionary` only sets
-  `e.dict` and re-runs, seeding on both sides double-prepends the
-  dictionary and poisons the checksum; and zlib-ng's adler trailer for a
-  dictionary stream covers the decoded output only, NOT the dictionary
-  (probed against the CRuby fixture, contra the RFC). `String#*` must
-  re-tag its result `Opal.str(result, self.$encoding())` (an untagged
-  answer re-reads ASCII-8BIT characters as UTF-8 - `[0xCF].pack*2` answers
-  [195,143,195,143]). The chunk-accumulation specs (`+'' << chunk` bodies)
-  sit filtered as the mutable-String model gap. GzipReader's paragraph
-  `gets("")` returns through the first `\n\n` but drains the further
-  newlines after it (probed). `Deflate#set_dictionary` (node has no
-  deflateSetDictionary) and `Deflate#params` (the spec mutates its String
-  with slice!) stay filtered; the matrix selection now lists the six
-  `ruby/library/zlib/*` subdirectories.
+  `%x{ window._x = build() }` then `` `window._x` `` (that shape is
+  `stdlib/zlib.rb`'s gunzip, for one).
+- `String#*` must re-tag its result `Opal.str(result, self.$encoding())`
+  (an untagged answer re-reads ASCII-8BIT characters as UTF-8 -
+  `[0xCF].pack*2` answers [195,143,195,143]).
 - An x-string body is *raw JavaScript source*: backslashes pass through
   untouched, so a JS regex literal inside takes one backslash (`/:(\d+)$/`)
   - writing `\\d` in the Ruby file yields the JS regex `/\\d/`, which
