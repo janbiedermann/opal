@@ -434,7 +434,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   gate compares token TYPES+TEXTS with IGNORED_NEWLINE tokens filtered
   (they are pure line structure the policy moves; NEWLINE separators
   must match, plus the documented final-newline addition). G1/G2 gap
-  policy (`gapPolicies`, per-offset HUG/PAD sets): hug inside `(`/`[`/hash
+  policy (`gapTokenPolicies` + the AST entries `computeIndents`' walk
+  stamps into the same sets, per-offset HUG/PAD sets): hug inside `(`/`[`/hash
   braces and before commas; pad after commas and around `=`, AST-decided
   operators, the lambda `->`/`{` and brace-block insides (`foo {}` →
   `foo { }`). Traps: operators are NEVER token-level policies (a `^`
@@ -499,7 +500,16 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (initializationOptions.formatterWidth / OPAL_LSP_FORMAT_WIDTH, the
   extension's `opal.server.formatterWidth`), which wins over the
   request's non-standard `lineWidth`. Quote style stays out of the
-  model: it rewrites tokens.
+  model: it rewrites tokens. Pass budget (perf pass): ONE AST walk per
+  layout serves both policies (gapTokenPolicies' token scan plus
+  computeIndents' walk filling the same sets); G4 group entries link
+  parents (`parent`/`depth`, never a per-opener `stack.slice()` copy);
+  the blank-run start/end tests read precomputed `firstCodeTok`/
+  `lastCodeTok` bounds (the per-run `toks.slice().every()` was
+  quadratic); perform() continues its iteration from text1 instead of
+  restarting formatSource (which paid both layouts over again). Proven
+  byte-identical by a double-import harness over the repository corpus
+  (layout op-lists AND formatSource text, five option sets).
 - The rubyfmt fixture scoreboard (`spec/lib/lsp/pretty_printer.test.mjs`,
   VSFORMAT.md G0): `spec/lib/fixtures/pretty_printer/rubyfmt.json` holds
   the 206 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected

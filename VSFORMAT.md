@@ -418,6 +418,20 @@ Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
   alignment one. Opt-in quote style stays OUT of the whitespace model:
   flipping quotes changes tokens, which the token-safety invariant
   forbids. Docs: docs/LSP.md §9 (P9 G bullet) + docs/vscode.md.
+* **G5 perf pass — fewer passes, same bytes (2026-12-10).** A layout
+  pass is ~55% parse+lex and ~45% walks/scans, so the non-parse part
+  got cut: one AST walk per layout serves BOTH policies (gapPolicies
+  split into a token scan + the AST entries computeIndents' walk stamps
+  into the same sets); the G4 group stack keeps `parent`/`depth` links
+  instead of copying the ancestor stack per open bracket; the blank-run
+  touching-start/end tests read precomputed first/last non-blank token
+  bounds (per-run prefix copies were quadratic); perform() continues
+  its fixed-point iteration from text1 instead of restarting
+  formatSource. Corpus bench (`tmp/fmt/bench_passes.mjs`, 525 files):
+  layout 591 -> 509 ms min (non-parse 334 -> 235). Safety: the whole
+  suite plus a double-import byte-identity harness (layout op-lists
+  AND formatSource text over the repository corpus x five option
+  sets, `tmp/fmt/equiv_g5perf.mjs`).
 
 ### Phase H — x-string JavaScript (starts after D fully lands)
 
