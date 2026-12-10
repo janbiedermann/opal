@@ -21,9 +21,32 @@ const { pairs } = JSON.parse(readFileSync(FIXTURE, "utf8"));
 const meaningfulTokens = (src) => {
   const env = parseWithMetadata(src, null, true);
   return env.tokens
-    .filter((t) => !t.type.endsWith("_EOF") && t.type !== "PM_TOKEN_IGNORED_NEWLINE")
+    .filter((t) => !t.type.endsWith("_EOF") && t.type !== "PM_TOKEN_IGNORED_NEWLINE" &&
+      t.type !== "PM_TOKEN_NEWLINE")
     .map((t) => `${t.type}\u0000${src.slice(t.start, t.end)}`)
     .join("\u0001");
+};
+
+// Statement terminators must survive: never fewer NEWLINE tokens out
+// than in (the G4 fit rule may add some inside bracket groups), and the
+// AST's statement structure (total StatementsNode entries) is identical.
+const newlineCount = (src) => parseWithMetadata(src, null, true).tokens
+  .filter((t) => t.type === "PM_TOKEN_NEWLINE").length;
+const statementCount = (src) => {
+  let n = 0;
+  const walk = (x) => {
+    if (Array.isArray(x)) {
+      for (const e of x) walk(e);
+      return;
+    }
+    if (x == null || typeof x !== "object") return;
+    if (x.type === "StatementsNode") n += x.body?.length ?? 0;
+    for (const [k, v] of Object.entries(x)) {
+      if (v && typeof v === "object" && !k.endsWith("_loc")) walk(v);
+    }
+  };
+  walk(parseWithMetadata(src, null, false).ast);
+  return n;
 };
 
 describe("the rubyfmt fixture corpus", () => {
@@ -38,10 +61,12 @@ describe("the rubyfmt fixture corpus", () => {
       const src = p.input;
       const a = meaningfulTokens(src);
       const b = meaningfulTokens(out);
-      // The final-newline promise may add one trailing NEWLINE token.
-      const finalNewline = "\u0001PM_TOKEN_NEWLINE\u0000\n";
-      if (a !== b && !(a + finalNewline === b && !/\n$/.test(src))) {
-        failures.push(`${p.name}: the token sequence changed`);
+      if (a !== b) failures.push(`${p.name}: the token sequence changed`);
+      if (newlineCount(out) < newlineCount(src)) {
+        failures.push(`${p.name}: a statement separator was removed`);
+      }
+      if (statementCount(src) !== statementCount(out)) {
+        failures.push(`${p.name}: the statement structure changed`);
       }
       if (formatSource(out) !== out && out !== p.input) failures.push(`${p.name}: not idempotent`);
     }

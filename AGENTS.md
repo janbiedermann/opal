@@ -457,6 +457,21 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   or they get the plain content indent and the chain rule is locked out
   (first-wins); block-parameter pojo field is `parameters`, NOT prism-C's
   `block_parameters` (a rule reading the C name silently never fires).
+  G4 fit (120-col break of over-long single-line bracket groups): break
+  decisions go outermost-first with a nested group's base adjusted by
+  +2 per exploding ancestor, or pass 2's G2 assertions drift; a group
+  holding a single-line string token must never break (prism lexes a
+  NEWLINE separator after a closed string even inside open brackets —
+  the break changes the token stream AND prism re-fuses the line, an
+  instability that mis-lexes everything downstream); `do |(a, b)|` lists
+  stay out of fit (the G3 bp rule owns them). The contIndent bracket
+  scanner must pop LIFO on EVERY closer (same-line-only popping anchors
+  every later unasserted line inside a closed region) and re-anchor a
+  line whose first code tokens are closers outside the regions those
+  closers end. The repository corpus gate compares NEWLINE-filtered
+  token sequences and backstops with a recursive StatementsNode count
+  (a fit break adds NEWLINE tokens; a fused/split statement changes the
+  AST total and is the real alarm).
 - The rubyfmt fixture scoreboard (`spec/lib/lsp/pretty_printer.test.mjs`,
   VSFORMAT.md G0): `spec/lib/fixtures/pretty_printer/rubyfmt.json` holds
   the 206 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected

@@ -1,9 +1,11 @@
 // The builtin formatting layouter (VSFORMAT.md §5 C, F1): the unit
 // semantics of the token-model layouter, the LSP edit shape, and the
 // corpus gate - formatting this repository's own Ruby trees must never
-// change a program (the token sequence survives up to the blank-run
-// policy), must not create parse errors, and must be idempotent. The
-// same "the repository is the corpus" pattern as xstring_lint.test.mjs.
+// change a program (the CODE token sequence survives; NEWLINE-family
+// tokens move under the blank-run and G4 fit policies, with a
+// statement-count backstop), must not create parse errors, and must be
+// idempotent. The same "the repository is the corpus" pattern as
+// xstring_lint.test.mjs.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -95,6 +97,49 @@ describe("whitespace edits, tokens untouched", () => {
     assert.equal(fmt("a do |\n  x,\n  y\n|\nend\n"), "a do |\n    x,\n    y\n  |\nend\n");
     // idempotent throughout
     for (const s of ["a(\n1\n)\n.b\n.c\n", "a do |\n  x,\n  y\n|\nend\n", aref]) {
+      assert.equal(fmt(fmt(s)), fmt(s));
+    }
+  });
+
+  test("G4: an over-long single-line bracket group breaks at 120 columns", () => {
+    const A = (n) => "a".repeat(n);
+    // fits: untouched (the line is exactly at the limit: 120 columns)
+    const fits = `foo(${A(115)})\n`; // foo( = 4, closer 1 => 115 + 5 = 120
+    assert.equal(fmt(fits), fits);
+    // overflow: newline after the opener, after every top-level comma,
+    // and before the closer; content base + 2, lone closer at base
+    assert.equal(
+      fmt(`foo(${A(116)})\n`),
+      `foo(\n  ${A(116)}\n)\n`
+    );
+    const twoArgs = `foo(${A(60)}, ${A(60)}) if ${A(20)}\n`;
+    const broken = fmt(twoArgs);
+    assert.ok(broken !== twoArgs && broken.trimEnd().split("\n").length === 4, broken);
+    // nested groups: an exploding ancestor moves the child one level
+    assert.equal(
+      fmt(`foo(bar, baz(${A(55)}, ${A(55)})) if ${A(20)}\n`),
+      `foo(\n  bar,\n  baz(\n    ${A(55)},\n    ${A(55)}\n  )\n) if ${A(20)}\n`
+    );
+    // never inside a string interpolation, and never through a
+    // single-line string token (prism re-fuses those lines)
+    const strInside = `foo("${A(118)}", ${A(30)})\n`;
+    assert.equal(fmt(strInside), strInside);
+    const emb = `puts "#{${A(110)}}"\n`;
+    assert.equal(fmt(emb), emb);
+    // an already-broken group is never rejoined (fit only breaks)
+    const open = "foo(\n  1,\n  2\n)\n";
+    assert.equal(fmt(open), open);
+    // a block opening on the closer's line anchors OUTSIDE the closed
+    // region (the completion.rb drift: a `{ |m| ... }` after `)` made
+    // the second pass assert the closer line deeper than the first)
+    const collect = `candidates = (${A(110)}).collect{ |m| m.to_s }\n`;
+    assert.equal(fmt(collect), `candidates = (\n  ${A(110)}\n).collect{ |m| m.to_s }\n`);
+    // a parenthesized block-parameter list is the G3 rule's territory,
+    // never fit-broken
+    const bpLong = `list.each do |(${A(52)}, ${A(52)})|\nx\nend\n`;
+    assert.equal(fmt(bpLong).split("\n")[0], `list.each do |(${A(52)}, ${A(52)})|`);
+    // idempotent throughout
+    for (const s of [`foo(${A(116)})\n`, twoArgs, `foo(bar, baz(${A(55)}, ${A(55)})) if ${A(20)}\n`]) {
       assert.equal(fmt(fmt(s)), fmt(s));
     }
   });
@@ -236,14 +281,43 @@ describe("the corpus gate: formatting Opal's own Ruby never changes a program", 
     .sort((a, b) => a.start - b.start)
     .map((t) => [t.type, src.slice(t.start, t.end)]);
 
-  // The gate: every token survives. IGNORED_NEWLINE tokens (blank lines
+  // The gate: code tokens survive. IGNORED_NEWLINE tokens (blank lines
   // and open-construct terminators) are pure line structure - the
   // blank-run policy in layout() moves them and the unit tests pin that
-  // policy. NEWLINE tokens, the statement separators, must match, with
-  // one exception: the final-newline rule adds one when the source lacks
-  // it (a promise, see the unit tests).
+  // policy. NEWLINE tokens must match too, with two documented
+  // exceptions: the final-newline rule adds one when the source lacks it
+  // (a promise), and the G4 fit rule inserts one inside a bracket group
+  // that must break (always between two tokens of ONE statement - the
+  // statement-count guard below is what pins that down). As a backstop,
+  // the total number of StatementsNode entries in the AST must match:
+  // fusing two statements with a removed newline (or splitting one)
+  // changes it, and no legal whitespace edit can.
   const meaningful = (src) => tokens(src)
     .filter(([t]) => t !== BLANK)
+    .map(([t, x]) => `${t}\u0000${x}`).join("\u0001");
+
+  const countStatements = (src) => {
+    let n = 0;
+    const walk = (x) => {
+      if (Array.isArray(x)) {
+        for (const e of x) walk(e);
+        return;
+      }
+      if (x == null || typeof x !== "object") return;
+      if (x.type === "StatementsNode") n += x.body?.length ?? 0;
+      for (const [k, v] of Object.entries(x)) {
+        if (v && typeof v === "object" && !k.endsWith("_loc")) walk(v);
+      }
+    };
+    walk(parseWithMetadata(src, null, false).ast);
+    return n;
+  };
+
+  // NEWLINE-token differences that must be tolerated: count only, on the
+  // newline-filtered code sequence (types+texts, which never changes -
+  // that check runs separately and strictly).
+  const codeOnly = (src) => tokens(src)
+    .filter(([t]) => t !== BLANK && t !== "PM_TOKEN_NEWLINE")
     .map(([t, x]) => `${t}\u0000${x}`).join("\u0001");
 
   const files = [];
@@ -268,9 +342,16 @@ describe("the corpus gate: formatting Opal's own Ruby never changes a program", 
         failures.push(`${f}: formatting introduced a parse error`);
         continue;
       }
-      const a = meaningful(src);
-      const b = meaningful(out);
+      const a = codeOnly(src);
+      const b = codeOnly(out);
       if (a !== b) failures.push(`${f}: the token sequence changed`);
+      // Statement terminators must survive: never fewer NEWLINE tokens
+      // out than in, and the AST's statement structure is identical.
+      const nl = (s) => tokens(s).filter(([t]) => t === "PM_TOKEN_NEWLINE").length;
+      if (nl(out) < nl(src)) failures.push(`${f}: a statement separator was removed`);
+      if (countStatements(src) !== countStatements(out)) {
+        failures.push(`${f}: the statement structure changed`);
+      }
       if (fmt(out) !== out) failures.push(`${f}: not idempotent`);
     }
     assert.deepEqual(failures, []);

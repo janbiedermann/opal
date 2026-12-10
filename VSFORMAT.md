@@ -337,6 +337,31 @@ Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
   newline INSERTED between adjacent string literals (reflow), and
   `multiline_when_with_comment` wants the when-condition list at +4 only
   when a comment forces the group — both need the G4 fit pass.
+* **G4a — the 120-column fit rule: DONE (2026-12-10).** An over-long
+  SINGLE-line bracket group breaks: newline after the opener, after every
+  top-level comma, before the closer — content at base + 2, the lone
+  closer at the base, exactly the shape G2 asserts once the region is
+  multi-line, so pass 2 keeps it. Fit decisions run outermost first: an
+  exploding ancestor moves a nested group's base down one level (2), and
+  the width check measures at that adjusted base. Never broken: inside a
+  string interpolation (EMBEXPR token stack), and any group holding a
+  single-line string-family token — prism lexes the newline after a
+  closed string as a NEWLINE separator even inside open brackets, so the
+  break changes the token stream AND prism's own join rule re-fuses the
+  line next pass (one pass of this silently mis-lexed whole files:
+  `Regexp.new("...")` in runtime/regexp_anchors.rb). A parenthesized
+  block-parameter list (`do |(a, b)|`) is the G3 rule's territory, never
+  fit-broken (the two rules want different columns). Two pre-existing
+  `contIndent` bugs surfaced the moment G4 created multi-line regions
+  where the corpus had none: the scanner popped only same-line openers
+  (a closed multi-line region stayed the anchor for every later
+  unasserted line), and a line LED by closer tokens (`).collect{...}`)
+  must re-anchor OUTSIDE the regions its leading closers end. The corpus
+  gate in formatter.test.mjs was upgraded to match: the token compare
+  filters NEWLINE-family tokens too (policies move line structure), with
+  a statement-count backstop (the recursive StatementsNode total must be
+  identical — a fused/split statement changes it). Score unchanged
+  204/206 (the fixtures are short lines); G4 pins are unit-test territory.
 * **G4 — group/doc IR over the token stream**: split the F formatter into
   "decompose into groups" + "fit groups to width"; verbatim zones
   (heredocs, x-strings, DATA, comments) ride through as atomic segments.
