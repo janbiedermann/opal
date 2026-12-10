@@ -14,11 +14,11 @@ import { parseWithMetadata } from "../../../lib/opal/parser/index.mjs";
 import { formatSource, perform, layout } from "../../../lib/opal/language-server/features/formatter.mjs";
 import { Document } from "../../../lib/opal/language-server/document.mjs";
 
-const fmt = (source) => formatSource(source);
+const fmt = (source, options) => formatSource(source, options);
 // One layout pass (no fixed-point iteration), for pinning that the
 // iteration is load-bearing on a shape.
-const once = (source) => {
-  const ops = layout(source);
+const once = (source, options) => {
+  const ops = layout(source, options);
   if (ops === null || ops.length === 0) return source;
   let out = "", cursor = 0;
   for (const op of ops) {
@@ -367,6 +367,57 @@ describe("the LSP request answers minimal edits", () => {
     const formatted = fmt("x = 1\n\ny  =  2\n\n\nz = 3\n");
     const edits = perform(new Document({ uri: "file:///p.rb", source: formatted }));
     assert.equal(edits, null);
+  });
+});
+
+describe("G5: request options steer the indent step, tab shape and width", () => {
+  test("tabSize sets the indent step: one step per nesting level", () => {
+    const src = "class A\n  def b\n    c\n  end\nend\n";
+    assert.equal(fmt(src), src); // the default tabSize 2: already right
+    assert.equal(fmt(src, { tabSize: 4 }),
+      "class A\n    def b\n        c\n    end\nend\n");
+    // Hangs move with it: a when-list pattern line sits two steps below
+    // the keyword, the branch body one step below the case.
+    assert.equal(fmt("case x\nwhen a,\n  b\n  c\nend\n", { tabSize: 4 }),
+      "case x\nwhen a,\n        b\n    c\nend\n");
+  });
+
+  test("insertSpaces: false renders asserted indents as tabs, a fixed point", () => {
+    const src = "class A\n  def b\n    c\n  end\nend\n";
+    const out = fmt(src, { insertSpaces: false });
+    assert.equal(out, "class A\n\tdef b\n\t\tc\n\tend\nend\n");
+    assert.equal(fmt(out, { insertSpaces: false }), out);
+    // A tab measures as tabSize columns, so the tab-rendered document is
+    // already right at any step.
+    assert.equal(fmt(out, { insertSpaces: false, tabSize: 4 }), out);
+  });
+
+  test("lineWidth moves the fit threshold for groups and chains", () => {
+    const call = "short_call(alpha_value, beta_value, gamma_value_x)\n"; // 50 cols
+    assert.equal(fmt(call), call); // default 120: the line fits
+    assert.equal(fmt(call, { lineWidth: 40 }),
+      "short_call(\n  alpha_value,\n  beta_value,\n  gamma_value_x\n)\n");
+    assert.equal(fmt(call, { lineWidth: 40, tabSize: 4 }),
+      "short_call(\n    alpha_value,\n    beta_value,\n    gamma_value_x\n)\n");
+    const chain = "obj.method_one(argument).method_two(argument).method_three(argument)\n"; // 67
+    assert.equal(fmt(chain), chain);
+    // rubyfmt puts the bare receiver on its own line and breaks before
+    // every top-level dot of the chain.
+    assert.equal(fmt(chain, { lineWidth: 60 }),
+      "obj\n  .method_one(argument)\n  .method_two(argument)\n  .method_three(argument)\n");
+    assert.equal(fmt(chain, { lineWidth: 60, tabSize: 4 }),
+      "obj\n    .method_one(argument)\n    .method_two(argument)\n    .method_three(argument)\n");
+  });
+
+  test("perform(document, options) threads the options into the edits", () => {
+    const doc = new Document({ uri: "file:///g5.rb", source: "class A\n  def b\n  end\nend\n" });
+    const edits = perform(doc, { tabSize: 4 });
+    assert.deepEqual(edits, [
+      { range: { start: { line: 1, character: 0 }, end: { line: 1, character: 2 } },
+        newText: "    " },
+      { range: { start: { line: 2, character: 0 }, end: { line: 2, character: 2 } },
+        newText: "    " },
+    ]);
   });
 });
 

@@ -437,15 +437,27 @@ are built, and it travels inside the executable in ready-to-use form.
   bodies, heredocs, `%w` separators, comment text and `__END__` DATA can
   never change. It answers per-gap TextEdits (never a whole-document
   replace), refuses parse-error documents, collapses same-line whitespace
-  and blank-line runs, ensures the final newline, and applies a 2-space
+  and blank-line runs, ensures the final newline, and applies an
   AST-driven indent policy (statement starts, clause/closing keywords,
   whole-line comments; continuations and literal interiors stay verbatim).
   The corpus gate is the repository itself: `spec/lib/lsp/formatter.test.mjs`
   pins that formatting all 619 corelib/stdlib files changes no token
   sequence (up to the blank-run policy), adds no parse errors, and is
-  idempotent. Reflow (line breaking, rubyfmt/RuboCop-style argument
-  wrapping) is phase G of VSFORMAT.md; JavaScript inside x-strings is
-  phase H.
+  idempotent; `spec/lib/lsp/pretty_printer.test.mjs` holds the rubyfmt
+  fixture scoreboard (205/206 exact matches through phase G).
+- **P9 G — spacing, line breaking + settings (2026-12-10, VSFORMAT.md
+  G1-G5).** G1 per-gap spacing policies (hug inside brackets and hash
+  braces, pad after commas and around AST-decided operators), G2 multi-line
+  bracket regions, G3 call-chain and block-parameter hangs, G4 the
+  line-width fit rule breaking over-long bracket groups and message
+  chains (never rejoining them). G5 settings: the builtin formatter
+  honors the request's `FormattingOptions` (`tabSize` is the indent step,
+  `insertSpaces: false` renders asserted indents as tabs, a tab measuring
+  `tabSize` columns in every width calculation) plus a non-standard
+  `lineWidth` that `initializationOptions.formatterWidth` /
+  `OPAL_LSP_FORMAT_WIDTH` (the extension's `opal.server.formatterWidth`)
+  override server-wide. Quote-style rewrites stay out of the model
+  (token safety). JavaScript inside x-strings is phase H.
 
 ## 10. Risks / spikes (first-week resolutions)
 

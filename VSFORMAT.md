@@ -401,9 +401,23 @@ Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
 * **G4 — line breaking**: arguments, arrays/hashes, method chains,
   conditionals; the rubyfmt precedence (break outer vs inner) ported from
   its `formatter/*` cases.
-* **G5 — settings + docs**: `tabSize`/line-width (`options.tabSize` from
-  the LSP FormattingOptions arrives already), opt-in quote style behind
-  options, docs/LSP.md §9 + docs/vscode.md updates.
+* **G5 — settings + docs: DONE (2026-12-10).** The builtin formatter
+  reads the request's `FormattingOptions`: `tabSize` is the indent step
+  (every F2/G2/G3/G4 assertion asserts one step per level, hangs two
+  steps — the fixed +2/+4 columns became step multiples) and
+  `insertSpaces: false` renders asserted indents as one tab per step
+  (spaces for a remainder), with a tab counting as `tabSize` columns in
+  every width measure, so a tab document is a fixed point under the
+  next pass. The line width is a non-standard `lineWidth`
+  FormattingOptions property, overridable server-wide by
+  `initializationOptions.formatterWidth` / `OPAL_LSP_FORMAT_WIDTH` and
+  the extension's `opal.server.formatterWidth` (0 = default). The
+  defaults (tabSize 2, spaces, 120) reproduce the pre-G5 bytes exactly:
+  the scoreboard holds 205/206 and the corpus gate is untouched.
+  Inter-token gaps stay one space — tabs are an indent device, not an
+  alignment one. Opt-in quote style stays OUT of the whitespace model:
+  flipping quotes changes tokens, which the token-safety invariant
+  forbids. Docs: docs/LSP.md §9 (P9 G bullet) + docs/vscode.md.
 
 ### Phase H — x-string JavaScript (starts after D fully lands)
 

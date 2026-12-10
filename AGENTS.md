@@ -486,7 +486,20 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   iterate the layout to a fixed point (4-pass budget) — a chain
   break moves the anchor line of the block under it, so one pass
   need not be a fixed point; perform answers one whole-document
-  edit when its first pass was not settled.
+  edit when its first pass was not settled. G5 option plumbing:
+  formatSource/perform/layout take `{tabSize, insertSpaces, lineWidth}`
+  through normalizeOptions, and the defaults (2, spaces, 120) must
+  reproduce the pre-G5 bytes byte-for-byte (the scoreboard ratchets on
+  them). tabSize is the INDENT STEP everywhere (hangs are 2*step), not
+  just a rendering hint; with insertSpaces: false an asserted indent
+  renders as one tab per step plus remainder spaces, and the document
+  stays a fixed point only because lineCols/baseOfLoc count a tab as
+  `step` columns — do not re-hardcode a 4 there. The server merges the
+  request's FormattingOptions with `state.formatterWidth`
+  (initializationOptions.formatterWidth / OPAL_LSP_FORMAT_WIDTH, the
+  extension's `opal.server.formatterWidth`), which wins over the
+  request's non-standard `lineWidth`. Quote style stays out of the
+  model: it rewrites tokens.
 - The rubyfmt fixture scoreboard (`spec/lib/lsp/pretty_printer.test.mjs`,
   VSFORMAT.md G0): `spec/lib/fixtures/pretty_printer/rubyfmt.json` holds
   the 206 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected
