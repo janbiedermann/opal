@@ -132,11 +132,6 @@
    "expected": "Banana = ~Orange\n"
   },
   {
-   "name": "block_argument",
-   "input": "T.let(\n  case foo\n  when A\n    'A'\n  when B\n    'B'\n  end,\n  String\n)\n",
-   "expected": "T.let(\n  case foo\n  when A\n    \"A\"\n  when B\n    \"B\"\n  end,\n  String\n)\n"
-  },
-  {
    "name": "block_ending_with_comment",
    "input": "def a\n  my_block do\n    puts(\"howdy\")\n    # says howdy\n  end\nend\n",
    "expected": "def a\n  my_block do\n    puts(\"howdy\")\n    # says howdy\n  end\nend\n"
@@ -222,19 +217,9 @@
    "expected": "f(a { b if c }.d)\nf(a { b unless c }.d)\n"
   },
   {
-   "name": "class_comment",
-   "input": "#adsf\nclass Foo\n  #but this one doesn't get a proceeding newline\n  a\nend\n\n# this one gets a proceeding newline because it is prefixed by an end\nclass Bees\n  foo\n\n  # this one gets a proceeding newline because it's prefixed by a statement\n  class Bar\n  end\n  # this one gets a proceeding newline because it's prefixed by a statement\n\n  def bees\n    # no proceeding newline here\n    a\n  end\n\n  def empty_method\n    # comment inside empty method\n    # second line of comment\n    # third line of comment\n    # fourth line of comment\n  end\n  # comment after empty method\n\n  def empty_method_end_of_file\n    # comment inside empty method\n    # second line of comment\n    # third line of comment\n    # fourth line of comment\n  end\n  # comment after empty method\nend\n",
-   "expected": "# adsf\nclass Foo\n  # but this one doesn't get a proceeding newline\n  a\nend\n\n# this one gets a proceeding newline because it is prefixed by an end\nclass Bees\n  foo\n\n  # this one gets a proceeding newline because it's prefixed by a statement\n  class Bar\n  end\n  # this one gets a proceeding newline because it's prefixed by a statement\n\n  def bees\n    # no proceeding newline here\n    a\n  end\n\n  def empty_method\n    # comment inside empty method\n    # second line of comment\n    # third line of comment\n    # fourth line of comment\n  end\n  # comment after empty method\n\n  def empty_method_end_of_file\n    # comment inside empty method\n    # second line of comment\n    # third line of comment\n    # fourth line of comment\n  end\n  # comment after empty method\nend\n"
-  },
-  {
    "name": "class_methods_respect_parens",
    "input": "class Foo\n  attr_reader :a\n  attr_writer(*SOME_CONST)\nend\n",
    "expected": "class Foo\n  attr_reader :a\n  attr_writer(*SOME_CONST)\nend\n"
-  },
-  {
-   "name": "comment_at_least_one_leading_space",
-   "input": "#! /usr/bin/env ruby\n# frozen_string_literal: true\n\n#### #### AUTHOR: coder204coolgizmos ### ##\n\n##DATE: 2026-06-27\n##   Cool Gizmos, Inc.\n\n#### ####\n###----------\n#: asdf\n#| asdf\n#** doc doc\n#\n#\n#This is a class that frobs a gizmo. It:\n#  * frobs the sprog\n#  * then turns the sprog into the gizmo.\n#### #\n#### #\n#Keep this class here.\nclass Foo\n  #inner class comment\n\n  #method description comment\n  def self.b(&_blk)\n    yield\n  end\n\n  #method description comment\n  def self.a\n    #some method comment\n\n    x = b do\n      #some comment inside the block\n      y = 4\n      # some other comment\n    end\n  end\nend\n",
-   "expected": "#! /usr/bin/env ruby\n# frozen_string_literal: true\n\n#### #### AUTHOR: coder204coolgizmos ### ##\n\n## DATE: 2026-06-27\n##   Cool Gizmos, Inc.\n\n#### ####\n###----------\n#: asdf\n#| asdf\n#** doc doc\n#\n#\n# This is a class that frobs a gizmo. It:\n#  * frobs the sprog\n#  * then turns the sprog into the gizmo.\n#### #\n#### #\n# Keep this class here.\nclass Foo\n  # inner class comment\n\n  # method description comment\n  def self.b(&_blk)\n    yield\n  end\n\n  # method description comment\n  def self.a\n    # some method comment\n\n    x = b do\n      # some comment inside the block\n      y = 4\n      # some other comment\n    end\n  end\nend\n"
   },
   {
    "name": "comment_in_block_inside_array",
@@ -442,19 +427,9 @@
    "expected": "{\"#{x}\": 1, \"#{y}\": 2}\n{a: 1, \"#{x}\": 2}\n"
   },
   {
-   "name": "heredoc_comment_header",
-   "input": "def cool_message\n  puts(\"cool\")\n\n  # Hey here's a cool message\n  # it's really cool\n  # I don't know, I need many lines of comments.\n  <<~TEXT\n  cool message here\n  share it\n  TEXT\nend\n",
-   "expected": "def cool_message\n  puts(\"cool\")\n\n  # Hey here's a cool message\n  # it's really cool\n  # I don't know, I need many lines of comments.\n  <<~TEXT\n    cool message here\n    share it\n  TEXT\nend\n"
-  },
-  {
    "name": "heredoc_escape_sequence_indent",
    "input": "<<~EOS\n  \\t*Source: /bats task\n  \\t*By*: #{self.created_by}\n  \\t*Filepath*: #{filename}\n  \\t*Tokens*: #{self.fields[:tokens]}\nEOS\n",
    "expected": "<<~EOS\n  \\t*Source: /bats task\n  \\t*By*: #{self.created_by}\n  \\t*Filepath*: #{filename}\n  \\t*Tokens*: #{self.fields[:tokens]}\nEOS\n"
-  },
-  {
-   "name": "heredoc_indented_whitespace",
-   "input": "def foo\n  <<~THING\n  awfweaf \n    awefawef\n    \n    \n    \n  hi there\n  THING\n\n  <<-THING\n  \n  hi there\n  THING\nend\n",
-   "expected": "def foo\n  <<~THING\n    awfweaf\n      awefawef\n\n\n\n    hi there\n  THING\n\n  <<-THING\n\n  hi there\n  THING\nend\n"
   },
   {
    "name": "heredoc_mixed_escape_lines",
@@ -672,11 +647,6 @@
    "expected": "class ThingDoer\n  def self.do_some_things(\n    a:,\n    b:,\n    c:\n  )\n    do_stuff!\n  end\n\n  def do_some_things(\n    a:,\n    b:,\n    c:\n  )\n    do_stuff!\n  end\nend\n"
   },
   {
-   "name": "multiline_single_quotes",
-   "input": "example = 'a\n  b\n     c\n d\n'\n\ndj_khaled_another_one = '\n  there\\'s a bunch of stuff in here\n  like newline characters(\\n) that don\\'t\n  \\n \\n actually become whitespace!\\n\n'\n\nquery = '\n  group {\n    person {\n      attribute {\n        slug\n      }\n    }\n    created\n    updated\n    otherPeople {\n      name\n    }\n  }\n'\n\nstring_with_slash = '\n  example \\\n  someone wrote this for some reason \\\\\n'\n",
-   "expected": "example = \"a\n  b\n     c\n d\n\"\n\ndj_khaled_another_one = \"\n  there's a bunch of stuff in here\n  like newline characters(\\\\n) that don't\n  \\\\n \\\\n actually become whitespace!\\\\n\n\"\n\nquery = \"\n  group {\n    person {\n      attribute {\n        slug\n      }\n    }\n    created\n    updated\n    otherPeople {\n      name\n    }\n  }\n\"\n\nstring_with_slash = \"\n  example \\\\\n  someone wrote this for some reason \\\\\n\"\n"
-  },
-  {
    "name": "multiline_when_with_comment",
    "input": "case num\nwhen\n  1,\n  2\n  # a\nend\n",
    "expected": "case num\nwhen\n    1,\n    2\n  # a\nend\n"
@@ -705,11 +675,6 @@
    "name": "next_with_comments",
    "input": "def foo\n  things.each do |thing|\n    if thing?\n      do_stuff\n    elsif other_thing?\n      # skip\n      next\n    end\n  end\nend\n\ndef foo\n  things.each do |thing|\n    if thing?\n      do_stuff\n    elsif other_thing?\n      # skip\n      next 1\n    end\n  end\nend\n",
    "expected": "def foo\n  things.each do |thing|\n    if thing?\n      do_stuff\n    elsif other_thing?\n      # skip\n      next\n    end\n  end\nend\n\ndef foo\n  things.each do |thing|\n    if thing?\n      do_stuff\n    elsif other_thing?\n      # skip\n      next 1\n    end\n  end\nend\n"
-  },
-  {
-   "name": "no_mangle_jpy",
-   "input": "class Foo\n  def bar\n    '禁止商材'\n  end\nend\n",
-   "expected": "class Foo\n  def bar\n    \"禁止商材\"\n  end\nend\n"
   },
   {
    "name": "no_multiline_call_in_string_embexpr",
@@ -745,16 +710,6 @@
    "name": "paren_with_multiple_expressions",
    "input": "(\n  a\n  b\n)\n",
    "expected": "(\n  a\n  b\n)\n"
-  },
-  {
-   "name": "percent_q_literal_backslash_before_quote",
-   "input": "y = %q{\\'}\nz = %q(it\\'s)\n",
-   "expected": "y = \"\\\\'\"\nz = \"it\\\\'s\"\n"
-  },
-  {
-   "name": "percent_q_upper_double_quote_delimiter",
-   "input": "x = %Q\"a\\\"b\"\ny = %\"a\\\"b\"\n",
-   "expected": "x = \"a\\\"b\"\ny = \"a\\\"b\"\n"
   },
   {
    "name": "preserve_slash_u_strings",
@@ -857,16 +812,6 @@
    "expected": "a, = foo\n"
   },
   {
-   "name": "single_quoted_backslash_hash_no_interpolation",
-   "input": "puts('\\#foo')\nputs('a\\#{b}c')\nputs('\\\\#{x}')\n",
-   "expected": "puts(\"\\\\#foo\")\nputs(\"a\\\\\\#{b}c\")\nputs(\"\\\\\\#{x}\")\n"
-  },
-  {
-   "name": "single_quoted_hash_interpolation_escape",
-   "input": "$g = 1\nputs('\"\\#$g\"')\n\n@g = 2\nputs('\"\\#@g\"')\n\nx = 3\nputs('\"\\#{x}\"')\nputs(%q{text with \\#{x} test})\n",
-   "expected": "$g = 1\nputs(\"\\\"\\\\\\#$g\\\"\")\n\n@g = 2\nputs(\"\\\"\\\\\\#@g\\\"\")\n\nx = 3\nputs(\"\\\"\\\\\\#{x}\\\"\")\nputs(\"text with \\\\\\#{x} test\")\n"
-  },
-  {
    "name": "source_keywords",
    "input": "__ENCODING__\n\n__FILE__\n\n__LINE__\n",
    "expected": "__ENCODING__\n\n__FILE__\n\n__LINE__\n"
@@ -890,11 +835,6 @@
    "name": "star",
    "input": "def slowest_examples\n  new(*options.keys)\nend\n",
    "expected": "def slowest_examples\n  new(*options.keys)\nend\n"
-  },
-  {
-   "name": "start_of_file_comments",
-   "input": "#!/usr/bin/env ruby\n#frozen_string_literal: true\n\ndef foo\n  a\nend\n",
-   "expected": "#!/usr/bin/env ruby\n# frozen_string_literal: true\n\ndef foo\n  a\nend\n"
   },
   {
    "name": "static_call",
@@ -925,11 +865,6 @@
    "name": "string_literal_with_class_interp",
    "input": "a = \"bees\" \\\n  \"bees #{e.class} bees\"\n",
    "expected": "a = \"bees\" \\\n  \"bees #{e.class} bees\"\n"
-  },
-  {
-   "name": "string_literals_with_escaped_quotes",
-   "input": "a = '\"'\n",
-   "expected": "a = \"\\\"\"\n"
   },
   {
    "name": "super_comment",
@@ -1035,11 +970,6 @@
    "name": "w_arrays",
    "input": "class Foo\n  def bees\n    a = %w[a b c]\n    a = %w[]\n  end\nend\n",
    "expected": "class Foo\n  def bees\n    a = %w[a b c]\n    a = %w[]\n  end\nend\n"
-  },
-  {
-   "name": "weird_percent_strings",
-   "input": "%q|a b c|\n",
-   "expected": "\"a b c\"\n"
   },
   {
    "name": "when_indent",

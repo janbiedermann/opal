@@ -412,10 +412,13 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   is the empty stub that proved it); an empty/comment-only token-less
   document answers null. Style decisions (not RuboCop-exact): expression-
   tail `if/case` (`x = if ...`) reflows to statement-aligned clause
-  keywords, and only AST-asserted lines are rewritten — continuation lines
-  stay verbatim, but constructs anchored on one use a computed
-  continuation indent (enclosing bracket / unfinished-operator line + 2)
-  so chains like `foo(bar,\nbaz) do` stay idempotent. The blank-line model
+  keywords, and only AST-asserted lines are rewritten — unfinished-operator
+  continuation lines stay verbatim, and constructs anchored on one use a
+  computed continuation indent (enclosing bracket / unfinished-operator
+  line + 2) so chains like `foo(bar,\nbaz) do` stay idempotent; since G2 a
+  CLOSED multi-line bracket region is asserted as a unit (content lines at
+  base+2, lone closer at base, multi-line hash literals the same from the
+  AST). The blank-line model
   is line-based, not token-count-based: prism lexes a line's own newline as
   a NEWLINE token *or* an IGNORED_NEWLINE token depending on lex state
   (after `do |x|`, after a trailing operator, a comment line), and a
@@ -430,19 +433,38 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   final newline (test `source.slice(0, cursor)`, not `source`). The corpus
   gate compares token TYPES+TEXTS with IGNORED_NEWLINE tokens filtered
   (they are pure line structure the policy moves; NEWLINE separators
-  must match, plus the documented final-newline addition).
+  must match, plus the documented final-newline addition). G1/G2 gap
+  policy (`gapPolicies`, per-offset HUG/PAD sets): hug inside `(`/`[`/hash
+  braces and before commas; pad after commas and around `=`, AST-decided
+  operators, the lambda `->`/`{` and brace-block insides (`foo {}` →
+  `foo { }`). Traps: operators are NEVER token-level policies (a `^`
+  token can be a symbol's name `:^`, a `def ^` name, or the ambiguous
+  splat/multiply — skip symbol interiors from SYMBOL_BEGIN to the name
+  token or STRING_END, and skip explicit `obj.+(x)` after a dot); unary
+  vs binary comes from the receiver's position (`-x` hugs, `a - b` pads,
+  a numeric-literal receiver stays verbatim so `- 2` cannot fold into the
+  UMINUS_NUM `-2`); and a hug that would splice two tokens into a new one
+  (masgn's `* =` → `*=`, `+`/`-` before a number literal) must be refused
+  and DOWN-GRADED to the plain space collapse — an early `return` there
+  skipped the collapse and pinned `+      1` verbatim. Whole-line comments
+  before a closing/clause keyword (`end`/`rescue`/`ensure`/`else`/`elsif`/
+  `}`/`)`/`]`) take that keyword's column + 2: the comment belongs to the
+  BODY that ends there (comment-only blocks and trailing comments before
+  `end` got the keyword's own column before); `when`/`in` are NOT in that
+  set — they are their own level.
 - The rubyfmt fixture scoreboard (`spec/lib/lsp/pretty_printer.test.mjs`,
   VSFORMAT.md G0): `spec/lib/fixtures/pretty_printer/rubyfmt.json` holds
-  the 220 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected
-  output preserves the token sequence — regenerate with `node
+  the 206 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected
+  output preserves the input token TYPES+TEXTS — regenerate with `node
   tasks/fmt/gen_rubyfmt_fixtures.mjs` against a built checkout under
   `tmp/fmt/rubyfmt-src` (`git clone --depth 1 https://github.com/
   fables-tales/rubyfmt && cargo build --release`; the binary is
-  `target/release/rubyfmt-main`, 166/388 pairs rewrite tokens and stay
-  out). It hard-gates token-safety/parse/idempotence on that adversarial
-  corpus and pins the exact-match score (168/220 at F1+F2) as the phase-G
-  ratchet. rubyfmt's whole fit policy: a breakable group renders single-
-  line unless it holds a hard element or exceeds 120 columns
+  `target/release/rubyfmt-main`, 180/388 pairs rewrite tokens — quote
+  flips and comment-text fixes included — and stay out). It hard-gates
+  token-safety/parse/idempotence on that adversarial corpus and pins the
+  exact-match score (201/206 at F1+F2+G1+G2) as the phase-G ratchet.
+  rubyfmt's whole fit policy: a breakable group renders single-line
+  unless it holds a hard element or exceeds 120 columns
   (`render_queue_writer.rs`).
 - More x-string traps, each costing a debugging cycle: a **multiline**
   backtick body splices as a *statement* (in a method tail or assignment

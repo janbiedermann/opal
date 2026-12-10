@@ -298,20 +298,39 @@ Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
   gates the corpus token-safe/parse-clean/idempotent and pins the
   exact-match score at 168/220 for the current F1+F2 layouter; phase G
   only raises it. The corpus immediately earned its keep: it exposed two
-  F-policy bugs (see AGENTS.md).
-* **G1 — group/doc IR over the token stream**: split the F formatter into
+  F-policy bugs (see AGENTS.md). (Later same day: the pair filter became
+  types+TEXTS, not types alone — quote flips and comment-spacing fixes are
+  token rewrites, outside the whitespace model — and the corpus tightened
+  to 206 pairs.)
+* **G1 — gap-spacing rules: DONE (2026-12-10).** `gapPolicies()` classifies
+  each same-line gap as HUG (inside `(`/`[`, inside hash braces, before a
+  comma) or PAD (after a comma, around `=` and AST-decided operators, the
+  lambda `->`/`{`, inside brace blocks — `foo {}` → `foo { }`). Operators
+  come from the AST only — a token-level `^`/`!` can be a symbol's name
+  (`:^`), a `def`'s name, or an ambiguous splat — and symbol-literal
+  interiors carry no policy; unary prefix ops hug, binary pad (the
+  receiver's position decides), and a hug that would splice two tokens
+  into a new one (`*` + `=` → `*=`, `-` + `2` → the `-2` UMINUS_NUM
+  literal) is refused in favour of plain collapse. Score 168 → 197/206.
+* **G2 — multi-line bracket regions: DONE (2026-12-10).** A bracket region
+  whose opener and closer sit on different lines asserts its content lines
+  at the bracket's base + 2 and a lone closer back at the base (rubyfmt's
+  breakable-group rendering); multi-line hash literals get the same
+  treatment from the AST. Comment attachment learned: a whole-line comment
+  before a closing/clause keyword belongs to the body that ends there
+  (+2), which fixes trailing comments before `end`/`rescue`/`}`/`)`/`]`.
+  Score 197 → 201/206; the five remaining misses are true reflow cases
+  (chain indentation, hanging block-param/`when` lists, string-concat
+  splitting) for the stages below.
+* **G3 — group/doc IR over the token stream**: split the F formatter into
   "decompose into groups" + "fit groups to width"; verbatim zones
   (heredocs, x-strings, DATA, comments) ride through as atomic segments.
   Invariant upgrade: the token-sequence gate stays, so a reflow can still
   never change tokens — only newline/space insertion.
-* **G2 — line breaking**: arguments, arrays/hashes, method chains,
+* **G4 — line breaking**: arguments, arrays/hashes, method chains,
   conditionals; the rubyfmt precedence (break outer vs inner) ported from
   its `formatter/*` cases.
-* **G3 — spacing/quote policy**: the rubocop `Layout` + style-ish surface
-  the token model can still do (space around operators, `{ }` block vs
-  `do end` untouched — that is semantics-adjacent, skip), trailing-comma
-  policy behind an option.
-* **G4 — settings + docs**: `tabSize`/line-width (`options.tabSize` from
+* **G5 — settings + docs**: `tabSize`/line-width (`options.tabSize` from
   the LSP FormattingOptions arrives already), opt-in quote style behind
   options, docs/LSP.md §9 + docs/vscode.md updates.
 

@@ -56,24 +56,40 @@ describe("whitespace edits, tokens untouched", () => {
   });
 
   test("F2: unasserted lines - continuations, literals, heredoc bodies - stay verbatim", () => {
-    // the `b)` continuation keeps its column; the def line anchors at 0 and
-    // the body takes the +2 policy
-    assert.equal(fmt("def m(a,\n     b)\nx\nend\n"), "def m(a,\n     b)\n  x\nend\n");
-    assert.equal(fmt("x = [\n1,\n]\n"), "x = [\n1,\n]\n");
-    assert.equal(fmt("a = <<~H\n   body   \nH\n"), "a = <<~H\n   body   \nH\n");
+    // unfinished-operator continuations (no bracket) keep their column;
+    // heredoc bodies keep theirs
     assert.equal(fmt("x = 1 +\n2\n"), "x = 1 +\n2\n");
+    assert.equal(fmt("x = 1 +\n     2\n"), "x = 1 +\n     2\n");
+    assert.equal(fmt("a = <<~H\n   body   \nH\n"), "a = <<~H\n   body   \nH\n");
+  });
+
+  test("G2: a multi-line bracket region asserts its content lines at base + 2", () => {
+    // the closed region is a decided layout: contents at base + 2, a lone
+    // closer at the base (rubyfmt's breakable-group rendering). A line
+    // holding both content and the closer takes the CONTENT indent.
+    assert.equal(fmt("x = [\n1,\n]\n"), "x = [\n  1,\n]\n");
+    assert.equal(fmt("def m(a,\n     b)\nx\nend\n"), "def m(a,\n  b)\n  x\nend\n");
+    assert.equal(fmt("foo(bar,\n   baz\n)\n"), "foo(bar,\n  baz\n)\n");
+    assert.equal(fmt("foo(bar,\n   baz,\n   qux)\n"), "foo(bar,\n  baz,\n  qux)\n");
+    // literal interiors inside a region stay verbatim (no inter-token gap);
+    // the heredoc's start line participates in the region, its body and end
+    // marker never do (the lexer keeps their whitespace inside tokens)
+    assert.equal(fmt("x = [\n<<~H\n   body   \nH\n]\n"), "x = [\n  <<~H\n   body   \nH\n]\n");
+    // a nested block inside a region keeps the AST assertions
+    assert.equal(fmt("foo(\na,\nbar do\nb\nend,\n)\n"), "foo(\n  a,\n  bar do\n    b\n  end,\n)\n");
   });
 
   test("F2: a construct anchored on a continuation line derives from the open bracket", () => {
-    // the `do` sits on a continuation line at column 0; its body/closer
-    // anchor on the `foo(` line's indent + 2, not on the drifted column
-    assert.equal(fmt("foo(bar,\nbaz) do\nx\nend\n"), "foo(bar,\nbaz) do\n    x\n  end\n");
+    // the `do` sits on a continuation line; the region asserts that line
+    // at base + 2, and the block's body/closer follow from it
+    assert.equal(fmt("foo(bar,\nbaz) do\nx\nend\n"), "foo(bar,\n  baz) do\n    x\n  end\n");
     assert.equal(fmt("foo(bar,\nbaz) do\nx\nend\n") === fmt(fmt("foo(bar,\nbaz) do\nx\nend\n")), true);
   });
 
   test("F2: whole-line comments align with the next asserted line", () => {
     assert.equal(fmt("def m\n# c\nx\nend\n"), "def m\n  # c\n  x\nend\n");
-    assert.equal(fmt("foo(\n1,\n# inner\n2,\n)\n"), "foo(\n1,\n# inner\n2,\n)\n");
+    // inside a bracket region the comment takes the region's content indent
+    assert.equal(fmt("foo(\n1,\n# inner\n2,\n)\n"), "foo(\n  1,\n  # inner\n  2,\n)\n");
   });
 
   test("a final newline is ensured", () => {

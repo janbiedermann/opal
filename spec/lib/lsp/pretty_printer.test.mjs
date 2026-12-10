@@ -48,8 +48,11 @@ describe("the rubyfmt fixture corpus", () => {
     assert.deepEqual(failures, []);
   });
 
-  // Baseline pinned 2026-12-09 at the F1+F2 layouter; phase G (VSFORMAT.md)
-  // raises it, nothing lowers it.
+  // Baseline pinned 2026-12-09 at the F1+F2 layouter (168/220); raised by
+  // the G1 gap rules (comma/operator padding, bracket hugs) and the G2
+  // bracket-region indent on 2026-12-10, at the same time the fixture
+  // filter tightened to types+TEXTS (corpus: 206 pairs). Phase G raises
+  // it further; nothing lowers it.
   test("the match score against rubyfmt is at least the pinned baseline", () => {
     let exact = 0;
     const misses = [];
@@ -58,6 +61,6 @@ describe("the rubyfmt fixture corpus", () => {
       if (out === p.expected) exact++;
       else misses.push(p.name);
     }
-    assert.ok(exact >= 168, `exact match ${exact} < pinned baseline 168; misses: ${misses.slice(0, 10)}`);
+    assert.ok(exact >= 201, `exact match ${exact} < pinned baseline 201; misses: ${misses.slice(0, 10)}`);
   });
 });

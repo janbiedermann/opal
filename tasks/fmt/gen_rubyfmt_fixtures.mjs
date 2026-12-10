@@ -31,10 +31,14 @@ const format = (src) => {
     return null; // rubyfmt rejects it (its own error fixtures)
   }
 };
+// Types AND texts: a pair whose expected output rewrites a token (quote
+// flip, comment-spacing normalization, percent-literal conversion) is not
+// a whitespace-only change and sits outside the builtin formatter's model.
 const tokenSeq = (src) => {
   try {
     return parseWithMetadata(src, null, true).tokens
-      .filter((t) => !t.type.endsWith("_EOF")).map((t) => t.type).join(",");
+      .filter((t) => !t.type.endsWith("_EOF"))
+      .map((t) => `${t.type}\u0000${src.slice(t.start, t.end)}`).join("\u0001");
   } catch {
     return null;
   }
