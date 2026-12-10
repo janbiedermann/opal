@@ -467,7 +467,7 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `target/release/rubyfmt-main`, 180/388 pairs rewrite tokens — quote
   flips and comment-text fixes included — and stay out). It hard-gates
   token-safety/parse/idempotence on that adversarial corpus and pins the
-  exact-match score (201/206 at F1+F2+G1+G2) as the phase-G ratchet.
+  exact-match score (204/206 at F1+F2+G1+G2+G3) as the phase-G ratchet.
   rubyfmt's whole fit policy: a breakable group renders single-line
   unless it holds a hard element or exceeds 120 columns
   (`render_queue_writer.rs`).

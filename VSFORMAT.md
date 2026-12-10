@@ -301,7 +301,7 @@ Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
   F-policy bugs (see AGENTS.md). (Later same day: the pair filter became
   types+TEXTS, not types alone — quote flips and comment-spacing fixes are
   token rewrites, outside the whitespace model — and the corpus tightened
-  to 206 pairs.)
+  to 206 pairs; the ratchet now sits at 204/206, see G3.)
 * **G1 — gap-spacing rules: DONE (2026-12-10).** `gapPolicies()` classifies
   each same-line gap as HUG (inside `(`/`[`, inside hash braces, before a
   comma) or PAD (after a comma, around `=` and AST-decided operators, the
