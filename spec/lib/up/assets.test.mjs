@@ -1,0 +1,255 @@
+// The Opal::Assets Rack middleware (stdlib/opal/assets.rb) served
+// through exe/up: config.ru files `use Opal::Assets` and the middleware
+// compiles, bundles and answers the .js requests. The runs use the rack
+// builder stand-in of up_exe.test.mjs, extended with `use`, and each
+// server lives in its own cwd (that cwd is the middleware's default
+// project root). The Builder finds Opal's own sources because the spec
+// runs the exe from the checkout (treeHome).
+import { test, describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { connect } from "node:net";
+import { spawnSync, spawn } from "node:child_process";
+import { OPAL_ROOT } from "../../../lib/opal/compiler/paths.mjs";
+
+const UP = join(OPAL_ROOT, "exe", "up");
+const DIR = mkdtempSync(join(tmpdir(), "opal-up-assets-"));
+const CACHE = join(DIR, "cache");
+
+// Rack::Builder stand-in with use/run (rack is not vendored; the same
+// shape up_exe.test.mjs uses, plus the middleware chain).
+const RACK_SHIM = `
+module Rack
+  class Builder
+    def initialize(&block)
+      @app = nil
+      @middlewares = []
+      instance_eval(&block) if block
+    end
+
+    def run(app)
+      @app = app
+    end
+
+    def use(klass, *args, &block)
+      @middlewares << [klass, args, block]
+    end
+
+    def to_app
+      raise "No app run" if @app.nil?
+      app = @app
+      @middlewares.reverse.each { |(klass, args, block)| app = klass.new(app, *args, &block) }
+      app
+    end
+  end
+end
+`;
+
+const PONG_APP = `run lambda {|env|
+  [200, { 'content-type' => 'text/plain', 'content-length' => '4' }, ['pong']]
+}
+`;
+
+function upEnv(env) {
+  return {
+    ...process.env,
+    OPAL_CACHE_DIR: CACHE,
+    GEM_HOME: join(DIR, "gems"),
+    GEM_PATH: join(DIR, "gems"),
+    GEM_SPEC_CACHE: join(DIR, "spec-cache"),
+    GEM_SOURCES: "",
+    ...env,
+  };
+}
+
+function writeFile(dir, name, source) {
+  const path = join(dir, name);
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, source);
+}
+
+// A server run with its own project directory: RACK_SHIM + config.ru +
+// the asset files, then exe/up -p 0 in that cwd.
+function startServer(name, { configRu, files = {}, env = {} }) {
+  const dir = join(DIR, name);
+  mkdirSync(join(dir, "rack"), { recursive: true });
+  writeFile(dir, "rack/builder.rb", RACK_SHIM);
+  writeFile(dir, "config.ru", configRu);
+  for (const [file, source] of Object.entries(files)) writeFile(dir, file, source);
+  const proc = spawn(process.execPath, [UP, "-p", "0"], { cwd: dir, env: upEnv(env), stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  proc.stdout.on("data", (d) => { log += d; });
+  proc.stderr.on("data", (d) => { log += d; });
+  return {
+    dir,
+    log: () => log,
+    ready() {
+      return new Promise((resolve, reject) => {
+        const check = setInterval(() => {
+          const m = log.match(/running on http:\/\/[\d.]+:(\d+)/);
+          if (m) { clearInterval(check); resolve(Number(m[1])); }
+        }, 100);
+        const bail = setTimeout(() => { clearInterval(check); reject(new Error(`server did not start:\n${log}`)); }, 30000);
+        proc.on("exit", (code) => { clearInterval(check); clearTimeout(bail); reject(new Error(`server exited ${code}:\n${log}`)); });
+      });
+    },
+    stop() {
+      proc.kill("SIGKILL");
+      return new Promise((resolve) => { proc.once("exit", resolve); setTimeout(resolve, 3000); });
+    },
+  };
+}
+
+// A raw request (node:net): fetch/WHATWG URL normalizes ".." segments
+// client-side, so traversal probes must put the request target on the
+// wire as written.
+function rawGet(port, path) {
+  return new Promise((resolve, reject) => {
+    const sock = connect({ port, host: "127.0.0.1" });
+    let data = "";
+    sock.on("data", (d) => { data += d; });
+    sock.on("end", () => resolve(data));
+    sock.on("error", reject);
+    sock.end(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+  });
+}
+
+// opal/assets boots with the exe/up bundle (tasks/up/bundle.mjs), so the
+// config.rus can `use Opal::Assets` with no require: a require inside
+// the Rack::Builder block compiles to an async arrow the sync
+// instance_eval never joins (the stdlib sweep keeps it requirable too).
+const ASSETS_APP = `use Opal::Assets
+
+${PONG_APP}`;
+
+const PROJECT_FILES = {
+  "app.rb": `require 'greeter'\nputs Greeter.new.greet\n`,
+  "greeter.rb": `class Greeter\n  def greet\n    'hello'\n  end\nend\n`,
+  "secret.rb": `puts 'SECRET-LEAK'\n`,
+};
+
+describe("the Opal::Assets middleware over up", () => {
+  before(() => {
+    const build = spawnSync(process.execPath, [join(OPAL_ROOT, "tasks", "up.mjs")], { encoding: "utf8" });
+    assert.equal(build.status, 0, build.stderr);
+  });
+  after(() => rmSync(DIR, { recursive: true, force: true }));
+
+  test("compiles and serves a .js request, and passes the rest through", async (t) => {
+    const server = startServer("default", { configRu: ASSETS_APP, files: PROJECT_FILES });
+    t.after(() => server.stop());
+    const port = await server.ready();
+    const base = `http://127.0.0.1:${port}`;
+
+    const res = await fetch(`${base}/app.js`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "application/javascript; charset=utf-8");
+    const js = await res.text();
+    assert.ok(js.includes('Opal.modules["app"]'), "entry module bundled");
+    assert.ok(js.includes('Opal.modules["greeter"]'), "require graph bundled");
+    assert.ok(!js.includes("sourceMappingURL"), "production mode: no source map");
+    assert.equal(res.headers.get("content-length"), Buffer.byteLength(js).toString());
+    assert.ok(res.headers.get("etag"));
+
+    // the cached answer is the same bytes: same etag
+    const again = await fetch(`${base}/app.js`);
+    assert.equal(again.headers.get("etag"), res.headers.get("etag"));
+
+    // a missing entry answers 500 as JavaScript that throws
+    const missing = await fetch(`${base}/nothere.js`);
+    assert.equal(missing.status, 500);
+    assert.match(await missing.text(), /^throw new Error\("/);
+
+    // non-asset requests reach the app
+    const html = await fetch(`${base}/index.html`);
+    assert.equal(html.status, 200);
+    assert.equal(await html.text(), "pong");
+  });
+
+  test("refuses traversal in the request target", async (t) => {
+    const server = startServer("traversal", { configRu: ASSETS_APP, files: PROJECT_FILES });
+    t.after(() => server.stop());
+    const port = await server.ready();
+    // a secret file one level ABOVE the project root: traversal must
+    // never read it (raw targets: fetch would normalize the segments)
+    writeFile(DIR, "secret.rb", PROJECT_FILES["secret.rb"]);
+    for (const path of ["/../secret.js", "/a/../secret.js", "/%2e%2e/secret.js", "/..%2Fsecret.js"]) {
+      const res = await rawGet(port, path);
+      assert.ok(!res.includes("SECRET-LEAK"), `${path} leaked the parent directory:\n${res.slice(0, 200)}`);
+    }
+  });
+
+  test("the prefix form only serves under map_request_prefix", async (t) => {
+    const server = startServer("prefix", {
+      configRu: `use Opal::Assets, map_request_prefix: '/assets'\n\n${PONG_APP}`,
+      files: PROJECT_FILES,
+    });
+    t.after(() => server.stop());
+    const port = await server.ready();
+    const base = `http://127.0.0.1:${port}`;
+
+    const hit = await fetch(`${base}/assets/app.js`);
+    assert.equal(hit.status, 200);
+    assert.match(await hit.text(), /Opal\.modules\["app"\]/);
+
+    const outside = await fetch(`${base}/app.js`);
+    assert.equal(outside.status, 200);
+    assert.equal(await outside.text(), "pong");
+
+    // the prefix ends at a path boundary: /assetsfoo is not under it
+    const near = await fetch(`${base}/assetsfoo/app.js`);
+    assert.equal(near.status, 200);
+    assert.equal(await near.text(), "pong");
+  });
+
+  test("the project_load_path form white lists the project search", async (t) => {
+    const files = {
+      "lib/app.rb": `require 'greeter'\nputs Greeter.new.greet\n`,
+      "lib/greeter.rb": PROJECT_FILES["greeter.rb"],
+      "lib/use_set.rb": `require 'set'\nputs Set.new([1]).size\n`,
+      "secret.rb": PROJECT_FILES["secret.rb"],
+    };
+    const server = startServer("whitelist", {
+      configRu: `use Opal::Assets, project_load_path: ['lib']\n\n${PONG_APP}`,
+      files,
+    });
+    t.after(() => server.stop());
+    const port = await server.ready();
+    const base = `http://127.0.0.1:${port}`;
+
+    // entries and requires resolve from lib/ only
+    const ok = await fetch(`${base}/app.js`);
+    assert.equal(ok.status, 200);
+    assert.match(await ok.text(), /Opal\.modules\["greeter"\]/);
+
+    // Opal's own load path stays valid: a stdlib require bundles
+    const stdlib = await fetch(`${base}/use_set.js`);
+    assert.equal(stdlib.status, 200);
+    assert.match(await stdlib.text(), /Opal\.modules\["set"\]/);
+
+    // a blacklisted root file is refused, not bundled: the entry
+    // outside lib is not even found
+    const secret = await fetch(`${base}/secret.js`);
+    assert.equal(secret.status, 500);
+    assert.match(await secret.text(), /throw new Error/);
+
+    // and a lib file requiring one fails the build
+    writeFile(server.dir, "lib/sneaky.rb", "require '../secret'\nputs 1\n");
+    const sneaky = await fetch(`${base}/sneaky.js`);
+    assert.equal(sneaky.status, 500);
+    assert.ok(!(await sneaky.text()).includes("SECRET-LEAK"));
+  });
+
+  test("RACK_ENV=development compiles with a source map", async (t) => {
+    const server = startServer("dev", { configRu: ASSETS_APP, files: PROJECT_FILES, env: { RACK_ENV: "development" } });
+    t.after(() => server.stop());
+    const port = await server.ready();
+    const res = await fetch(`http://127.0.0.1:${port}/app.js`);
+    assert.equal(res.status, 200);
+    const js = await res.text();
+    assert.ok(js.includes("sourceMappingURL=data:application/json"), "inline source map in dev mode");
+    assert.ok(js.includes('Opal.modules["app"]'));
+  });
+});

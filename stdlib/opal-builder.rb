@@ -30,8 +30,34 @@ module Opal
     end
 
     def append_paths(*paths)
-      `#{@js}.appendPaths(...#{paths})`
+      # node's path API rejects boxed Strings (Dir.pwd, File.join
+      # answers): the bridge hands primitives
+      `#{@js}.appendPaths(...#{paths}.map(function (p) { return String(p); }))`
       nil
+    end
+
+    # Gate on every file the build reads (builder.mjs #read):
+    # (absolute path, logical path) => truthy to accept. The value is a
+    # JavaScript function living on the wrapped JS Builder.
+    def file_filter
+      `#{@js}.fileFilter || nil`
+    end
+
+    def file_filter=(fn)
+      `#{fn} == null ? delete #{@js}.fileFilter : #{@js}.fileFilter = #{fn}`
+      nil
+    end
+
+    # The load paths in effect (absolute): the Builder's defaults when
+    # none were given, plus anything appended.
+    def paths
+      `#{@js}.paths`.to_a
+    end
+
+    # The source files of the built graph, absolute where known: what a
+    # revalidating server stats (Opal::Assets).
+    def source_files
+      `#{@js}.sourceFiles`.to_a
     end
 
     def build(path, options = {})

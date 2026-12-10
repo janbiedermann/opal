@@ -179,6 +179,65 @@ describe("Builder", () => {
     assert.equal(map.version, 3);
     assert.deepEqual(map.sections[0].offset, { line: 0, column: 0 });
   });
+
+  describe("paths, source files and the file filter (Opal::Assets support)", () => {
+    test("paths answers the defaults, then the appended ones", () => {
+      assert.deepEqual(newBuilder().paths, defaultPaths());
+      const builder = newBuilder();
+      builder.appendPaths(join(FIXTURES, "required_file.js"));
+      assert.ok(builder.paths.includes(resolve(join(FIXTURES, "required_file.js"))));
+    });
+
+    test("sourceFiles answers the processed graph, absolute", () => {
+      const builder = builderWithPaths();
+      builder.buildRequire("fixtures/require_tree_test");
+      const files = builder.sourceFiles;
+      assert.ok(files.includes(join(FIXTURES, "require_tree_test.rb")));
+      assert.ok(files.some((f) => f.endsWith("required_file1.rb")));
+      assert.ok(files.every((f) => resolve(f) === f));
+    });
+
+    test("a fileFilter gates every read: refused files fail as missing requires", () => {
+      const dir = mkdtempSync(join(tmpdir(), "opal-file-filter-"));
+      try {
+        mkdirSync(join(dir, "lib"));
+        writeFileSync(join(dir, "lib", "app.rb"), "require 'hidden'\nputs 1\n");
+        writeFileSync(join(dir, "hidden.rb"), "puts 'SECRET'\n");
+        const build = (severity) => {
+          const builder = newBuilder({ missingRequireSeverity: severity });
+          builder.appendPaths(join(dir, "lib"));
+          const seen = [];
+          builder.fileFilter = (file, logical) => {
+            seen.push([file, logical]);
+            return !file.startsWith(`${dir}/`) || file.startsWith(`${dir}/lib/`);
+          };
+          builder.buildRequire("app");
+          return { builder, seen };
+        };
+        // error severity: the refused require raises like any missing file
+        assert.throws(() => build("error"), MissingRequire);
+        // and the blacklisted file is never bundled
+        const { builder, seen } = build("ignore");
+        const out = builder.toString();
+        assert.ok(!out.includes("SECRET"));
+        assert.ok(!out.includes('Opal.modules["hidden"]'));
+        assert.ok(out.includes('Opal.modules["app"]'));
+        // the gate sees every read attempt with the logical name (the
+        // absolute path of an off-search-path name is the resolve()
+        // fallback, not a found file)
+        assert.ok(seen.some(([file, logical]) => logical === "hidden" && typeof file === "string"));
+        // an accepted sibling still builds
+        writeFileSync(join(dir, "lib", "hidden.rb"), "puts 'OK'\n");
+        const ok = newBuilder();
+        ok.appendPaths(join(dir, "lib"));
+        ok.fileFilter = (file) => !file.startsWith(`${dir}/`) || file.startsWith(`${dir}/lib/`);
+        ok.buildRequire("app");
+        assert.ok(ok.toString().includes("Opal.modules[\"hidden\"]"));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
 });
 
 describe("processors", () => {

@@ -289,6 +289,22 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
    with the cheap form of the framesFor filter as the visibility test, a
    hop cap, and the DAP `pause` request as the escape hatch that stops on
    the hidden frame.
+- `exe/up` boots `opal/assets` into its bundle (tasks/up/bundle.mjs
+  bootNames): a config.ru's `use Opal::Assets` (stdlib/opal/assets.rb)
+  answers with no require, and it must not add one — up compiles the
+  config.ru wrapper with `await: ['require']`, so a require inside the
+  `Rack::Builder.new do … end` block compiles to an async arrow the
+  sync `instance_eval` never joins: `use`/`run` silently never execute
+  ("No app run" from the builder stand-in). The asset middleware builds
+  its graph with `Builder#build_require` (build()/build_str() mark the
+  entry's requires RUNTIME, so the bundle's `require 'greeter'` would
+  resolve to nothing); the whitelist (`project_load_path`) is enforced
+  by the `fileFilter` gate in builder.mjs #read — a refused file is
+  never read and answers as a missing require, so bare, `../` and
+  absolute requires that reach a blacklisted root file all fail the
+  build; Opal's own tree stays valid (the gate passes files outside
+  the project root). `Opal::Builder#append_paths` String()-coerces:
+  node's path API rejects boxed Ruby strings.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is
