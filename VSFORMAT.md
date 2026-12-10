@@ -322,7 +322,22 @@ Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
   Score 197 → 201/206; the five remaining misses are true reflow cases
   (chain indentation, hanging block-param/`when` lists, string-concat
   splitting) for the stages below.
-* **G3 — group/doc IR over the token stream**: split the F formatter into
+* **G3 — hanging indent policy: DONE (2026-12-10).** A line whose first
+  code token is a leading dot (`.`/`&.`/`::`) continues the chain above
+  it: inside a multi-line bracket region it hangs off the group at
+  region base + 4 (content + 2), else off the closest asserted line
+  above + 2 (the receiver's statement line, or the closer line of a
+  multi-line receiver expression — what the `aref_in_call_chain` fixture
+  needed). G2's region pass now skips DOT-leading lines (they are chains,
+  not region content). A multi-line block-parameter list hangs at the
+  block anchor + 4 with the lone closing `|` at +2 — the pojo BlockNode
+  field is `parameters`, not prism-C's `block_parameters` (the first G3
+  rule silently never fired). Score 201 → 204/206. The two remaining
+  misses are outside the whitespace model: `string_concat` needs a
+  newline INSERTED between adjacent string literals (reflow), and
+  `multiline_when_with_comment` wants the when-condition list at +4 only
+  when a comment forces the group — both need the G4 fit pass.
+* **G4 — group/doc IR over the token stream**: split the F formatter into
   "decompose into groups" + "fit groups to width"; verbatim zones
   (heredocs, x-strings, DATA, comments) ride through as atomic segments.
   Invariant upgrade: the token-sequence gate stays, so a reflow can still

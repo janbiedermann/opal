@@ -451,7 +451,12 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `}`/`)`/`]`) take that keyword's column + 2: the comment belongs to the
   BODY that ends there (comment-only blocks and trailing comments before
   `end` got the keyword's own column before); `when`/`in` are NOT in that
-  set — they are their own level.
+  set — they are their own level. G3 chains: a leading-dot line anchors
+  on the enclosing multi-line bracket region (base + 4) or the closest
+  asserted line above (+2) — the region pass must SKIP DOT-leading lines
+  or they get the plain content indent and the chain rule is locked out
+  (first-wins); block-parameter pojo field is `parameters`, NOT prism-C's
+  `block_parameters` (a rule reading the C name silently never fires).
 - The rubyfmt fixture scoreboard (`spec/lib/lsp/pretty_printer.test.mjs`,
   VSFORMAT.md G0): `spec/lib/fixtures/pretty_printer/rubyfmt.json` holds
   the 206 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected

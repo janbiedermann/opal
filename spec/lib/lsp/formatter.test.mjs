@@ -79,6 +79,26 @@ describe("whitespace edits, tokens untouched", () => {
     assert.equal(fmt("foo(\na,\nbar do\nb\nend,\n)\n"), "foo(\n  a,\n  bar do\n    b\n  end,\n)\n");
   });
 
+  test("G3: leading-dot chains and block-parameter lists hang their lines", () => {
+    // outside a bracket region, chain links anchor on the closest
+    // asserted line above (the receiver line, or the closer line of a
+    // multi-line receiver expression), + 2
+    assert.equal(fmt("a(\n1\n)\n.b\n.c\n"), "a(\n  1\n)\n  .b\n  .c\n");
+    assert.equal(fmt("m[\nx\n]\n.n\n.o\n"), "m[\n  x\n]\n  .n\n  .o\n");
+    // inside a multi-line region the chain hangs off the group: base + 4
+    const aref = "f(\n  1,\n  x.y[\n    :z\n  ]\n    .length\n)\n";
+    assert.equal(fmt(aref), aref);
+    // a chain after an unfinished-operator continuation stays verbatim
+    assert.equal(fmt("x = 1 +\n2\n  .abs\n"), "x = 1 +\n2\n  .abs\n");
+    // a multi-line block-parameter list: parameters at base + 4, a lone
+    // closing pipe at base + 2
+    assert.equal(fmt("a do |\n  x,\n  y\n|\nend\n"), "a do |\n    x,\n    y\n  |\nend\n");
+    // idempotent throughout
+    for (const s of ["a(\n1\n)\n.b\n.c\n", "a do |\n  x,\n  y\n|\nend\n", aref]) {
+      assert.equal(fmt(fmt(s)), fmt(s));
+    }
+  });
+
   test("F2: a construct anchored on a continuation line derives from the open bracket", () => {
     // the `do` sits on a continuation line; the region asserts that line
     // at base + 2, and the block's body/closer follow from it
