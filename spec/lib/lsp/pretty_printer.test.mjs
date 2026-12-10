@@ -87,6 +87,6 @@ describe("the rubyfmt fixture corpus", () => {
       if (out === p.expected) exact++;
       else misses.push(p.name);
     }
-    assert.ok(exact >= 204, `exact match ${exact} < pinned baseline 204; misses: ${misses.slice(0, 10)}`);
+    assert.ok(exact >= 205, `exact match ${exact} < pinned baseline 205; misses: ${misses.slice(0, 10)}`);
   });
 });

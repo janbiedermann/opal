@@ -11,10 +11,22 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseWithMetadata } from "../../../lib/opal/parser/index.mjs";
-import { formatSource, perform } from "../../../lib/opal/language-server/features/formatter.mjs";
+import { formatSource, perform, layout } from "../../../lib/opal/language-server/features/formatter.mjs";
 import { Document } from "../../../lib/opal/language-server/document.mjs";
 
 const fmt = (source) => formatSource(source);
+// One layout pass (no fixed-point iteration), for pinning that the
+// iteration is load-bearing on a shape.
+const once = (source) => {
+  const ops = layout(source);
+  if (ops === null || ops.length === 0) return source;
+  let out = "", cursor = 0;
+  for (const op of ops) {
+    out += source.slice(cursor, op.start) + op.text;
+    cursor = op.end;
+  }
+  return out + source.slice(cursor);
+};
 
 describe("whitespace edits, tokens untouched", () => {
   test("end-of-line whitespace is stripped", () => {
@@ -144,6 +156,77 @@ describe("whitespace edits, tokens untouched", () => {
     }
   });
 
+  test("G4: a broken message chain shares one anchor and re-anchors its block body", () => {
+    const A = (n) => "a".repeat(n);
+    // rubyfmt breaks only a chain of CALLS (arguments or a block): 2+
+    // top-level dots on an over-long line split before every dot, the
+    // links taking the statement's column + 2.
+    assert.equal(
+      fmt(`result = object.method_one(${A(40)}).method_two(${A(40)}).method_three(${A(40)})\n`),
+      "result = object\n" +
+      `  .method_one(${A(40)})\n` +
+      `  .method_two(${A(40)})\n` +
+      `  .method_three(${A(40)})\n`
+    );
+    // safe-navigation calls chain the same way
+    assert.equal(
+      fmt(`value = object&.method_one(${A(50)})&.method_two(${A(50)})\n`).split("\n")[1],
+      `  &.method_one(${A(50)})`
+    );
+    // a bare hop (`Foo.bar` attribute, or an argument-free chain link)
+    // blocks the rule - the group rule owns the line instead (rubyfmt
+    // probes dk4/cl9: the chain never splits)
+    const attr = `def call\n  Bundler.settings.temporary(${A(105)}) do\n    x\n  end\nend\n`;
+    assert.equal(fmt(attr), `def call\n  Bundler.settings.temporary(\n    ${A(105)}\n  ) do\n    x\n  end\nend\n`);
+    const bare = "result = object" + Array.from({ length: 9 }, (_, i) => `.method_${i}`).join("") + "\n";
+    assert.equal(fmt(bare), bare);
+    // a single top-level dot gains nothing from a chain break
+    assert.equal(
+      fmt(`result = object.method_one(${A(112)})\n`),
+      `result = object.method_one(\n  ${A(112)}\n)\n`
+    );
+    // a block on a chain link: the body follows the LINK (+2), the
+    // closer sits under the link, and every link keeps the chain's one
+    // anchor even when a `{ }` block closer or a broken argument group
+    // sits on a link line (each asserted intermediate line is skipped)
+    const doOnChain = `def call\n  things.sort_by { |p| some_long_expression_here(${A(90)}) }.each do |file|\n    next unless file\n  end\nend\n`;
+    const settled = fmt(doOnChain);
+    assert.equal(settled,
+      "def call\n" +
+      "  things\n" +
+      `    .sort_by { |p| some_long_expression_here(\n` +
+      `      ${A(90)}\n` +
+      "    ) }\n" +
+      "    .each do |file|\n" +
+      "      next unless file\n" +
+      "    end\n" +
+      "end\n"
+    );
+    // one pass does not reach that layout (the chain split moves the
+    // block's anchor line): formatSource iterates to a fixed point
+    assert.notEqual(once(doOnChain), settled);
+    assert.equal(fmt(settled), settled);
+    // a bare hop anywhere in the chain blocks the split even when the
+    // tail call's own group must break (the `.compact` link has no call)
+    const sib = `separators = [File::SEPARATOR, File::ALT_SEPARATOR, File::PATH_SEPARATORS].compact.map { |sep| Regexp.escape(sep) }.join(${A(60)})\n`;
+    const out = fmt(sib);
+    assert.ok(out.startsWith("separators = [File::SEPARATOR") && !out.includes("\n  .compact"), out);
+    assert.ok(out.includes(`.join(\n  ${A(60)}\n)`), out);
+    assert.equal(fmt(out), out);
+  });
+
+  test("G4: a when-list hanging below the keyword asserts its patterns at keyword + 4", () => {
+    // rubyfmt renders a broken when-list this way and never rejoins it
+    assert.equal(
+      fmt("case num\nwhen\n  1,\n  2\n  # a\nend\n"),
+      "case num\nwhen\n    1,\n    2\n  # a\nend\n"
+    );
+    // conditions on the keyword line: the hang follows the source break
+    assert.equal(fmt("case num\nwhen 1,\n  2\nend\n"), "case num\nwhen 1,\n    2\nend\n");
+    // conditions on one line with the keyword: untouched
+    assert.equal(fmt("def m\ncase num\nwhen 1, 2\nx\nend\nend\n"), "def m\n  case num\n  when 1, 2\n    x\n  end\nend\n");
+  });
+
   test("F2: a construct anchored on a continuation line derives from the open bracket", () => {
     // the `do` sits on a continuation line; the region asserts that line
     // at base + 2, and the block's body/closer follow from it
@@ -266,6 +349,20 @@ describe("the LSP request answers minimal edits", () => {
     assert.equal(out, "x = 1\n\ny = 2\n");
   });
 
+  test("an unsettled first pass still applies: one whole-document edit at the fixed text", () => {
+    // A chain break moves the anchor line of the block under it, so the
+    // first layout is not a fixed point; perform() must not answer the
+    // stale minimal list but one edit carrying the settled text.
+    const A = (n) => "a".repeat(n);
+    const source = `def call\n  things.sort_by { |p| some_long_expression_here(${A(90)}) }.each do |file|\n    next unless file\n  end\nend\n`;
+    const doc = new Document({ uri: "file:///p.rb", source });
+    const edits = perform(doc);
+    assert.equal(edits.length, 1);
+    assert.deepEqual(edits[0].range,
+      { start: { line: 0, character: 0 }, end: { line: 5, character: 0 } });
+    assert.equal(edits[0].newText, fmt(source));
+  });
+
   test("an already-formatted document answers null (no empty edit churn)", () => {
     const formatted = fmt("x = 1\n\ny  =  2\n\n\nz = 3\n");
     const edits = perform(new Document({ uri: "file:///p.rb", source: formatted }));
@@ -291,7 +388,8 @@ describe("the corpus gate: formatting Opal's own Ruby never changes a program", 
   // statement-count guard below is what pins that down). As a backstop,
   // the total number of StatementsNode entries in the AST must match:
   // fusing two statements with a removed newline (or splitting one)
-  // changes it, and no legal whitespace edit can.
+  // changes it, and no legal whitespace edit can. The same exception
+  // covers a G4 chain break (newline before a top-level dot).
   const meaningful = (src) => tokens(src)
     .filter(([t]) => t !== BLANK)
     .map(([t, x]) => `${t}\u0000${x}`).join("\u0001");

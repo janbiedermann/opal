@@ -471,7 +471,22 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   closers end. The repository corpus gate compares NEWLINE-filtered
   token sequences and backstops with a recursive StatementsNode count
   (a fit break adds NEWLINE tokens; a fused/split statement changes the
-  AST total and is the real alarm).
+  AST total and is the real alarm). G4b chain-break traps (one per
+  cycle): a chain of 2+ depth-0 dots splits only when EVERY link
+  carries a call (`(`/`[` args or a `{ }`/`do` block — the message
+  token is `PM_TOKEN_IDENTIFIER`, and one bare hop (`Foo.bar`, an
+  argument-free link) blocks the whole rule and the group rule owns
+  the line); body/element assertions must skip the line holding
+  their construct's OPENER (a `{ |p| call(...) }` body statement
+  starts on the link line and steals the chain anchor); the G3
+  owner scan must skip sibling dot-leading lines EVEN when an AST
+  assertion claimed them (a brace-block closer sitting on a link
+  line) plus every line of a bracket region opened on a link line,
+  or each pass slides the chain +2; and formatSource/perform
+  iterate the layout to a fixed point (4-pass budget) — a chain
+  break moves the anchor line of the block under it, so one pass
+  need not be a fixed point; perform answers one whole-document
+  edit when its first pass was not settled.
 - The rubyfmt fixture scoreboard (`spec/lib/lsp/pretty_printer.test.mjs`,
   VSFORMAT.md G0): `spec/lib/fixtures/pretty_printer/rubyfmt.json` holds
   the 206 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected
@@ -482,7 +497,8 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `target/release/rubyfmt-main`, 180/388 pairs rewrite tokens — quote
   flips and comment-text fixes included — and stay out). It hard-gates
   token-safety/parse/idempotence on that adversarial corpus and pins the
-  exact-match score (204/206 at F1+F2+G1+G2+G3) as the phase-G ratchet.
+  exact-match score (205/206 through G4b; only `string_concat` remains)
+  as the phase-G ratchet.
   rubyfmt's whole fit policy: a breakable group renders single-line
   unless it holds a hard element or exceeds 120 columns
   (`render_queue_writer.rs`).

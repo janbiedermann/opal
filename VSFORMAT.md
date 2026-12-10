@@ -362,6 +362,37 @@ Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
   a statement-count backstop (the recursive StatementsNode total must be
   identical — a fused/split statement changes it). Score unchanged
   204/206 (the fixtures are short lines); G4 pins are unit-test territory.
+* **G4b — when-list hang + message-chain breaking: DONE (2026-12-10).**
+  `multiline_when_with_comment` matches now: a when-list hanging below
+  the keyword asserts its pattern lines at keyword + 4 (rubyfmt renders
+  a broken when-list that way and never rejoins it; conditions on the
+  keyword line are a no-op). Chain breaking: a fully single-line
+  message chain (2+ depth-0 `.`/`&.` dots on one line) wider than 120
+  splits before every top-level dot, links at the statement's column +
+  2 — but only when EVERY link carries a call (`(`/`[` arguments or a
+  `{ }`/`do` block): one bare hop (`Bundler.settings`, an
+  argument-free chain) blocks the rule and the group rule owns the
+  line (probed: a 138-column `Bundler.settings.temporary(A) do` breaks
+  its group only; a 124-column argument-free chain stays one line;
+  `&.` calls chain normally). A single-dot line never splits (the
+  group rule; the lone link would still overflow). Groups on a broken
+  chain measure from the LAST dot before them at the link's column,
+  so a too-long link argument explodes inside its link (the clh
+  shape: chain + group both break). Making the block-on-a-link shape
+  (`… .each do |file|`, body at link + 2) idempotent cost three
+  ordering fixes: (i) a body/element assertion must skip the line
+  holding its own construct's opener (`{ |p| call(…) }` — the call
+  statement STARTS on the link line and was stealing the chain
+  anchor), (ii) the G3 owner scan skips sibling dot-leading lines
+  even AST-asserted ones (a `{ }` closer on a link line asserts it)
+  plus every line of a bracket region that OPENED on a link line —
+  otherwise each pass slides the chain two more columns, and (iii)
+  formatSource/perform iterate the layout to a fixed point (a chain
+  break moves the anchor line of the block under it, so one pass is
+  not always a fixed point; the settled text is idempotent by
+  construction — perform() answers one whole-document edit when the
+  first pass was not settled). Score 205/206, ratchet raised; only
+  `string_concat` remains, still outside the whitespace model.
 * **G4 — group/doc IR over the token stream**: split the F formatter into
   "decompose into groups" + "fit groups to width"; verbatim zones
   (heredocs, x-strings, DATA, comments) ride through as atomic segments.
