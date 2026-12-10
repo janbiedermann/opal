@@ -79,6 +79,7 @@ function serverSettings() {
     opalHome: get("opal.server.opalHome") ||
       detectOpalHome((vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath), fs.existsSync),
     formatter: get("opal.server.formatter") || "",
+    formatterWidth: get("opal.server.formatterWidth") || 0,
     trace: get("opal.server.trace") || "off",
     nodePath: get("opal.node.path") || "",
     nodeDownload: get("opal.node.download") || "ask",
@@ -196,6 +197,7 @@ async function startServerOnce(context) {
   const initializationOptions = {
     opalHome: settings.opalHome || undefined,
     formatter: settings.formatter || undefined,
+    formatterWidth: settings.formatterWidth || undefined,
   };
   client = new LanguageClient("opal", "Opal Language Server",
     { run: { command: host.command, args: [bundle, "--stdio"], options: { env } }, debug: { command: host.command, args: [bundle, "--stdio"], options: { env } } },
@@ -1213,7 +1215,8 @@ function activate(context) {
   // one place settings can apply: restart on the keys the server reads, once
   // per burst (S4).
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
-    const affectsServer = ["opal.server.opalHome", "opal.server.formatter", "opal.server.trace",
+    const affectsServer = ["opal.server.opalHome", "opal.server.formatter",
+      "opal.server.formatterWidth", "opal.server.trace",
       "opal.node.path", "opal.node.download", "opal.gemPaths"].some((k) => e.affectsConfiguration(k));
     const before = choice();
     if (e.affectsConfiguration(ENABLED_KEY)) {

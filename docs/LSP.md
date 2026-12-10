@@ -79,7 +79,7 @@ As built (shipped in full; the capability table below is what
 | `hoverProvider`, `signatureHelpProvider` (triggers `(`, `,`), `typeHierarchyProvider` | P4a |
 | `completionProvider` (resolve, triggers `. : @ " '`) | P4b |
 | `codeActionProvider` (quickfix + `refactor.extract`/`refactor.extract.method`), `executeCommandProvider` (`opalLsp/compileToJs`, `opalLsp/showSyntaxTree`) | P5 / P7 |
-| `documentFormattingProvider` — only advertised when a formatter command is configured | P7 |
+| `documentFormattingProvider` — only advertised when a formatter (`builtin` or an external command) is configured | P7 / P9 |
 | the x-string JavaScript gate rides the parse/diagnostic path, no capability of its own | M5 (ACORN.md) |
 
 Out of scope for the protocol as shipped: documentLink, notebooks, call
@@ -430,6 +430,52 @@ are built, and it travels inside the executable in ready-to-use form.
   cached per-type field list *regressed* documentSymbol ~15% in the
   bundled exe — measure node-walk changes on the bundle, not on ESM
   micro probes.
+- **P9 — builtin formatter (2026-12-09, VSFORMAT.md F1+F2).** The
+  `opal.server.formatter` value `builtin` (also `OPAL_LSP_FORMATTER`) runs
+  `features/formatter.mjs` instead of spawning: a token-model layouter,
+  whitespace-only by construction — tokens emit verbatim, so x-string
+  bodies, heredocs, `%w` separators, comment text and `__END__` DATA can
+  never change. It answers per-gap TextEdits (never a whole-document
+  replace), refuses parse-error documents, collapses same-line whitespace
+  and blank-line runs, ensures the final newline, and applies an
+  AST-driven indent policy (statement starts, clause/closing keywords,
+  whole-line comments; continuations and literal interiors stay verbatim).
+  The corpus gate is the repository itself: `spec/lib/lsp/formatter.test.mjs`
+  pins that formatting all 619 corelib/stdlib files changes no token
+  sequence (up to the blank-run policy), adds no parse errors, and is
+  idempotent; `spec/lib/lsp/pretty_printer.test.mjs` holds the rubyfmt
+  fixture scoreboard (205/206 exact matches through phase G).
+- **P9 G — spacing, line breaking + settings (2026-12-10, VSFORMAT.md
+  G1-G5).** G1 per-gap spacing policies (hug inside brackets and hash
+  braces, pad after commas and around AST-decided operators), G2 multi-line
+  bracket regions, G3 call-chain and block-parameter hangs, G4 the
+  line-width fit rule breaking over-long bracket groups and message
+  chains (never rejoining them). G5 settings: the builtin formatter
+  honors the request's `FormattingOptions` (`tabSize` is the indent step,
+  `insertSpaces: false` renders asserted indents as tabs, a tab measuring
+  `tabSize` columns in every width calculation) plus a non-standard
+  `lineWidth` that `initializationOptions.formatterWidth` /
+  `OPAL_LSP_FORMAT_WIDTH` (the extension's `opal.server.formatterWidth`)
+  override server-wide. Quote-style rewrites stay out of the model
+  (token safety).
+- **P9 H1+H2 — x-string JavaScript formatting (2026-12-10, VSFORMAT.md
+  H1+H2).** The builtin formatter now formats the JavaScript bodies of
+  `# backtick_javascript: true` files. H1: a multi-line `%x{}`/backtick
+  body shifts as whole lines so its base column equals the closing
+  delimiter's column + one indent step (a constant shift — the body's
+  relative interior style is the author's; no absolute JS depth model).
+  H2: a same-line gap policy over the body's acorn token stream — hug
+  before `, ; ) ]` and after `( [`, pad one space after `, ;`, around
+  binary operators, before `else`/`catch`/`finally`, after control
+  keywords and before block-opening `{`. Existing compliant spacing is
+  never restyled. Interpolation interiors, template/continued-string
+  chunks, comments, untokenizable bodies and closer-sharing-line bodies
+  stay verbatim; no newline is ever added or removed (JS automatic
+  semicolon insertion depends on newline positions), so bodies change by
+  horizontal whitespace only. Non-magic-comment files (shell backticks)
+  are never touched. The acorn tokenizer runs only for bodies a textual
+  prescan suspects, and body decisions are memoized per masked body
+  text.
 
 ## 10. Risks / spikes (first-week resolutions)
 

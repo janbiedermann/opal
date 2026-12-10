@@ -42,8 +42,12 @@ restarts the server, or runs Lint Workspace.
 - Completion (with documentation), hover, signature help, go-to-definition
   into Opal's own corelib/stdlib, references, rename, type hierarchy,
   document and workspace symbols, folding, selection ranges, semantic
-  tokens, inlay hints, on-type `end` completion, and formatting through
-  the command you configure (`opal.format.command`).
+  tokens, inlay hints, on-type `end` completion, and formatting with the
+  built-in layouter or the command you configure
+  (`opal.server.formatter` = `"builtin"` or a command). The built-in
+  layouter follows the file's editor `tabSize`/`insertSpaces` for its
+  indents, and breaks over-long lines at `opal.server.formatterWidth`
+  (default 120).
 
 **Run and compile** — commands (`Ctrl/Cmd+Shift+P`, "Opal: …") and keybinding
 `Shift+F6` for Run File; all run in editor terminals with the right
