@@ -510,30 +510,49 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   restarting formatSource (which paid both layouts over again). Proven
   byte-identical by a double-import harness over the repository corpus
   (layout op-lists AND formatSource text, five option sets).
-- Phase H1 x-string body formatting (`lib/opal/language-server/features/
-  xstring_format.mjs`, `bodyAlignOps` merged into `layout()`'s ops; Ruby
-  ops win overlaps): a multi-line body shifts as whole lines so
-  body-base === closer-column + step; NO absolute JS depth model (probed:
-  uniform brace depth disagrees with 6968/30790 corpus body lines —
-  switch/case bodies carry an extra step, closer lines return to the
-  opener's level; the constant shift is what is safe). Traps each cost a
-  cycle: the body's trailing whitespace IS the closer line's indent (stop
-  the line walk at the closer line or `    }` gets trimmed); an empty body
-  line has a zero-length ws run and must not enter the min-base (it made
-  base 0 and shifted a whole body +6, inserting text at column 0); H1
-  shifts only — never trims, never touches gaps, never moves a newline (JS
-  ASI depends on newline positions). The acorn tokenizer runs ONLY when
-  the mask-only fast scan says a shift is needed (tokenizing every body
-  every pass doubled layout: 509 -> 1025 ms). Verbatim zones: lines
-  starting inside `#{` (Ruby), inside a JS token (template-chunk/continued-
-  string leading spaces are CONTENT) or comment interior; closer shares
-  its line with code -> no anchor, skip; untokenizable body -> skip; files
-  without the magic comment are shell commands, skip. The corpus gate
-  relaxed exactly to the model: x-body STRING_CONTENT compared by TYPE
-  only plus a `bodyShape` check (same content ranges, same line counts,
-  identical text after ltrim — a whole-line shift and nothing else);
-  `opal/corelib/string.rb`'s one real misalignment is the corpus's only
-  intended body change.
+- Phases H1+H2 x-string body formatting (`lib/opal/language-server/
+  features/xstring_format.mjs`, `bodyFormatOps` merged into `layout()`'s
+  ops; Ruby ops win overlaps): a multi-line body shifts as whole lines so
+  body-base === closer-column + step, and same-line token gaps follow a
+  G1-style policy (hug before `,;)]` / after `([`; pad after `,;`, around
+  binary operators, before `else/catch/finally`, after control keywords,
+  before block `{` after `)`/`=>`/`do`/`try`/`else`/`finally`). NO
+  absolute JS depth model (probed: uniform brace depth disagrees with
+  6968/30790 corpus body lines — switch/case bodies carry an extra step,
+  closer lines return to the opener's level; the constant shift is what
+  is safe). Traps each cost a cycle: the body's trailing whitespace IS
+  the closer line's indent (stop the line walk at the closer line or
+  `    }` gets trimmed); an empty body line has a zero-length ws run and
+  must not enter the min-base (it made base 0 and shifted a whole body
+  +6, inserting text at column 0); H1 shifts only — never trims, never
+  moves a newline (JS ASI depends on newline positions). acorn's bare
+  TOKENIZER is the substrate, and its decisions key on TYPE LABELS, not
+  values (punctuation has no value; labels group by kind: `</>/<=/>=`,
+  `_=`, `+/-`, `++/--`): exprAllowed tracking makes a regex one `regexp`
+  token (never mis-split as division), a template chunk one `template`
+  token (chunk spaces are content, its `${}` expressions are fixable
+  JS), and `+ - *` binary iff the token before ends an expression — a
+  gap policy written on source text would edit string interiors. The
+  corpus is NOT gap-clean (an early probe sliced a.end..b.end instead of
+  a.end..b.start and skipped every pair, reporting a fake 0): 24k+
+  violations, mostly the generated encoding-table x-strings and vendored
+  bignumber.js; H2 fixes them all — corpus footprint 29 files, pinned by
+  name in the double-import harness. So the corpus bodyShape gate pins
+  the safety contract, not a no-op: strip spaces/tabs (keep newlines)
+  per body range and the text must be identical — horizontal-whitespace-
+  only edits. Cost: the textual SUSPECT prescan runs per CONTENT SPAN
+  (never the joined body — joining across interpolation holes fires on
+  artifacts), its glue rules exclude `++`/`--`, unary `!`/`~` and
+  operator-operator pairs (a miss only skips a fix); it tokenizes ~11%
+  of bodies; analyzeBody memoizes tokens/opaque/gap decisions keyed on
+  masked body text + mask-offset signature (same idea as the lint's
+  verdict memo). Layout corpus 509 -> ~870 ms one-pass (tokenizing all
+  4110 bodies every pass was ~1030; the fast path + cache pay off on
+  repeat passes/keystrokes). Verbatim zones: lines starting inside `#{`
+  (Ruby), inside a JS token or comment interior; any H2 pair touching a
+  mask; closer shares its line with code -> no H1 anchor, skip;
+  untokenizable body -> skip; files without the magic comment are shell
+  commands, skip.
 - The rubyfmt fixture scoreboard (`spec/lib/lsp/pretty_printer.test.mjs`,
   VSFORMAT.md G0): `spec/lib/fixtures/pretty_printer/rubyfmt.json` holds
   the 206 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected

@@ -364,6 +364,78 @@ describe("dialect content is token interior and never moves", () => {
     assert.equal(fmt(once), once);
   });
 
+  // Phase H2: same-line gap policy inside bodies (single-line bodies here,
+  // so H1's alignment pass is not involved). Only policy-decided gaps
+  // change: existing spacing (even sloppy-looking) stays verbatim, and
+  // block-brace interiors stay as written (object-vs-block is ambiguous).
+
+  test("H2: a single-line body gets missing spaces", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ var x=1; x }\n";
+    assert.equal(fmt(src), "# backtick_javascript: true\n\na = %x{ var x = 1; x }\n");
+  });
+
+  test("H2: hug inside brackets and before , ;)", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ f( x , y ) ; }\n";
+    assert.equal(fmt(src), "# backtick_javascript: true\n\na = %x{ f(x, y); }\n");
+  });
+
+  test("H2: a dense for loop comes out spaced", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ for(i=0;i<n;i++){x()} }\n";
+    assert.equal(fmt(src), "# backtick_javascript: true\n\na = %x{ for (i = 0; i < n; i++) {x()} }\n");
+  });
+
+  test("H2: existing spacing is never restyled (two spaces stay)", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ f(x,  y)  +  z }\n";
+    assert.equal(fmt(src), src);
+  });
+
+  test("H2: keyword property access (.catch, obj.if) is not a keyword call", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ p.catch(q); obj.if(r) }\n";
+    assert.equal(fmt(src), src);
+  });
+
+  test("H2: try/catch keyword gaps", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ try{f()}catch(e){g()} }\n";
+    assert.equal(fmt(src), "# backtick_javascript: true\n\na = %x{ try {f()} catch (e) {g()} }\n");
+  });
+
+  test("H2: template chunk content is verbatim, its ${} expression is JS", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ var t = `  keep =1  ${b+1}  `; t }\n";
+    assert.equal(fmt(src), "# backtick_javascript: true\n\na = %x{ var t = `  keep =1  ${b + 1}  `; t }\n");
+  });
+
+  test("H2: a regex literal is one token - its body is never touched", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ var re=/a=1/; re }\n";
+    assert.equal(fmt(src), "# backtick_javascript: true\n\na = %x{ var re = /a=1/; re }\n");
+  });
+
+  test("H2: gaps touching a #{} interpolation stay verbatim (Ruby side)", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ var x = #{v}+1;a=2 }\n";
+    assert.equal(fmt(src), "# backtick_javascript: true\n\na = %x{ var x = #{v}+1; a = 2 }\n");
+  });
+
+  test("H2: a gap holding a comment is verbatim; the clean side still pads", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ var a /* c */=1; a }\n";
+    assert.equal(fmt(src), "# backtick_javascript: true\n\na = %x{ var a /* c */= 1; a }\n");
+  });
+
+  test("H2: unary minus and ! keep hugging their operand", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ f(-1, !x); y=-1; z=a*-1 }\n";
+    assert.equal(fmt(src), "# backtick_javascript: true\n\na = %x{ f(-1, !x); y = -1; z = a * -1 }\n");
+  });
+
+  test("H2: reformatting a gap-fixed body changes nothing", () => {
+    const src = "# backtick_javascript: true\n\na = %x{ for(i=0;i<n;i++){x()} }\n";
+    const once = fmt(src);
+    assert.equal(fmt(once), once);
+  });
+
+  test("H2: alignment and gaps fix together in a multiline body", () => {
+    const src = "# backtick_javascript: true\n\ndef m\n  %x{\nfor(i=0;i<2;i++){x()}\n  }\nend\n";
+    assert.equal(fmt(src),
+      "# backtick_javascript: true\n\ndef m\n  %x{\n    for (i = 0; i < 2; i++) {x()}\n  }\nend\n");
+  });
+
   test("%w separators are WORDS_SEP tokens: verbatim", () => {
     assert.equal(fmt("a = %w[p  q   r]\n"), "a = %w[p  q   r]\n");
   });
@@ -574,12 +646,15 @@ describe("the corpus gate: formatting Opal's own Ruby never changes a program", 
       .join("\u0001");
   };
 
-  // The H1 contract over each body's content ranges (in document order):
-  // the same number of ranges, each with the same line count and the same
-  // per-line text once the leading whitespace is dropped. So the only way
-  // an x-string body may change is a whole-line shift of its indentation.
+  // The phase-H contract over each body's content ranges (in document
+  // order): with every space/tab run dropped (newlines KEPT), the body
+  // text is identical. So an x-string body may only change by horizontal
+  // whitespace - H1's whole-line shifts and H2's gap policy - and no
+  // newline moves (JS automatic semicolon insertion depends on newline
+  // positions). Chunk-verbatim rules (template chunks, comments) are
+  // pinned by the unit tests.
   const bodyShape = (src) => contentRanges(src)
-    .map(([s, e]) => src.slice(s, e).split("\n").map((l) => l.replace(/^[ \t]+/, "")).join("\n"))
+    .map(([s, e]) => src.slice(s, e).replace(/[ \t]+/g, ""))
     .join("\u0002");
 
   const files = [];

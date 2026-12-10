@@ -454,17 +454,52 @@ Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
   fast path from AST spans covers the 1157 aligned bodies; tokenizing every
   body every pass had doubled layout time). Corpus gate relaxed exactly as
   far as the model reaches: x-body STRING_CONTENT text compares by type
-  only, and a new `bodyShape` check pins the H1 contract (per body: same
-  content-range count, same line counts, identical text once leading
-  whitespace is dropped — a whole-line shift and nothing else). Gaps
+  only, and a new `bodyShape` check pins the body contract (per body:
+  identical text once horizontal whitespace is dropped — at H1 that made
+  it a whole-line shift and nothing else; H2 widened the contract, see
+  below). Gaps
   between JS tokens (H2) and any JS line breaking stay out: breaking JS
   lines must respect ASI, and prettier-scale fitting stays out of the
   whitespace model.
+* **H2 — x-string gap policy: DONE (2026-12-10).**
+  Same module (`bodyFormatOps`), same op merge. G1's philosophy for
+  JavaScript: HUG (delete the whitespace) before `, ; ) ]` and after
+  `( [`; PAD (a zero gap gets one space) after `, ;` (not before
+  `} ) ] , ; {`), around binary operators, before `else/catch/finally`
+  after `) ] } ;`, after a control keyword before its `(`, and before a
+  block-opening `{` after `)` `=>` `do` `try` `else` `finally`. Existing
+  spacing that satisfies the rule is never restyled; brace interiors and
+  colons stay out (object-vs-block, ternary-vs-label are ambiguous at
+  token level); `obj.if(`/`.catch` are property access, not keyword
+  calls. The policy keys on ACORN TOKEN TYPE LABELS, which group
+  punctuation by kind (`</>/<=/>=`, `_=`, `+/-`) — exactly the
+  granularity needed, and acorn punctuation tokens carry no per-operator
+  value. Binary-vs-unary rides the tokenizer's own exprAllowed state: a
+  regex is one `regexp` token, a template chunk is one `template` token
+  (its content can never be gap-ed; the JS inside its `${ … }` can),
+  and `+ - *` is binary only after an EXPR_END token. Corpus truth (the
+  first "0 violations" probe had a gap-slicing bug — slice to b.start,
+  not b.end — never trust it): 24k+ real violations — the generated
+  encoding-table bodies and vendored bignumber.js write dense data JS
+  and corelib hot loops use C-style density. H2 normalizes them like
+  prettier does; the corpus footprint is 29 files, pinned in the
+  equivalence harness (every diff token-safe + stable). The corpus
+  bodyShape gate therefore pins the SAFETY contract instead of a no-op:
+  with spaces/tabs stripped (newlines kept) each body's text is
+  identical — horizontal whitespace only, ASI-safe. Prescan + cache
+  keep the cost: a textual SUSPECT per content span (glue rules tuned:
+  `++`/`--`, `!`/`~`-leading and unary-prone operator pairs excluded —
+  misses only skip a fix, never misedit) gates tokenization to ~11% of
+  bodies, and analyzeBody memoizes tokens/opaque/gap-decisions keyed on
+  the masked body text + mask-position signature, exactly like the
+  x-string lint memoizes verdicts. Corpus layout 509 → ~870 ms
+  (one-pass bench; repeat passes and keystroke paths ride the cache).
 
 ### Phase H — x-string JavaScript (starts after D fully lands)
 
-**Status: H1 (body alignment) DONE 2026-12-10 — see the phase-G log
-entry above for the model and traps.** The rest of the sketch stays
+**Status: H1 (body alignment) + H2 (gap policy) DONE 2026-12-10 — see
+the H entries above for the models and traps.** The rest of the sketch
+stays
 prospective; the probe work changed two of its premises: an absolute JS
 indent model would fight the hand-written corpus (23% of body lines), and
 any line-BREAKING pass must respect JavaScript automatic semicolon
