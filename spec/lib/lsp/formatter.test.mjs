@@ -293,8 +293,75 @@ describe("dialect content is token interior and never moves", () => {
   });
 
   test("x-string and backtick bodies are verbatim", () => {
+    // An ALIGNED body (base = closer column + one step) and its internal
+    // gaps stay verbatim: H1 shifts whole lines only, and never gaps.
     const src = "# backtick_javascript: true\na = %x{\n  var s  = { a: 1,  b: 2 };\n  s\n}\n";
     assert.equal(fmt(src), src);
+  });
+
+  // Phase H1: body alignment. A multi-line body shifts as whole lines to
+  // base at (closer column + one step); interpolation interiors, template
+  // chunks, comments and broken JS stay verbatim; no newline is ever
+  // added or removed, so JS automatic semicolon insertion cannot change.
+
+  test("H1: a body pasted into new nesting shifts down to align", () => {
+    // closer `  }` at column 2: base target 4; the 4-column line follows
+    // the uniform +2 shift. The closer line itself is Ruby-side territory.
+    const src = "# backtick_javascript: true\n\nclass C\n  def m\n    %x{\n  var a = 1;\n    return a\n  }\n  end\nend\n";
+    assert.equal(fmt(src),
+      "# backtick_javascript: true\n\nclass C\n  def m\n    %x{\n    var a = 1;\n      return a\n  }\n  end\nend\n");
+  });
+
+  test("H1: an over-indented body shifts up to align", () => {
+    const src = "# backtick_javascript: true\n\ndef m\n  %x{\n        var a = 1;\n        return a\n  }\nend\n";
+    assert.equal(fmt(src),
+      "# backtick_javascript: true\n\ndef m\n  %x{\n    var a = 1;\n    return a\n  }\nend\n");
+  });
+
+  test("H1: interpolation interior lines stay verbatim while JS lines align", () => {
+    const src = "# backtick_javascript: true\n\ndef m\n  %x{\nvar x = #{\n  ruby\n} + 1;\n  return x\n  }\nend\n";
+    assert.equal(fmt(src),
+      "# backtick_javascript: true\n\ndef m\n  %x{\n    var x = #{\n  ruby\n} + 1;\n      return x\n  }\nend\n");
+  });
+
+  test("H1: template literal interiors are verbatim (leading spaces are content)", () => {
+    const src = "# backtick_javascript: true\n\ndef m\n  %x{\nvar t = `\n    inner\n  `;\n  return t\n  }\nend\n";
+    assert.equal(fmt(src),
+      "# backtick_javascript: true\n\ndef m\n  %x{\n    var t = `\n    inner\n  `;\n      return t\n  }\nend\n");
+  });
+
+  test("H1: bodies of files WITHOUT the magic comment are shell commands: verbatim", () => {
+    const src = "def m\n  `\n    ls -la\n  `\nend\n";
+    assert.equal(fmt(src), src);
+  });
+
+  test("H1: a body that does not tokenize stays verbatim", () => {
+    const src = "# backtick_javascript: true\n\ndef m\n  %x{\n    var s = \"unterminated\n  }\nend\n";
+    assert.equal(fmt(src), src);
+  });
+
+  test("H1: a closer sharing its line with body code has no anchor: verbatim", () => {
+    const src = "# backtick_javascript: true\n\ndef m\n  %x{\n    foo() }\nend\n";
+    assert.equal(fmt(src), src);
+  });
+
+  test("H1: alignment follows the indent step (tabSize 4)", () => {
+    // the Ruby side re-indents the def body to the 4-column step (opener
+    // and closer at 4), and H1 aligns the body base to closer + 4.
+    const src = "# backtick_javascript: true\n\ndef m\n  %x{\n    var a = 1;\n    }\nend\n";
+    assert.equal(fmt(src, { tabSize: 4 }),
+      "# backtick_javascript: true\n\ndef m\n    %x{\n        var a = 1;\n    }\nend\n");
+  });
+
+  test("H1: a blank body line never counts for the base and is never touched", () => {
+    const src = "# backtick_javascript: true\n\ndef m\n  %x{\n    var a = 1;\n    \n    return a\n  }\nend\n";
+    assert.equal(fmt(src), src);
+  });
+
+  test("H1: reformatting an aligned body changes nothing", () => {
+    const src = "# backtick_javascript: true\n\nclass C\n  def m\n    %x{\n  var a = 1;\n    return a\n  }\n  end\nend\n";
+    const once = fmt(src);
+    assert.equal(fmt(once), once);
   });
 
   test("%w separators are WORDS_SEP tokens: verbatim", () => {
@@ -464,10 +531,56 @@ describe("the corpus gate: formatting Opal's own Ruby never changes a program", 
 
   // NEWLINE-token differences that must be tolerated: count only, on the
   // newline-filtered code sequence (types+texts, which never changes -
-  // that check runs separately and strictly).
-  const codeOnly = (src) => tokens(src)
-    .filter(([t]) => t !== BLANK && t !== "PM_TOKEN_NEWLINE")
-    .map(([t, x]) => `${t}\u0000${x}`).join("\u0001");
+  // that check runs separately and strictly). STRING_CONTENT tokens whose
+  // span sits inside an x-string body are compared by TYPE only: the
+  // phase-H1 pass re-indents those bodies (the H1 contract - a leading-
+  // whitespace shift and nothing else - is pinned separately below).
+  const contentRanges = (src) => {
+    const ranges = [];
+    const w = (x) => {
+      if (Array.isArray(x)) {
+        for (const e of x) w(e);
+        return;
+      }
+      if (x == null || typeof x !== "object") return;
+      if (x.type === "XStringNode" || x.type === "InterpolatedXStringNode") {
+        const parts = x.type === "XStringNode" ? [x] : x.parts;
+        for (const p of parts || []) {
+          if (p.type === "XStringNode" || p.type === "StringNode") {
+            const loc = p.content_loc ?? p.location;
+            if (loc) ranges.push([loc.start, loc.end]);
+          }
+        }
+      }
+      for (const [k, v] of Object.entries(x)) {
+        if (v && typeof v === "object" && !k.endsWith("_loc")) w(v);
+      }
+    };
+    w(parseWithMetadata(src, null, false).ast);
+    return ranges;
+  };
+
+  const codeOnly = (src) => {
+    const ranges = contentRanges(src);
+    return parseWithMetadata(src, null, true).tokens
+      .filter((t) => t.type !== "PM_TOKEN_EOF")
+      .sort((a, b) => a.start - b.start)
+      .filter((t) => t.type !== BLANK && t.type !== "PM_TOKEN_NEWLINE")
+      .map((t) => {
+        const inBody = t.type === "PM_TOKEN_STRING_CONTENT" &&
+          ranges.some(([s, e]) => t.start >= s && t.end <= e);
+        return inBody ? `${t.type}\u0000\u0002` : `${t.type}\u0000${src.slice(t.start, t.end)}`;
+      })
+      .join("\u0001");
+  };
+
+  // The H1 contract over each body's content ranges (in document order):
+  // the same number of ranges, each with the same line count and the same
+  // per-line text once the leading whitespace is dropped. So the only way
+  // an x-string body may change is a whole-line shift of its indentation.
+  const bodyShape = (src) => contentRanges(src)
+    .map(([s, e]) => src.slice(s, e).split("\n").map((l) => l.replace(/^[ \t]+/, "")).join("\n"))
+    .join("\u0002");
 
   const files = [];
   const walk = (dir) => {
@@ -494,6 +607,10 @@ describe("the corpus gate: formatting Opal's own Ruby never changes a program", 
       const a = codeOnly(src);
       const b = codeOnly(out);
       if (a !== b) failures.push(`${f}: the token sequence changed`);
+      // Phase H1: x-string bodies may only shift as whole lines.
+      if (bodyShape(src) !== bodyShape(out)) {
+        failures.push(`${f}: an x-string body changed more than its leading whitespace`);
+      }
       // Statement terminators must survive: never fewer NEWLINE tokens
       // out than in, and the AST's statement structure is identical.
       const nl = (s) => tokens(s).filter(([t]) => t === "PM_TOKEN_NEWLINE").length;

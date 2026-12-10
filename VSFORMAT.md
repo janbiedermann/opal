@@ -432,8 +432,45 @@ Ruby-VM-bound (RuboCop's cop infrastructure, rubyfmt's ripper glue).
   suite plus a double-import byte-identity harness (layout op-lists
   AND formatSource text over the repository corpus x five option
   sets, `tmp/fmt/equiv_g5perf.mjs`).
+* **H1 — x-string body alignment: DONE (2026-12-10).**
+  `features/xstring_format.mjs` (`bodyAlignOps`, called from `layout()` and
+  merged after Ruby ops, Ruby op wins any overlap). A multi-line body of a
+  `# backtick_javascript: true` file shifts as WHOLE LINES so its base
+  column equals the closer column + one indent step — the corpus convention
+  (1157/1172 bodies already follow it; `opal/corelib/string.rb`'s
+  `set_binary_encoding` body was the one real misalignment and is now the
+  corpus gate's single intended body-change). NO absolute JS depth model:
+  probed, a uniform brace-depth model disagrees with 6968/30790 corpus body
+  lines (switch/case bodies carry their own step, closer lines return to
+  their opener's level) — the relative interior style is the author's.
+  Verbatim zones stay put: lines starting inside `#{}` (Ruby), inside an
+  acorn token (template chunk / continued string — their leading spaces are
+  CONTENT) or a comment; a body that does not tokenize is skipped; the
+  closer line's own indent is Ruby-side territory (the body's trailing
+  whitespace IS that indent — stop the line walk at the closer line); non-
+  magic-comment files are shell commands, never touched. Newlines never
+  move, so JS automatic semicolon insertion cannot change behavior. Cost:
+  the acorn tokenizer runs only when a shift looks needed (the mask-only
+  fast path from AST spans covers the 1157 aligned bodies; tokenizing every
+  body every pass had doubled layout time). Corpus gate relaxed exactly as
+  far as the model reaches: x-body STRING_CONTENT text compares by type
+  only, and a new `bodyShape` check pins the H1 contract (per body: same
+  content-range count, same line counts, identical text once leading
+  whitespace is dropped — a whole-line shift and nothing else). Gaps
+  between JS tokens (H2) and any JS line breaking stay out: breaking JS
+  lines must respect ASI, and prettier-scale fitting stays out of the
+  whitespace model.
 
 ### Phase H — x-string JavaScript (starts after D fully lands)
+
+**Status: H1 (body alignment) DONE 2026-12-10 — see the phase-G log
+entry above for the model and traps.** The rest of the sketch stays
+prospective; the probe work changed two of its premises: an absolute JS
+indent model would fight the hand-written corpus (23% of body lines), and
+any line-BREAKING pass must respect JavaScript automatic semicolon
+insertion (the invariant so far: H1 never moves a newline). Vendoring
+prettier was not needed for H1 and stays unpromised: acorn (already the
+lint's parser, by path) gives the token/verbatim layer.
 
 Format the JS *inside* `%x{}`/backtick bodies of `# backtick_javascript:
 true` files — as JavaScript (prettier is already the ecosystem tool, and the

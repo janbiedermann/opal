@@ -510,6 +510,30 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   restarting formatSource (which paid both layouts over again). Proven
   byte-identical by a double-import harness over the repository corpus
   (layout op-lists AND formatSource text, five option sets).
+- Phase H1 x-string body formatting (`lib/opal/language-server/features/
+  xstring_format.mjs`, `bodyAlignOps` merged into `layout()`'s ops; Ruby
+  ops win overlaps): a multi-line body shifts as whole lines so
+  body-base === closer-column + step; NO absolute JS depth model (probed:
+  uniform brace depth disagrees with 6968/30790 corpus body lines —
+  switch/case bodies carry an extra step, closer lines return to the
+  opener's level; the constant shift is what is safe). Traps each cost a
+  cycle: the body's trailing whitespace IS the closer line's indent (stop
+  the line walk at the closer line or `    }` gets trimmed); an empty body
+  line has a zero-length ws run and must not enter the min-base (it made
+  base 0 and shifted a whole body +6, inserting text at column 0); H1
+  shifts only — never trims, never touches gaps, never moves a newline (JS
+  ASI depends on newline positions). The acorn tokenizer runs ONLY when
+  the mask-only fast scan says a shift is needed (tokenizing every body
+  every pass doubled layout: 509 -> 1025 ms). Verbatim zones: lines
+  starting inside `#{` (Ruby), inside a JS token (template-chunk/continued-
+  string leading spaces are CONTENT) or comment interior; closer shares
+  its line with code -> no anchor, skip; untokenizable body -> skip; files
+  without the magic comment are shell commands, skip. The corpus gate
+  relaxed exactly to the model: x-body STRING_CONTENT compared by TYPE
+  only plus a `bodyShape` check (same content ranges, same line counts,
+  identical text after ltrim — a whole-line shift and nothing else);
+  `opal/corelib/string.rb`'s one real misalignment is the corpus's only
+  intended body change.
 - The rubyfmt fixture scoreboard (`spec/lib/lsp/pretty_printer.test.mjs`,
   VSFORMAT.md G0): `spec/lib/fixtures/pretty_printer/rubyfmt.json` holds
   the 206 `fixtures/small` pairs (rubyfmt 0.14.1, MIT) whose expected

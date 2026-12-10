@@ -457,7 +457,18 @@ are built, and it travels inside the executable in ready-to-use form.
   `lineWidth` that `initializationOptions.formatterWidth` /
   `OPAL_LSP_FORMAT_WIDTH` (the extension's `opal.server.formatterWidth`)
   override server-wide. Quote-style rewrites stay out of the model
-  (token safety). JavaScript inside x-strings is phase H.
+  (token safety).
+- **P9 H1 — x-string body alignment (2026-12-10, VSFORMAT.md H1).**
+  The builtin formatter now aligns the JavaScript bodies of
+  `# backtick_javascript: true` files: a multi-line `%x{}`/backtick body
+  shifts as whole lines so its base column equals the closing delimiter's
+  column + one indent step (a constant shift — the body's relative
+  interior style is the author's; no absolute JS depth model). Interpolation
+  interiors, template/continued-string chunks, comments, untokenizable
+  bodies and closer-sharing-line bodies stay verbatim; no newline is ever
+  added or removed (JS automatic semicolon insertion depends on newline
+  positions), and gaps between JS tokens stay out (H2). Non-magic-comment
+  files (shell backticks) are never touched.
 
 ## 10. Risks / spikes (first-week resolutions)
 
