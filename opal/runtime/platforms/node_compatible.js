@@ -622,6 +622,13 @@ if (Opal.platform.name == "node") {
         raw.write(Buffer.from(dv.buffer, dv.byteOffset, dv.byteLength));
         return;
       }
+      // A body part may already be bytes: a Buffer/TypedArray (the gzip
+      // bytes of the Opal::Assets middleware, say) goes over untouched -
+      // a string round trip would corrupt it.
+      if (Buffer.isBuffer(chunk) || chunk instanceof Uint8Array) {
+        raw.write(chunk);
+        return;
+      }
       raw.write(opal_js_string(chunk));
     };
 

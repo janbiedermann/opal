@@ -24,18 +24,26 @@
 #   development  compile WITH source maps (inline data URI) and cache
 #                the bundle in memory; every request re-checks the
 #                graph's sources and recompiles on change.
-#   otherwise    the production mode: compile for delivery (minify and
-#                compression land with phase P2) and cache the result -
-#                no revalidation.
+#   otherwise    the production mode: compile for delivery (terser
+#                compression through cli/minify.mjs' minifyJsSync - no
+#                name mangling, Opal's runtime leans on its $$ names)
+#                plus a gzip variant served to clients that accept it;
+#                cache the bytes - no revalidation.
 #
 # The compile runs through Opal::Builder (stdlib/opal-builder.rb): the
 # entry file and its whole require graph are bundled; a bare `.js` URL
 # names the requirable entry (`/app.js` -> "app" -> app.rb).
 
 require 'opal-builder'
+# the terser seam of the CLI, linked into the bundle by js_linker; its
+# terser itself is createRequire'd from compilerHome() at first use (the
+# checkout tree or the unpacked payload of a standalone exe)
+require 'opal/compiler/cli/minify.mjs'
 
 module Opal
   class Assets
+    MINIFY = `Opal.esm["opal/compiler/cli/minify"]`
+
     def initialize(app, project_root: nil, map_request_prefix: nil, project_load_path: nil)
       @app = app
       @root = (project_root || Dir.pwd).to_s
@@ -56,7 +64,7 @@ module Opal
       path = env['PATH_INFO']
       if (request_method == 'GET' || request_method == 'HEAD') && path&.end_with?('.js')
         entry = asset_entry(path)
-        return serve(entry) if entry
+        return serve(env, entry) if entry
       end
       @app.call(env)
     end
@@ -105,17 +113,31 @@ module Opal
       `filter`
     end
 
-    def serve(entry)
+    def serve(env, entry)
       asset = @cache[entry]
       @cache[entry] = asset = compile(entry) if asset.nil? || changed?(asset)
-      body = asset[:source]
+      # The gzip variant exists exactly in production mode (asset[:gz] is
+      # a raw Buffer, a JS object with no Ruby methods: the mode decides,
+      # never a .nil? send to it). Its part reaches the server as a
+      # Buffer, bytes untouched. Vary goes with every production answer:
+      # a cache must not hand the compressed bytes to a client that does
+      # not ask for them.
+      gzipped = !@development && accepts_gzip(env)
+      body = gzipped ? asset[:gz] : asset[:source]
+      length = gzipped ? `#{body}.length` : body.bytesize
       headers = {
         'content-type' => 'application/javascript; charset=utf-8',
         'cache-control' => @development ? 'no-cache' : 'public, max-age=3600',
         'etag' => asset[:etag],
-        'content-length' => body.bytesize.to_s,
+        'content-length' => length.to_s,
       }
-      [200, headers, [body]]
+      headers['vary'] = 'accept-encoding' unless @development
+      if gzipped
+        headers['content-encoding'] = 'gzip'
+      end
+      # a HEAD answer keeps the length headers and sends no body (Rack's
+      # rule; the node server writes no body for HEAD either way)
+      [200, headers, env['REQUEST_METHOD'] == 'HEAD' ? [] : [body]]
     rescue ::Exception => e
       # the Builder's failures (can't find file, parse errors) are RAW
       # JavaScript errors: they escape a StandardError rescue (Opal's
@@ -147,7 +169,48 @@ module Opal
       # to the browser's require table)
       builder.build_require(entry)
       source = builder.compiled_source(with_source_map: @development)
-      { source: source, etag: etag_for(source), files: builder.source_files }
+      unless @development
+        # String() both ways: the Builder's answer can be a boxed Ruby
+        # String (node's APIs and terser want the primitive) and terser's
+        # answer is a JS primitive the length/etag reads below rely on
+        source = `String(#{MINIFY}.minifyJsSync(String(#{source}), { minify: true }))`
+        return { source: source, gz: gzip(source), etag: etag_for(source), files: builder.source_files }
+      end
+      { source: source, gz: nil, etag: etag_for(source), files: builder.source_files }
+    end
+
+    # Does this client take gzip? The Accept-Encoding tokens are read,
+    # not the header text: `gzip;q=0` refuses it, `*` accepts anything,
+    # and a client that names no encoding at all (no header) gets the
+    # plain bytes.
+    def accepts_gzip(env)
+      header = env['HTTP_ACCEPT_ENCODING']
+      return false if header.nil?
+      %x{
+        var want = false;
+        for (var token of String(#{header}).split(',')) {
+          var parts = token.trim().split(';');
+          var name = parts[0].toLowerCase();
+          if (name !== 'gzip' && name !== '*') { continue; }
+          var q = 1;
+          for (var i = 1; i < parts.length; i++) {
+            var m = /^\s*q\s*=\s*(\d*\.?\d+)\s*$/.exec(parts[i]);
+            if (m) { q = parseFloat(m[1]); }
+          }
+          if (q > 0) { want = true; break; }
+        }
+      }
+      `want`
+    end
+
+    # node's zlib through an x-string: the answer is a Buffer kept as
+    # the cache's binary variant and handed to the server as-is
+    # (http_res_write_chunk writes Buffers untouched); declare it in a
+    # statement x-string and read the value back (an x-string cannot sit
+    # in assignment position).
+    def gzip(source)
+      %x{ var gzbytes = require('zlib').gzipSync(Buffer.from(String(#{source}), "utf8")); }
+      `gzbytes`
     end
 
     # P3: stat the recorded graph sources and rebuild on change. The dev
