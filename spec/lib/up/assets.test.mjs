@@ -4,10 +4,12 @@
 // builder stand-in of up_exe.test.mjs, extended with `use`, and each
 // server lives in its own cwd (that cwd is the middleware's default
 // project root). The Builder finds Opal's own sources because the spec
-// runs the exe from the checkout (treeHome).
+// runs the exe from the checkout (treeHome); the last test copies the
+// exe OUT of the checkout, where the embedded payload is what makes the
+// compile (and terser for the production compression) work.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:net";
@@ -71,14 +73,16 @@ function writeFile(dir, name, source) {
 }
 
 // A server run with its own project directory: RACK_SHIM + config.ru +
-// the asset files, then exe/up -p 0 in that cwd.
-function startServer(name, { configRu, files = {}, env = {} }) {
-  const dir = join(DIR, name);
+// the asset files, then exe/up -p 0 in that cwd. baseDir/exe override
+// where the run lives and which bundle runs it (the standalone test
+// copies the exe outside the checkout).
+function startServer(name, { configRu, files = {}, env = {}, baseDir = DIR, exe = UP }) {
+  const dir = join(baseDir, name);
   mkdirSync(join(dir, "rack"), { recursive: true });
   writeFile(dir, "rack/builder.rb", RACK_SHIM);
   writeFile(dir, "config.ru", configRu);
   for (const [file, source] of Object.entries(files)) writeFile(dir, file, source);
-  const proc = spawn(process.execPath, [UP, "-p", "0"], { cwd: dir, env: upEnv(env), stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [exe, "-p", "0"], { cwd: dir, env: upEnv(env), stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
   proc.stdout.on("data", (d) => { log += d; });
   proc.stderr.on("data", (d) => { log += d; });
@@ -103,17 +107,34 @@ function startServer(name, { configRu, files = {}, env = {} }) {
 }
 
 // A raw request (node:net): fetch/WHATWG URL normalizes ".." segments
-// client-side, so traversal probes must put the request target on the
-// wire as written.
-function rawGet(port, path) {
+// client-side, so traversal probes put the request target on the wire as
+// written.
+// The answer comes back as raw bytes.
+function rawRequest(port, method, path, headers = {}) {
   return new Promise((resolve, reject) => {
     const sock = connect({ port, host: "127.0.0.1" });
-    let data = "";
-    sock.on("data", (d) => { data += d; });
-    sock.on("end", () => resolve(data));
+    const chunks = [];
+    sock.on("data", (d) => { chunks.push(d); });
+    sock.on("end", () => resolve(Buffer.concat(chunks)));
     sock.on("error", reject);
-    sock.end(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+    const extra = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("");
+    sock.end(`${method} ${path} HTTP/1.1\r\nHost: x\r\n${extra}Connection: close\r\n\r\n`);
   });
+}
+
+function rawGet(port, path, headers = {}) {
+  return rawRequest(port, "GET", path, headers);
+}
+
+function splitRaw(res) {
+  const cut = res.indexOf("\r\n\r\n");
+  return { head: res.subarray(0, cut).toString(), body: res.subarray(cut + 4) };
+}
+
+// Module presence in the answer: unminified builds write
+// Opal.modules["name"], terser-compressed ones Opal.modules.name.
+function includesModule(js, name) {
+  return js.includes(`Opal.modules["${name}"]`) || js.includes(`Opal.modules.${name}`);
 }
 
 // opal/assets boots with the exe/up bundle (tasks/up/bundle.mjs), so the
@@ -147,8 +168,8 @@ describe("the Opal::Assets middleware over up", () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("content-type"), "application/javascript; charset=utf-8");
     const js = await res.text();
-    assert.ok(js.includes('Opal.modules["app"]'), "entry module bundled");
-    assert.ok(js.includes('Opal.modules["greeter"]'), "require graph bundled");
+    assert.ok(includesModule(js, "app"), "entry module bundled");
+    assert.ok(includesModule(js, "greeter"), "require graph bundled");
     assert.ok(!js.includes("sourceMappingURL"), "production mode: no source map");
     assert.equal(res.headers.get("content-length"), Buffer.byteLength(js).toString());
     assert.ok(res.headers.get("etag"));
@@ -177,7 +198,7 @@ describe("the Opal::Assets middleware over up", () => {
     writeFile(DIR, "secret.rb", PROJECT_FILES["secret.rb"]);
     for (const path of ["/../secret.js", "/a/../secret.js", "/%2e%2e/secret.js", "/..%2Fsecret.js"]) {
       const res = await rawGet(port, path);
-      assert.ok(!res.includes("SECRET-LEAK"), `${path} leaked the parent directory:\n${res.slice(0, 200)}`);
+      assert.ok(!res.includes("SECRET-LEAK"), `${path} leaked the parent directory:\n${res.subarray(0, 200).toString()}`);
     }
   });
 
@@ -192,7 +213,7 @@ describe("the Opal::Assets middleware over up", () => {
 
     const hit = await fetch(`${base}/assets/app.js`);
     assert.equal(hit.status, 200);
-    assert.match(await hit.text(), /Opal\.modules\["app"\]/);
+    assert.ok(includesModule(await hit.text(), "app"), "entry bundled under the prefix");
 
     const outside = await fetch(`${base}/app.js`);
     assert.equal(outside.status, 200);
@@ -222,12 +243,12 @@ describe("the Opal::Assets middleware over up", () => {
     // entries and requires resolve from lib/ only
     const ok = await fetch(`${base}/app.js`);
     assert.equal(ok.status, 200);
-    assert.match(await ok.text(), /Opal\.modules\["greeter"\]/);
+    assert.ok(includesModule(await ok.text(), "greeter"), "the entry and its graph resolve from lib/");
 
     // Opal's own load path stays valid: a stdlib require bundles
     const stdlib = await fetch(`${base}/use_set.js`);
     assert.equal(stdlib.status, 200);
-    assert.match(await stdlib.text(), /Opal\.modules\["set"\]/);
+    assert.ok(includesModule(await stdlib.text(), "set"), "a stdlib require still bundles");
 
     // a blacklisted root file is refused, not bundled: the entry
     // outside lib is not even found
@@ -251,5 +272,35 @@ describe("the Opal::Assets middleware over up", () => {
     const js = await res.text();
     assert.ok(js.includes("sourceMappingURL=data:application/json"), "inline source map in dev mode");
     assert.ok(js.includes('Opal.modules["app"]'));
+  });
+
+  // The payload route: the exe copied away from any checkout still compiles
+  // (paths.mjs unpacks the embedded opal/ and stdlib/ trees for the Builder;
+  // the payload's lib/opal/dependencies tree is what cli/minify.mjs'
+  // createRequire seed would find terser in). The bundle must carry no path
+  // of the machine that built it, either.
+  test("a copy outside the checkout compiles from its payload", async (t) => {
+    assert.ok(!readFileSync(UP, "utf8").includes(OPAL_ROOT), "no build-machine path baked in");
+
+    const vendor = mkdtempSync(join(tmpdir(), "opal-up-assets-vendor-"));
+    t.after(() => rmSync(vendor, { recursive: true, force: true }));
+    const exe = join(vendor, "up");
+    copyFileSync(UP, exe);
+
+    const server = startServer("standalone", {
+      configRu: ASSETS_APP,
+      files: PROJECT_FILES,
+      baseDir: vendor,
+      exe,
+      env: { OPAL_CACHE_DIR: join(vendor, "cache") },
+    });
+    t.after(() => server.stop());
+    const port = await server.ready();
+
+    const plain = splitRaw(await rawGet(port, "/app.js"));
+    assert.match(plain.head, /^HTTP\/1\.1 200/);
+    const js = plain.body.toString();
+    assert.ok(includesModule(js, "app"), "compiled through the unpacked payload");
+    assert.ok(includesModule(js, "greeter"), "the require graph too");
   });
 });

@@ -12,12 +12,15 @@
 // owns the process - an appended exit would answer every request's
 // process a dead one. The command's own problem paths call exit in
 // lib/opal/exe/up.rb.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { join } from "node:path";
 import { Builder } from "../../lib/opal/compiler/builder/builder.mjs";
 import { minifyJs } from "../../lib/opal/compiler/cli/minify.mjs";
 import { ROOT } from "../testing/common.mjs";
 import { compilerKey, treeRequireNames } from "../ruby/bundle.mjs";
+import { collectSources } from "../bundle/payload.mjs";
 
 export async function buildUpBundle() {
   // dynamic_require_severity: the app's `require`s inside config.ru are
@@ -67,6 +70,24 @@ export async function buildUpBundle() {
   // socket owns the process lifetime; lib/opal/exe/up.rb exits its own
   // problem paths.
 
+  // The payload, so the command serves assets with no checkout beside it
+  // (paths.mjs unpacks it into the cache directory once): opal/ and
+  // stdlib/ are the Builder's side of Opal's load path - the runtime
+  // Opal::Builder an Opal::Assets middleware drives reads the same .rb
+  // files it reads in a checkout - and lib/opal/dependencies (terser,
+  // with its package.json) is what cli/minify.mjs' createRequire seed
+  // hits for the production-mode compression. Only that lib/ subtree
+  // rides: the toolchain itself is linked into this bundle already.
+  const sources = JSON.stringify(collectSources(ROOT, {
+    dirs: ["opal", "stdlib", "lib/opal/dependencies"],
+    npm: "lib/opal/dependencies",
+  }));
+  const sourcesKey = createHash("sha256").update(sources).digest("base64url").slice(0, 32);
+  const stamps = [
+    `globalThis.OPAL_PAYLOAD_SOURCES_KEY=${JSON.stringify(sourcesKey)};`,
+    `globalThis.OPAL_PAYLOAD_SOURCES=${JSON.stringify(gzipSync(Buffer.from(sources, "utf8")).toString("base64"))};`,
+  ].join("");
+
   // terser mangle-only: the compress pass doubles the build for ~5% of size
-  return minifyJs(`${builder}`, { mangle: true });
+  return minifyJs(`${stamps}${builder}`, { mangle: true });
 }
