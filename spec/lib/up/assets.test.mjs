@@ -216,6 +216,9 @@ describe("the Opal::Assets middleware over up", () => {
     assert.match(conditional.head, /^HTTP\/1\.1 304/);
     assert.ok(!/content-(length|type|encoding)/i.test(conditional.head), "a 304 describes no body");
     assert.equal(conditional.body.length, 0);
+    // it still names the representation the client may reuse
+    assert.ok(conditional.head.toLowerCase().includes(`etag: ${etag}`), `no etag in:\n${conditional.head}`);
+    assert.match(conditional.head, /vary: accept-encoding/i);
     assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": "*" })).head, /^HTTP\/1\.1 304/);
     assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": `W/${etag}` })).head, /^HTTP\/1\.1 304/);
     assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": '"other", "stale"' })).head, /^HTTP\/1\.1 200/);
@@ -235,6 +238,19 @@ describe("the Opal::Assets middleware over up", () => {
     const afterEdit = splitRaw(await rawGet(port, "/app.js"));
     assert.ok(!afterEdit.body.toString().includes("changed now"), "the cached bytes stay");
     assert.equal(/etag: (.+)\r/i.exec(afterEdit.head)[1], etag);
+
+    // and a failed build is cached with the rest: one broken entry cannot
+    // make every later request pay the compile again. Its answer carries
+    // no etag - a failure is never a conditional answer.
+    writeFile(server.dir, "broken.rb", "require 'no-such-file-anywhere'\nputs 1\n");
+    const broken = splitRaw(await rawGet(port, "/broken.js"));
+    assert.match(broken.head, /^HTTP\/1\.1 500/, `unexpected answer: ${broken.body}`);
+    assert.match(broken.body.toString(), /^throw new Error\("/);
+    assert.ok(!/etag/i.test(broken.head), `a failure answers no etag:\n${broken.head}`);
+    writeFile(server.dir, "broken.rb", "puts 1\n");
+    const afterFix = splitRaw(await rawGet(port, "/broken.js"));
+    assert.match(afterFix.head, /^HTTP\/1\.1 500/);
+    assert.equal(afterFix.body.toString(), broken.body.toString());
   });
 
   test("development recompiles when a source changes", async (t) => {
@@ -274,6 +290,7 @@ describe("the Opal::Assets middleware over up", () => {
     const broken = splitRaw(await rawGet(port, "/app.js"));
     assert.match(broken.head, /^HTTP\/1\.1 500/);
     assert.match(broken.body.toString(), /^throw new Error\("/);
+    assert.ok(!/etag/i.test(broken.head), "a failure answers no etag");
     writeFile(server.dir, "greeter.rb", `class Greeter\n  def greet\n    'back again'\n  end\nend\n`);
     const fixed = splitRaw(await rawGet(port, "/app.js"));
     assert.match(fixed.head, /^HTTP\/1\.1 200/);
@@ -352,6 +369,49 @@ describe("the Opal::Assets middleware over up", () => {
     const sneaky = await fetch(`${base}/sneaky.js`);
     assert.equal(sneaky.status, 500);
     assert.ok(!(await sneaky.text()).includes("SECRET-LEAK"));
+  });
+
+  test("a .js URL naming Opal's own tree belongs to the app", async (t) => {
+    const server = startServer("loadpath", { configRu: ASSETS_APP, files: PROJECT_FILES });
+    t.after(() => server.stop());
+    const port = await server.ready();
+
+    // the LOAD PATH stays the require space, not a URL space: a name that
+    // resolves to a file outside the project root is not an asset
+    for (const path of ["/set.js", "/corelib/array.js", "/opal/mini.js"]) {
+      const res = splitRaw(await rawGet(port, path));
+      assert.equal(res.body.toString(), "pong", `${path} reached the app:\n${res.head}`);
+    }
+
+    // the project's own entry still compiles...
+    assert.match(splitRaw(await rawGet(port, "/app.js")).head, /^HTTP\/1\.1 200/);
+    // ...and a name that resolves to no file at all stays the
+    // middleware's: the JavaScript that throws is what a <script> tag wants
+    const missing = splitRaw(await rawGet(port, "/nothere.js"));
+    assert.match(missing.head, /^HTTP\/1\.1 500/);
+    assert.match(missing.body.toString(), /^throw new Error\("/);
+
+    // a decoded control character names no file: refused, not built
+    for (const path of ["/a%00b.js", "/ta%0Ab.js"]) {
+      const res = splitRaw(await rawGet(port, path));
+      assert.equal(res.body.toString(), "pong", `${path} reached the app`);
+    }
+  });
+
+  test("concurrent first requests share one answer", async (t) => {
+    const server = startServer("concurrent", { configRu: ASSETS_APP, files: PROJECT_FILES });
+    t.after(() => server.stop());
+    const port = await server.ready();
+    // the Rack call is synchronous, so exactly one build runs and every
+    // waiting request sees the same asset - no lock, and this is the pin
+    // that says so: one etag, one body, no half-written entry
+    const answers = await Promise.all([1, 2, 3, 4, 5, 6].map(async () => splitRaw(await rawGet(port, "/app.js"))));
+    const etag = /etag: (.+)\r/i.exec(answers[0].head)[1];
+    for (const res of answers) {
+      assert.match(res.head, /^HTTP\/1\.1 200/);
+      assert.equal(/etag: (.+)\r/i.exec(res.head)[1], etag);
+      assert.equal(res.body.toString(), answers[0].body.toString());
+    }
   });
 
   test("RACK_ENV=development compiles with a source map", async (t) => {

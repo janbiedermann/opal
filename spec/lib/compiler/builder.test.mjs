@@ -197,6 +197,18 @@ describe("Builder", () => {
       assert.ok(files.every((f) => resolve(f) === f));
     });
 
+    test("expandPath resolves a name the way a build reads it", () => {
+      const builder = builderWithPaths();
+      // the search paths and the extensions are the Builder's own
+      assert.equal(builder.expandPath("fixtures/require_tree_test"), join(FIXTURES, "require_tree_test.rb"));
+      assert.equal(builder.expandPath(join(FIXTURES, "require_tree_test.rb")), join(FIXTURES, "require_tree_test.rb"));
+      // a name nothing answers falls back to the current directory, which
+      // names no file: a caller (Opal::Assets) checks existence first
+      const missing = builder.expandPath("no/such/entry");
+      assert.equal(missing, resolve("no/such/entry"));
+      assert.throws(() => statSync(missing), { code: "ENOENT" });
+    });
+
     test("a fileFilter gates every read: refused files fail as missing requires", () => {
       const dir = mkdtempSync(join(tmpdir(), "opal-file-filter-"));
       try {

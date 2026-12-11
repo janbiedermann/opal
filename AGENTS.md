@@ -305,6 +305,35 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   build; Opal's own tree stays valid (the gate passes files outside
   the project root). `Opal::Builder#append_paths` String()-coerces:
   node's path API rejects boxed Ruby strings.
+- The Opal::Assets serving seams (stdlib/opal/assets.rb), each one found
+  through a probe: the **URL space is the project, the load path is the
+  require space** — a bare `.js` name resolves through
+  `Opal::Builder#expand_path` (the bridge's view of `Builder#expandPath`;
+  an unanswered name falls back to the cwd join, which names no file, so
+  check existence before trusting it) and a name resolving to an existing
+  file OUTSIDE the project root goes back to the app — without that gate
+  `/set.js` or `/corelib/array.js` compiles and serves Opal's own tree.
+  Refusals memoize behind a size cap so a crawler cannot grow the memo.
+  **Dev revalidation** stamps the graph's files with
+  `fs.statSync().mtimeMs` (float: two writes in one millisecond still
+  differ) and rebuilds when any moved. **Build failures** answer the
+  JavaScript-that-throw body with no etag, cached in production only —
+  dev retries them, so a mid-edit source recovers without a restart.
+  Terser runs synchronously there (`cli/minify.mjs`'s `minifyJsSync`, a
+  Rack `#call` cannot await) and `minify_sync` differs from `minify` on
+  parse errors: it lets terser's own `JS_Parse_Error` escape instead of
+  answering `result.error`. The gzip variant travels as a node Buffer, so
+  `http_res_write_chunk` (node_compatible.js) passes `Buffer`/
+  `Uint8Array` body parts through untouched beside its `IO::Buffer`
+  branch. exe/up carries the source payload for all of it (opal/,
+  stdlib/, `lib/opal/dependencies` with its package.json files): 4.2 →
+  7.6 MB, ~13 MB unpacked once per payload key; drill's payload still
+  carries no npm tree, so `exe/drill --minify` away from a checkout
+  answers the loadTerser error. Spec traps: Prism is error-tolerant
+  (`def x(` compiles with recovery nodes), so a spec that needs a build
+  to fail uses a missing require; and node's HTTP parser accepts a
+  percent-encoded `%00` request target, which the middleware decodes and
+  refuses before any File call.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

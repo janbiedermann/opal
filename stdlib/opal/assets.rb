@@ -47,6 +47,9 @@ module Opal
   class Assets
     MINIFY = `Opal.esm["opal/compiler/cli/minify"]`
 
+    # The cap of the refused-entry memo (see owns_entry?).
+    REJECTED_MEMO_MAX = 1024
+
     # The file's shared JavaScript helpers: a statement x-string in the
     # class body splices them into the class-body scope, where every
     # method x-string below closes over them. node's fs for the dev
@@ -75,6 +78,9 @@ module Opal
         // our etags are quoted hex, so a comma split cannot cut one
         return header.split(/\s*,\s*/).some(function (cand) { return cand.replace(/^W\//, '') === want; });
       }
+      function opal_assets_is_file(path) {
+        try { return require("fs").statSync(path).isFile(); } catch (err) { return false; }
+      }
     }
 
     def initialize(app, project_root: nil, map_request_prefix: nil, project_load_path: nil)
@@ -89,6 +95,10 @@ module Opal
       # root is white; with one, project files outside it are black
       @filter = whitelist_filter unless @load_paths.empty?
       @cache = {}
+      # entries whose URL was refused (they name a file outside the
+      # project): memoized so a crawler cannot make the middleware resolve
+      # the same name forever
+      @rejected = {}
       @development = (ENV['RACK_ENV'] || 'production').to_s == 'development'
     end
 
@@ -97,7 +107,7 @@ module Opal
       path = env['PATH_INFO']
       if (request_method == 'GET' || request_method == 'HEAD') && path&.end_with?('.js')
         entry = asset_entry(path)
-        return serve(env, entry) if entry
+        return serve(env, entry) if entry && owns_entry?(entry)
       end
       @app.call(env)
     end
@@ -125,7 +135,40 @@ module Opal
       return nil if path.start_with?('/.') || path.include?('..') || path.start_with?('//')
       name = path[1...-3]
       return nil if name.nil? || name.empty?
+      # a decoded %00 or any other control character names no file here
+      return nil if `name.split('').some(function (c) { var code = c.charCodeAt(0); return code < 32 || code === 127; })`
       name
+    end
+
+    # Does this URL name one of OUR files? The Builder resolves a bare name
+    # over the whole LOAD PATH, which is what a require needs but would let
+    # a URL compile Opal's own tree (or a gem's) - so a name that resolves
+    # to an existing file outside the project root goes back to the app. A
+    # name that resolves to nothing stays ours: the build's "can't find
+    # file" answer is the one a browser console reading a <script> tag
+    # wants. The refusals are memoized (the check costs a resolve plus a
+    # stat, and a crawler would otherwise pay it per request); a name the
+    # project later gains is picked up when its first build caches it.
+    def owns_entry?(entry)
+      return false if @rejected[entry]
+      return true if @cache[entry]
+      owned = entry_in_project?(entry)
+      unless owned
+        # the memo is a cache, not a ledger: past the cap a refused name
+        # simply pays the resolve again (a crawler with unique names cannot
+        # grow it)
+        @rejected[entry] = true if @rejected.size < REJECTED_MEMO_MAX
+      end
+      owned
+    end
+
+    def entry_in_project?(entry)
+      # the resolution is the Builder's own (search paths, extensions,
+      # stubs), with no graph built behind it
+      found = ::Opal::Builder.new.expand_path(entry)
+      return true if found.nil?
+      return true unless `opal_assets_is_file(#{found})`
+      `String(#{found}).startsWith(String(#{@root}) + "/")`
     end
 
     # The project-side roots a build may read: the whitelisted
@@ -148,44 +191,40 @@ module Opal
 
     def serve(env, entry)
       asset = @cache[entry]
-      @cache[entry] = asset = compile(entry) if asset.nil? || changed?(asset)
+      if asset.nil? || changed?(asset)
+        asset = compile(entry)
+        # A failed build is retried in dev (the source may be mid-edit);
+        # production caches the answer along with the bytes - the sources
+        # it compiled are the sources it keeps, so one broken entry cannot
+        # make every later request pay the compile again.
+        @cache[entry] = asset if !@development || !asset[:error]
+      end
       # If-None-Match: the current bytes answer 304 with no body and no
-      # length headers (Rack's rule for a conditional answer).
-      return [304, not_modified_headers(env, asset), []] if matches_etag?(env, asset)
+      # body headers (Rack's rule for a conditional answer). A failed
+      # build carries no etag, so it never takes this path.
+      return [304, not_modified_headers(asset), []] if !asset[:error] && matches_etag?(env, asset)
       # The gzip variant exists exactly in production mode (asset[:gz] is
       # a raw Buffer, a JS object with no Ruby methods: the mode decides,
       # never a .nil? send to it). Its part reaches the server as a
       # Buffer, bytes untouched. Vary goes with every production answer:
       # a cache must not hand the compressed bytes to a client that does
       # not ask for them.
-      gzipped = !@development && accepts_gzip(env)
+      gzipped = !@development && !asset[:error] && accepts_gzip(env)
       body = gzipped ? asset[:gz] : asset[:source]
       length = gzipped ? `#{body}.length` : body.bytesize
       headers = {
         'content-type' => 'application/javascript; charset=utf-8',
         'cache-control' => @development ? 'no-cache' : 'public, max-age=3600',
-        'etag' => asset[:etag],
         'content-length' => length.to_s,
       }
+      headers['etag'] = asset[:etag] unless asset[:error]
       headers['vary'] = 'accept-encoding' unless @development
       if gzipped
         headers['content-encoding'] = 'gzip'
       end
       # a HEAD answer keeps the length headers and sends no body (Rack's
       # rule; the node server writes no body for HEAD either way)
-      [200, headers, env['REQUEST_METHOD'] == 'HEAD' ? [] : [body]]
-    rescue ::Exception => e
-      # the Builder's failures (can't find file, parse errors) are RAW
-      # JavaScript errors: they escape a StandardError rescue (Opal's
-      # rescue class test fails on them). Flow control keeps its way out;
-      # everything else answers as JavaScript that throws, so the browser
-      # console shows the message instead of a bare 500. JSON.stringify
-      # quotes it (multi-line messages would break a hand-built string).
-      raise if `Opal.is_a(#{e}, Opal.SystemExit) || Opal.is_a(#{e}, Opal.Interrupt)`
-      msg = `JSON.stringify(String(#{e.message}))`
-      js = "throw new Error(#{msg});"
-      [500, { 'content-type' => 'application/javascript; charset=utf-8',
-              'content-length' => js.bytesize.to_s }, [js]]
+      [(asset[:error] ? 500 : 200), headers, env['REQUEST_METHOD'] == 'HEAD' ? [] : [body]]
     end
 
     def compile(entry)
@@ -213,6 +252,19 @@ module Opal
         return { source: source, gz: gzip(source), etag: etag_for(source), stamps: source_stamps(builder.source_files) }
       end
       { source: source, gz: nil, etag: etag_for(source), stamps: source_stamps(builder.source_files) }
+    rescue ::Exception => e
+      # The failures (can't find file, a parse error, a refused require,
+      # terser rejecting a bundle) are RAW JavaScript errors: they escape a
+      # StandardError arm because Opal's rescue test fails on them, so this
+      # one names ::Exception - while flow control keeps its way out. The
+      # answer is JavaScript that throws, so a browser console shows the
+      # message instead of a bare 500, and JSON.stringify quotes it (a
+      # multi-line message would break a hand-built string). A failure
+      # carries no etag and no stamps: it is never a conditional answer,
+      # and serve decides whether it is kept.
+      raise if `Opal.is_a(#{e}, Opal.SystemExit) || Opal.is_a(#{e}, Opal.Interrupt)`
+      msg = `JSON.stringify(String(#{e.message}))`
+      { source: "throw new Error(#{msg});", gz: nil, etag: nil, error: true, stamps: nil }
     end
 
     # Does this client take gzip? The Accept-Encoding tokens are read,

@@ -60,6 +60,15 @@ module Opal
       `#{@js}.sourceFiles`.to_a
     end
 
+    # The file a requirable name resolves to - extension included, absolute
+    # where the search paths (or the current directory) answer one - or nil
+    # when nothing resolves. It is the Builder's own resolution, so the
+    # answer matches what a build of that name would read; a server uses it
+    # to decide whether a URL names one of its own files (Opal::Assets).
+    def expand_path(path)
+      `#{@js}.expandPath(#{path}) ?? nil`
+    end
+
     def build(path, options = {})
       `#{@js}.build(#{path}, #{::Opal::Compiler.js_options(options)})`
       self
