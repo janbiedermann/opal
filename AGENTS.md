@@ -388,6 +388,23 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   literal inside a `#{}` in a single-line backtick body mis-nests the
   braces (terser then fails the whole bundle with "Unexpected token punc
   «{»") — put the proc in a local and interpolate the local.
+- `Opal::HtmlReload` (`stdlib/opal/html_reload.rb`, booted into
+  exe/up next to `opal/assets`): a dev middleware riding the Assets
+  live channel through `Opal::Assets.live_channel` (a process-wide
+  handle, set by a dev Assets only) and the class-level
+  `pending_live_watches` list. Trap that hid in a spec: Rack's Builder
+  constructs the middleware stack INSIDE-OUT, so a `use
+  Opal::HtmlReload` written after `use Opal::Assets` initializes
+  BEFORE it - an init-time attach must take the pending list (a dev
+  Assets adopts it at its own initialize), or the watch silently
+  attaches to nothing. The channel's poll calls each watch proc and a
+  true answer broadcasts `{"type":"reload","reason":"html changed"}`
+  once (the watcher keeps and compares its own stamps); the middleware
+  re-globs its files every tick (`Dir.glob("**/*.html", base:)`) so a
+  file created after boot is watched, and `html:` narrows the globs.
+  Verify the leg in a real page with a sessionStorage counter (window
+  globals reset on reload, sessionStorage survives it - the counter
+  ticking to 2 is the proof).
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

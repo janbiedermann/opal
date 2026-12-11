@@ -69,7 +69,11 @@ has done. When a change cannot be patched in place — a require gained
 or dropped, a build that fails, a module that raises when re-run — the
 page gets a reload frame instead and takes the whole bundle. Edit
 `greeter.rb` while the page is open to see the swap; break it (a
-raise, a syntax error) to see the fallback. The channel is dev-only -
+raise, a syntax error) to see the fallback. For an app that also
+serves plain HTML files, add `use Opal::HtmlReload` below
+`use Opal::Assets`: editing an `*.html` file then reloads the open
+pages too (the middleware watches `**/*.html` under the project root
+on the same poll). The channel is dev-only -
 the middleware neither serves the client script nor claims the upgrade
 in production.
 

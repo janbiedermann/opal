@@ -36,9 +36,12 @@
 # In development the middleware also runs a LIVE channel: a browser
 # page including /__opal_live__/client.js gets a WebSocket back to the
 # server (the rack.upgrade surface of the up handler), and the
-# middleware re-stats the compiled graphs every 250 ms and broadcasts
-# {"type":"reload"} when a source moved - the page reloads and takes
-# the recompiled bundle.
+# middleware re-stats the compiled graphs every 250 ms and pushes only
+# the modules whose compiled source moved - the page patches itself.
+# What cannot be patched in place (a changed graph shape, a failed
+# build, an update the page cannot apply) answers a reload frame and
+# the page takes the whole bundle. (Opal::HtmlReload, stdlib/
+# opal/html_reload.rb, attaches its HTML watches to the same channel.)
 #
 # The compile runs through Opal::Builder (stdlib/opal-builder.rb): the
 # entry file and its whole require graph are bundled; a bare `.js` URL
@@ -63,6 +66,23 @@ module Opal
     LIVE_PATH = '/__opal_live__'
     LIVE_CLIENT_PATH = '/__opal_live__/client.js'
     LIVE_POLL_MS = 250
+
+    class << self
+      # The live channel of this process, set when a dev Opal::Assets
+      # initializes. The poll's interval is one JS timer (process-wide
+      # already), so one handle can be too: other dev middlewares that
+      # watch files OUTSIDE the require graphs (Opal::HtmlReload) attach
+      # their watches to the channel through it.
+      attr_accessor :live_channel
+
+      # Watches registered before any channel existed: Rack builds the
+      # stack inside-out, so a `use Opal::HtmlReload` written after
+      # `use Opal::Assets` initializes FIRST. A dev Assets adopts this
+      # list when it initializes.
+      def pending_live_watches
+        @pending_live_watches ||= []
+      end
+    end
 
     # The file's shared JavaScript helpers: a statement x-string in the
     # class body splices them into the class-body scope, where every
@@ -181,11 +201,17 @@ module Opal
       # build of every entry a page has asked for (entry -> {stamps,
       # modules}, what the next build is diffed against), the build error
       # each entry has already been reported for (a broken file reloads a
-      # page once, not once per poll), and the frame sequence number
+      # page once, not once per poll), the watches other dev middlewares
+      # attach (Opal::HtmlReload), and the frame sequence number
       @live_clients = []
       @live_graphs = {}
       @live_reported = {}
+      @live_watches = {}
       @live_seq = 0
+      if @development
+        Opal::Assets.live_channel = self
+        Opal::Assets.pending_live_watches.each { |reason, watch| live_attach(reason, watch) }
+      end
     end
 
     def call(env)
@@ -577,6 +603,26 @@ module Opal
       @live_graphs.each_pair do |entry, watched|
         live_check(entry, watched) if `opal_assets_changed(#{watched[:stamps]})`
       end
+      # the watches other dev middlewares attached (Opal::HtmlReload):
+      # a moved file has no module to swap, so every page reloads
+      @live_watches.each_pair do |reason, watch|
+        moved = false
+        begin
+          moved = watch.call
+        rescue ::Exception
+          # one watcher's problem must not silence the others
+        end
+        live_broadcast(`opal_assets_reload_frame(#{next_seq}, String(#{reason}))`) if moved
+      end
+    end
+
+    # Attach a dev file watch from another middleware: the proc
+    # re-checks its own files on this channel's poll and answers true
+    # when one moved (and updates its own stamps, so one change answers
+    # once); the poll then broadcasts the reload frame under the given
+    # reason.
+    def live_attach(reason, watch)
+      @live_watches[reason] = watch
     end
 
     # Rebuild one watched entry and push what moved: same graph shape with

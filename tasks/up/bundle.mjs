@@ -50,10 +50,13 @@ export async function buildUpBundle() {
   // without a require (a require inside the Rack::Builder block would
   // compile to an async arrow the sync instance_eval never joins).
   builder.build("opal/assets", { requirable: true, load: true });
+  // The HTML live-reload middleware too (it rides the Assets channel):
+  // same rule, `use Opal::HtmlReload` with no require.
+  builder.build("opal/html_reload", { requirable: true, load: true });
   // The whole stdlib, compiled and requirable but not loaded, exactly as
   // in tasks/ruby/bundle.mjs (see the reasoning there): the sweep dedups
   // on the raw require name, so the boot entries above stay as expanded.
-  const bootNames = new Set(["thread", "opal-parser", "opal-builder", "rubygems", "opal", "opal/full", "net/http/server", "rack/handler/up", "opal/assets"]);
+  const bootNames = new Set(["thread", "opal-parser", "opal-builder", "rubygems", "opal", "opal/full", "net/http/server", "rack/handler/up", "opal/assets", "opal/html_reload"]);
   for (const name of treeRequireNames("stdlib")) {
     if (!bootNames.has(name)) builder.buildRequire(name);
   }
