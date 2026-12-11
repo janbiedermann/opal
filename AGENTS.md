@@ -353,10 +353,38 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (spec-pinned, not a bug). The poll is a `setInterval` in the class-body
   x-string and its tick MUST sit in a JS try/catch: a throw inside a
   timer callback reaches `$uncaught_exception` and takes the server down.
-  Semantics pinned: only graphs compiled at least once are watched, one
-  broadcast per detected change (the dirty flag clears when the reload's
-  request re-notes the stamps), and the interval stops with the last
-  client. Compiler trap that broke the exe build: a Ruby `proc { ... }`
+  Semantics pinned (P7): only graphs served at least once are watched —
+  per entry in `@live_graphs` (`{stamps, modules}`, the Builder's
+  `modules_map` ride-along: name -> {path, source}), and the poll
+  rebuilds from that WATCH record, not `@cache` (a dev failure is never
+  cached but is still watched). Same module SHAPE with moved sources
+  broadcasts an `update` frame with just the changed modules; a shape
+  that changed, or a graph whose last build never loaded, broadcasts
+  `reload` instead. The swap helper returns `false` for "shape changed"
+  — a JS `null` back in Ruby is neither nil nor false and dies on any
+  message. A failed build keeps the last good modules as the patch base
+  and MERGES its stamps over the good graph's (`opal_assets_merge_
+  stamps`: a file only the broken version requires must still be
+  watched, and `opal_assets_changed` answers true for an empty stamp
+  set); the failure reloads once per distinct message (`@live_reported`),
+  not once per poll. The fallback the page asks for: live.js reports
+  `{"type":"failed","seq":n}` (the handler's `on_message` hook — a third
+  proc on LiveChannel), and the server reloads that connection alone;
+  frames carry a `seq` and the client ignores any frame older than the
+  last it handled, so an ack and a broadcast cannot both reload a page.
+  The reload's reason is built in JS (`opal_assets_failed_reason`): a
+  Ruby `#{}` inside a JS string literal splices the variable's NAME, and
+  a Ruby-built String splices as a box. The biggest trap was invisible
+  from the server side: the page patches fine yet the console stays
+  silent — the re-run's `puts` sits in the `$stdout` IO buffer, which
+  only drains at an `Opal.queue` tail, and a WebSocket callback is
+  outside any queue; live.js must `$flush` `Opal.gvars.stdout` (and
+  stderr) after applying, and replay the ENTRY (`load_normalized`
+  re-runs the body even when the require_table has it). Probe that leg
+  with headless chromium + the vendored chrome-remote-interface over a
+  dev server; `page.addScriptToEvaluateOnNewDocument` to watch the
+  page's own WebSocket. The interval stops with the last client.
+  Compiler trap that broke the exe build: a Ruby `proc { ... }`
   literal inside a `#{}` in a single-line backtick body mis-nests the
   braces (terser then fails the whole bundle with "Unexpected token punc
   «{»") — put the proc in a local and interpolate the local.

@@ -59,10 +59,17 @@ RACK_ENV=development ../../exe/up -p 9292
 Development compiles with inline source maps, recompiles a changed
 source on the next request, and adds the **live channel**: the index
 page then also loads `/__opal_live__/client.js`, which opens a
-WebSocket to the middleware; the middleware re-stats the compiled
-graphs and pushes `{"type":"reload"}` when a file moves, so the browser
-reloads itself. Edit `greeter.rb` while the page is open and the
-console line changes without a manual reload. The channel is dev-only -
+WebSocket to the middleware. The middleware re-stats the graphs it has
+served and, when a file moves, pushes only the module whose source
+changed (`app.rb` unchanged, `greeter.rb` edited: just `greeter` is
+sent). The page re-runs that module in place — no reload, the page
+keeps its state — and replays `app.rb`'s top level, so the console
+line changes while open `window.__opal_live` shows what the channel
+has done. When a change cannot be patched in place — a require gained
+or dropped, a build that fails, a module that raises when re-run — the
+page gets a reload frame instead and takes the whole bundle. Edit
+`greeter.rb` while the page is open to see the swap; break it (a
+raise, a syntax error) to see the fallback. The channel is dev-only -
 the middleware neither serves the client script nor claims the upgrade
 in production.
 

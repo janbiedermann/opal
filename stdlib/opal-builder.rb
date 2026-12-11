@@ -60,6 +60,19 @@ module Opal
       `#{@js}.sourceFiles`.to_a
     end
 
+    # The built graph's compiled modules, as a JavaScript map keyed by the
+    # runtime name: name -> {path, source}. The keys are exactly the
+    # Opal.modules entries of a page that loaded this bundle, so a
+    # hot-reloading server (Opal::Assets) diffs two builds of the same
+    # graph by these and pushes only the modules that moved.
+    def modules_map
+      %x{
+        var out = {};
+        for (var mod of #{@js}.modules) { out[mod.name] = {path: mod.path, source: mod.source}; }
+        return out;
+      }
+    end
+
     # The file a requirable name resolves to - extension included, absolute
     # where the search paths (or the current directory) answer one - or nil
     # when nothing resolves. It is the Builder's own resolution, so the

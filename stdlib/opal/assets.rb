@@ -81,10 +81,18 @@ module Opal
       }
       function opal_assets_changed(stamps) {
         var fs = require("fs");
-        for (var file in stamps) {
+        var names = Object.keys(stamps || {});
+        // a build that failed before reading anything knows no file names:
+        // the only honest answer is to try again
+        if (names.length === 0) { return true; }
+        for (var file of names) {
           if (opal_assets_mtime(fs, file) !== stamps[file]) { return true; }
         }
         return false;
+      }
+      function opal_assets_merge_stamps(into, from) {
+        for (var file in from) { into[file] = from[file]; }
+        return into;
       }
       function opal_assets_inm(header, etag) {
         if (header === "*") { return true; }
@@ -96,37 +104,67 @@ module Opal
         try { return require("fs").statSync(path).isFile(); } catch (err) { return false; }
       }
       // The live channel's poll: one interval while any live client is
-      // connected, re-statting the dev stamps and handing the "changed"
-      // verdict back to Ruby. The tick is wrapped in a JS try/catch: a
-      // throw inside a timer callback would otherwise reach the runtime's
-      // uncaught handler and take the server down mid-edit.
+      // connected. The tick is wrapped in a JS try/catch: a throw inside
+      // a timer callback would otherwise reach the runtime's uncaught
+      // handler and take the server down mid-edit.
       var opal_assets_live_timer = null;
       function opal_assets_live_start(interval, tick) {
         if (opal_assets_live_timer !== null) { return; }
-        opal_assets_live_timer = setInterval(function () { try { tick.$call(); } catch (err) { /* the poll never takes the server down */ } }, interval);
+        opal_assets_live_timer = setInterval(function () { try { tick.$call(); } catch (err) { /* the poll never takes the server down (a raw JS object in the graph state has no Ruby methods: a raise here is a bug, not a crash) */ } }, interval);
       }
       function opal_assets_live_stop() {
         if (opal_assets_live_timer !== null) { clearInterval(opal_assets_live_timer); opal_assets_live_timer = null; }
       }
-      function opal_assets_live_stats(stamps) {
-        var fs = require("fs");
-        for (var file in stamps) {
-          if (opal_assets_mtime(fs, file) !== stamps[file]) { return true; }
+      // Diff two builds of one graph (the Builder modules maps): the
+      // modules whose compiled source moved, or false when the graph's
+      // SHAPE changed - a module added or gone, so the page cannot be
+      // patched in place and has to reload. (false, not null: a JS null
+      // reaching Ruby is neither nil nor false, and dies on any message.)
+      function opal_assets_swap(before, after) {
+        if (!before) { return false; }
+        var names = Object.keys(after);
+        if (names.length !== Object.keys(before).length) { return false; }
+        var changed = [];
+        for (var name of names) {
+          if (!Object.hasOwn(before, name)) { return false; }
+          if (before[name].source !== after[name].source) { changed.push({name: name, source: after[name].source}); }
         }
-        return false;
+        return changed;
       }
-      function opal_assets_live_merge(into, stamps) {
-        for (var file in stamps) { into[file] = stamps[file]; }
-        return into;
+      // The frames. An update carries the moved modules and the page
+      // patches itself; a reload asks for the whole bundle, which is also
+      // the fallback for an update the page could not apply. The entry
+      // name rides along: a page replays it after the swapped modules, so
+      // the app's own top-level work happens again (a changed class with
+      // nobody calling it would otherwise show nothing). `seq` orders the
+      // frames: a client ignores any frame older than the last it handled,
+      // so an ack and a broadcast can never both reload one page.
+      function opal_assets_reload_frame(seq, reason) { return JSON.stringify({type: "reload", seq: seq, reason: reason}); }
+      function opal_assets_update_frame(seq, entry, modules) { return JSON.stringify({type: "update", seq: seq, entry: entry, modules: modules}); }
+      // A page's answer to an update it could not apply: the sequence it
+      // failed on, or -1 for any other message.
+      function opal_assets_failed_seq(data) {
+        var msg;
+        try { msg = JSON.parse(data); } catch (err) { return -1; }
+        if (msg.type !== "failed") { return -1; }
+        return msg.seq;
       }
-      function opal_assets_empty_stamps() { return {}; }
+      // The reason of the reload it gets back, built in JavaScript: a
+      // Ruby interpolation spliced into a JavaScript string literal would
+      // splice the variable's name, and a Ruby-built String would splice
+      // as a box.
+      function opal_assets_failed_reason(seq) { return "update " + seq + " failed"; }
     }
 
-    def initialize(app, project_root: nil, map_request_prefix: nil, project_load_path: nil)
+    def initialize(app, project_root: nil, map_request_prefix: nil, project_load_path: nil, runtime: true)
       @app = app
       @root = (project_root || Dir.pwd).to_s
       @prefix = map_request_prefix&.to_s
       @prefix = @prefix.sub(%r{/+\z}, '') if @prefix
+      # the bundle carries Opal's runtime and boots the entry (the answer
+      # is a script a browser can just run); runtime: false is for a page
+      # that loads Opal itself and only wants the project's modules
+      @runtime = runtime != false
       # String(...) around the Ruby-built path: it is a boxed String and
       # node's path API rejects non-primitives
       @load_paths = Array(project_load_path).map { |p| `String(#{File.join(@root, p)})` }
@@ -139,12 +177,15 @@ module Opal
       # the same name forever
       @rejected = {}
       @development = (ENV['RACK_ENV'] || 'production').to_s == 'development'
-      # the live channel (dev only): the connected clients, the merged
-      # stamps of every graph compiled so far, and the "a change has been
-      # broadcast, waiting for the rebuild" flag
+      # the live channel (dev only): the connected clients, the last good
+      # build of every entry a page has asked for (entry -> {stamps,
+      # modules}, what the next build is diffed against), the build error
+      # each entry has already been reported for (a broken file reloads a
+      # page once, not once per poll), and the frame sequence number
       @live_clients = []
-      @live_stamps = `opal_assets_empty_stamps()`
-      @live_dirty = false
+      @live_graphs = {}
+      @live_reported = {}
+      @live_seq = 0
     end
 
     def call(env)
@@ -252,6 +293,9 @@ module Opal
         # it compiled are the sources it keeps, so one broken entry cannot
         # make every later request pay the compile again.
         @cache[entry] = asset if !@development || !asset[:error]
+        # a page asked for this entry: in dev its modules become
+        # patchable (the live channel diffs the next build against these)
+        watch_graph(entry, asset)
       end
       # If-None-Match: the current bytes answer 304 with no body and no
       # body headers (Rack's rule for a conditional answer). A failed
@@ -293,10 +337,16 @@ module Opal
         @load_paths.each { |p| builder.append_paths(p) }
         builder.file_filter = @filter
       end
+      # The answer is a script a browser can run: Opal's own entry is
+      # built first (its runtime JavaScript splices verbatim) and carries
+      # the boot line, so the runtime is up before anything asks for it.
+      # `runtime: false` opts out, for a page that loads Opal itself.
+      builder.build('opal', { requirable: true, load: true }) if @runtime
       # the entry as graph root: its require graph is bundled (build()
       # / build_str() mark an entry's requires as runtime, leaving them
-      # to the browser's require table)
-      builder.build_require(entry)
+      # to the browser's require table), and it is booted the same way,
+      # after the runtime's own boot line
+      builder.build_require(entry, { requirable: true, load: @runtime })
       source = builder.compiled_source(with_source_map: @development)
       unless @development
         # String() both ways: the Builder's answer can be a boxed Ruby
@@ -306,9 +356,10 @@ module Opal
         return { source: source, gz: gzip(source), etag: etag_for(source), stamps: source_stamps(builder.source_files) }
       end
       stamps = source_stamps(builder.source_files)
-      # the live channel polls the union of the dev graphs it has compiled
-      live_note(stamps)
-      { source: source, gz: nil, etag: etag_for(source), stamps: stamps }
+      # the live channel pushes the moved modules, so a dev entry keeps
+      # them compiled apart as well (the name -> {path, source} map of the
+      # Builder). Production answers one compressed blob: nothing to swap.
+      { source: source, gz: nil, etag: etag_for(source), stamps: stamps, modules: builder.modules_map }
     rescue ::Exception => e
       # The failures (can't find file, a parse error, a refused require,
       # terser rejecting a bundle) are RAW JavaScript errors: they escape a
@@ -317,11 +368,21 @@ module Opal
       # answer is JavaScript that throws, so a browser console shows the
       # message instead of a bare 500, and JSON.stringify quotes it (a
       # multi-line message would break a hand-built string). A failure
-      # carries no etag and no stamps: it is never a conditional answer,
-      # and serve decides whether it is kept.
+      # carries no etag: it is never a conditional answer, and serve
+      # decides whether it is kept. It does carry the stamps of the sources
+      # it did read, so the live channel knows when to build it again.
       raise if `Opal.is_a(#{e}, Opal.SystemExit) || Opal.is_a(#{e}, Opal.Interrupt)`
       msg = `JSON.stringify(String(#{e.message}))`
-      { source: "throw new Error(#{msg});", gz: nil, etag: nil, error: true, stamps: nil }
+      files = []
+      begin
+        files = builder.source_files
+        # a build that died before reading anything still watches the name
+        # it could not find: creating the file is the change to retry on
+        files = [builder.expand_path(entry)] if `#{files}.length === 0`
+      rescue ::Exception
+        files = []
+      end
+      { source: "throw new Error(#{msg});", gz: nil, etag: nil, error: true, error_message: e.message, stamps: source_stamps(files) }
     end
 
     # Does this client take gzip? The Accept-Encoding tokens are read,
@@ -413,20 +474,25 @@ module Opal
     # -- the dev live channel ---------------------------------------------
     #
     # A page that includes LIVE_CLIENT_PATH opens a WebSocket back to the
-    # server (the rack.upgrade surface Rack::Handler::Up gives the app),
-    # the middleware keeps the connection, re-stats the compiled graphs on
-    # an interval, and broadcasts {"type":"reload"} when a source moved.
-    # The browser client reloads the page, which takes the recompiled
-    # bundle through the normal dev revalidation path.
+    # server (the rack.upgrade surface Rack::Handler::Up gives the app).
+    # The middleware keeps the connection, re-stats the graphs it has
+    # served on an interval, and pushes only the modules whose compiled
+    # source moved: the page re-registers and re-runs them in place. What
+    # a page cannot patch in place - a graph that gained or lost a module,
+    # a build that died, an update it reports it could not apply - answers
+    # a reload frame instead, so the browser falls back to the whole
+    # bundle through the normal asset path.
 
     # What the handler drives for an upgrade: it calls on_open/on_close
-    # with the connection's PubSubClient (write/open?/close). The two
+    # with the connection's PubSubClient (write/open?/close) and
+    # on_message(client, data) for what the page sends back. The three
     # callbacks are procs so the channel can reach the middleware's
     # private seams.
     class LiveChannel
-      def initialize(on_open, on_close)
+      def initialize(on_open, on_close, on_message)
         @on_open = on_open
         @on_close = on_close
+        @on_message = on_message
       end
 
       def on_open(client)
@@ -436,6 +502,10 @@ module Opal
       def on_close(client)
         @on_close.call(client)
       end
+
+      def on_message(client, message)
+        @on_message.call(client, message)
+      end
     end
 
     # Claim the upgrade: env['rack.upgrade'] takes the handler and the
@@ -444,7 +514,8 @@ module Opal
     def live_upgrade(env)
       env['rack.upgrade'] = LiveChannel.new(
         proc { |client| live_open(client) },
-        proc { |client| live_close(client) }
+        proc { |client| live_close(client) },
+        proc { |client, message| live_message(client, message) }
       )
       [0, {}, []]
     end
@@ -500,23 +571,94 @@ module Opal
         `opal_assets_live_stop()`
         return
       end
-      # one broadcast per detected change: the flag waits for the reload's
-      # request to rebuild (which re-notes the stamps), so a mid-edit file
-      # cannot make the browser reload in a loop
-      return if @live_dirty
-      return unless `opal_assets_live_stats(#{@live_stamps})`
-      @live_dirty = true
-      @live_clients.each { |client| client.write '{"type":"reload"}' }
+      # every entry a page has loaded gets its sources re-statted; the
+      # watch record (not the response cache) is the base, because a
+      # failed build is watched too and is never cached
+      @live_graphs.each_pair do |entry, watched|
+        live_check(entry, watched) if `opal_assets_changed(#{watched[:stamps]})`
+      end
     end
 
-    # A dev compile re-notes its graph: the union of the compiled entries'
-    # stamps is what the poll stats. (A file a later build stops using
+    # Rebuild one watched entry and push what moved: same graph shape with
+    # a module-level diff means the changed modules, in the order the
+    # bundle loads them. A shape that changed (a require gained or dropped)
+    # or a build that died cannot be patched in place - those pages
+    # reload, and a failed build reloads once per distinct message so a
+    # half-saved file cannot spin the browser.
+    def live_check(entry, watched)
+      fresh = compile(entry)
+      if fresh[:error]
+        message = fresh[:error_message]
+        return if @live_reported[entry] == message
+        @live_reported[entry] = message
+        @cache.delete(entry)
+        live_broadcast(`opal_assets_reload_frame(#{next_seq}, "build failed")`)
+        return
+      end
+      @cache[entry] = fresh
+      @live_reported.delete(entry)
+      # false (not nil) is the swap helper's "the shape changed" answer, and
+      # a graph whose last build failed has nothing to patch either
+      moved = watched[:never_loaded] ? false : `opal_assets_swap(#{watched[:modules]}, #{fresh[:modules]})`
+      if moved == false
+        live_broadcast(`opal_assets_reload_frame(#{next_seq}, "graph changed")`)
+      elsif `#{moved}.length > 0`
+        seq = next_seq
+        live_broadcast(`opal_assets_update_frame(#{seq}, entry, #{moved})`)
+      end
+      watch_graph(entry, fresh)
+    end
+
+    # The page's verdict on an update: it could not apply it (a module that
+    # raised when re-run, pushed source it could not evaluate, no Opal
+    # runtime to patch), so that one connection gets the reload frame - the
+    # whole-bundle fallback, without spinning the pages that patched fine.
+    def live_message(client, message)
+      seq = `opal_assets_failed_seq(#{message})`
+      return if seq == -1
+      # the reason is built in JavaScript: a #{...} spliced into a JS
+      # string literal would splice the variable's NAME, not its value
+      live_send(client, `opal_assets_reload_frame(#{next_seq}, opal_assets_failed_reason(#{seq}))`)
+    end
+
+    def live_broadcast(frame)
+      @live_clients.each { |client| live_send(client, frame) }
+    end
+
+    # a connection may have closed between the sweep and the write
+    def live_send(client, frame)
+      client.write frame if client.open?
+    end
+
+    def next_seq
+      @live_seq += 1
+    end
+
+    # A dev build records what the next build is diffed against: the
+    # stamps say when to rebuild, the compiled modules say what moved. A
+    # failed build keeps the last good modules as that base (the page is
+    # still running them, and the fix can be patched into it); only a
+    # first build that fails has nothing to patch, and that page reloads
+    # when the graph finally builds. (A file a later build stops using
     # keeps its old stamp: an edit to it can only ever cause one extra
     # reload, never a missed one.)
-    def live_note(stamps)
+    def watch_graph(entry, asset)
       return unless @development
-      @live_stamps = `opal_assets_live_merge(#{@live_stamps}, #{stamps})`
-      @live_dirty = false
+      unless asset[:error]
+        @live_graphs[entry] = {stamps: asset[:stamps], modules: asset[:modules]}
+        return
+      end
+      previous = @live_graphs[entry]
+      # the stamps that decide when to build again: the failed build's own
+      # sources merged over the last good graph's (a file only the broken
+      # version requires is new, and the good graph's files are the ones a
+      # fix is most likely to touch)
+      if previous
+        merged = `opal_assets_merge_stamps(#{previous[:stamps]}, #{asset[:stamps]})`
+      else
+        merged = `opal_assets_merge_stamps({}, #{asset[:stamps]})`
+      end
+      @live_graphs[entry] = {stamps: merged, modules: previous && previous[:modules], never_loaded: previous.nil?}
     end
   end
 end

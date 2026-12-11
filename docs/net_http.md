@@ -493,14 +493,19 @@ run MyApplication
 
 A `.js` GET/HEAD names a requirable entry (`/app.js` → `app` →
 `app.rb`) and the middleware answers its whole require graph as one
-compiled bundle; everything else reaches the app. Two options reshape
-the URL/search mapping — `map_request_prefix: "/assets"` (serve only
-under that prefix) and `project_load_path: ["lib"]` (the project side
-of the search is whitelisted to those paths: any other file under the
-root — absolute requires, `../` escapes — is black listed and fails the
-build). Opal's own load path stays valid in both shapes, and the URL
-space is confined to the project root: a name that resolves to a file
-outside it (`/set.js`, `/corelib/array.js`) goes back to the app.
+compiled bundle; everything else reaches the app. The answer is a
+script a browser can just run: Opal's own runtime rides along and the
+entry is booted, so `<script src="/app.js">` is the whole page's
+browser side. `runtime: false` leaves the runtime and the boot to the
+page (a page that loads Opal itself gets only the project's modules).
+Two more options reshape the URL/search mapping — `map_request_prefix:
+"/assets"` (serve only under that prefix) and `project_load_path:
+["lib"]` (the project side of the search is whitelisted to those paths:
+any other file under the root — absolute requires, `../` escapes — is
+black listed and fails the build). Opal's own load path stays valid in
+both shapes, and the URL space is confined to the project root: a name
+that resolves to a file outside it (`/set.js`, `/corelib/array.js`)
+goes back to the app.
 
 `RACK_ENV=development` compiles with an inline source map and
 re-stats the graph on every request, so an edit is served on reload
@@ -512,7 +517,8 @@ answer `If-None-Match` with 304. A failed build answers JavaScript that
 throws (`throw new Error("…")`), so the browser console shows the
 builder's message instead of a bare 500.
 
-Development also runs a **live channel**, so the page reloads itself:
+Development also runs a **live channel**, so the page takes the change
+without a reload:
 
 ```html
 <script src="/app.js"></script>
@@ -521,14 +527,29 @@ Development also runs a **live channel**, so the page reloads itself:
 
 The client script (served verbatim at that URL, from the stdlib) opens
 a WebSocket to `/__opal_live__` — the `rack.upgrade` surface of
-`Rack::Handler::Up`, which the middleware claims for that one path —
-and the middleware re-stats the compiled graphs every 250 ms,
-broadcasting `{"type":"reload"}` when a source moved. A page reloads,
-the request rebuilds the bundle, and the new stamps silence the watch.
-One broadcast per change, and the interval stops with the last
-connection. The channel is development-only: in production the script
-URL is an ordinary (unresolvable) asset name and the upgrade belongs to
-the app. `examples/up/` shows the dev/production page split.
+`Rack::Handler::Up`, which the middleware claims for that one path.
+Every 250 ms it re-stats the graphs it has served; when a source moved
+it rebuilds the entry and pushes only what differs. An
+`{"type":"update","seq":n,"entry":"app","modules":[{name, source}]}`
+frame carries the compiled source of the modules that changed: the
+page re-registers them, re-runs them, replays the entry's own top
+level, and flushes `$stdout` (Opal buffers it and only drains at a
+queue tail, and a WebSocket callback is outside any queue) — the page
+patches itself, keeping its state. The `seq` number orders the frames,
+so a page never acts on a stale one.
+
+What cannot be patched in place falls back to the whole bundle: a
+graph that gained or lost a module (its shape changed), a build that
+now fails (reported once per distinct message, not once per poll), or
+an update the page itself could not apply — a module that raises when
+re-run, source that will not evaluate. The last case travels the other
+way: the client sends `{"type":"failed","seq":n}` and the server
+answers that one connection with a `{"type":"reload","seq":n}` frame,
+leaving the pages that patched fine alone. One rebuild per detected
+change, and the interval stops with the last connection. The channel
+is development-only: in production the script URL is an ordinary
+(unresolvable) asset name and the upgrade belongs to the app.
+`examples/up/` shows the dev/production page split.
 
 `exe/up` boots `opal/assets` into its own bundle, so a config.ru's
 `use Opal::Assets` needs no require (the config.ru's async `require`
