@@ -1,7 +1,5 @@
 # Copied from cruby and modified to skip unsupported syntaxes
 require 'test/unit'
-require 'nodejs'
-require 'nodejs/io'
 
 class TestNodejsIO < Test::Unit::TestCase
 
@@ -11,7 +9,7 @@ class TestNodejsIO < Test::Unit::TestCase
   end
 
   def test_binread_noexistent_should_raise_io_error
-    assert_raise IOError do
+    assert_raise Errno::ENOENT do
       IO.binread('tmp/nonexistent')
     end
   end

@@ -2,8 +2,7 @@
 
 # Copied from cruby and modified to skip unsupported syntaxes
 require 'test/unit'
-require 'nodejs'
-require 'nodejs/file'
+require 'pathname'
 
 class TestNodejsFile < Test::Unit::TestCase
   def tmpdir
@@ -49,31 +48,25 @@ class TestNodejsFile < Test::Unit::TestCase
   end
 
   def test_read_binary_image
-    assert_match(/^\u0089PNG\r\n\u001A\n\u0000\u0000\u0000\rIHDR.*/, File.open('./test/nodejs/fixtures/cat.png', 'rb') {|f| f.read })
+    assert_equal([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], File.binread('./test/opal/fixtures/cat.png')[0, 8].bytes)
   end
 
   def test_read_binary_utf8_file
-    binary_text = ::File.open('./test/nodejs/fixtures/utf8.txt', 'rb') {|f| f.read}
-    assert_equal(binary_text.encoding, Encoding::UTF_8)
-    assert_match(/^\u00E7\u00E9\u00E0/, binary_text)
-    utf8_text = binary_text.force_encoding('utf-8')
-    assert_equal("çéà", utf8_text)
+    binary_text = ::File.open('./test/opal/fixtures/utf8.txt', 'rb') {|f| f.read}
+    assert_equal(binary_text.encoding, Encoding::ASCII_8BIT)
+    assert_equal([0xC3, 0xA7, 0xC3, 0xA9, 0xC3, 0xA0], binary_text[0, 6].bytes)
   end
 
   def test_read_binary_iso88591_file
-    binary_text = ::File.open('./test/nodejs/fixtures/iso88591.txt', 'rb') {|f| f.read}
-    assert_equal(binary_text.encoding, Encoding::UTF_8)
-    assert_match(/^\u00E7\u00E9\u00E0/, binary_text)
-    utf8_text = binary_text.force_encoding('utf-8')
-    assert_equal("çéà", utf8_text)
+    binary_text = ::File.open('./test/opal/fixtures/iso88591.txt', 'rb') {|f| f.read}
+    assert_equal(binary_text.encoding, Encoding::ASCII_8BIT)
+    assert_equal([0xE7, 0xE9, 0xE0], binary_text[0, 3].bytes)
   end
 
   def test_read_binary_win1258_file
-    binary_text = ::File.open('./test/nodejs/fixtures/win1258.txt', 'rb') {|f| f.read}
-    assert_equal(binary_text.encoding, Encoding::UTF_8)
-    assert_match(/^\u00E7\u00E9\u00E0/, binary_text)
-    utf8_text = binary_text.force_encoding('utf-8')
-    assert_equal("çéà", utf8_text)
+    binary_text = ::File.open('./test/opal/fixtures/win1258.txt', 'rb') {|f| f.read}
+    assert_equal(binary_text.encoding, Encoding::ASCII_8BIT)
+    assert_equal([0xE7, 0xE9, 0xE0], binary_text[0, 3].bytes)
   end
 
   def test_read_each_line
@@ -126,16 +119,16 @@ class TestNodejsFile < Test::Unit::TestCase
   end
 
   def test_directory_check
-    refute(File.directory?('test/nodejs/fixtures/non-existent'),          'test/nodejs/fixtures/non-existent should not be a directory')
-    assert(File.directory?('test/nodejs/fixtures/'),                      'test/nodejs/fixtures/ should be a directory')
-    assert(File.directory?('test/nodejs/fixtures'),                       'test/nodejs/fixtures should be a directory')
-    refute(File.directory?('test/nodejs/fixtures/hello.rb'),              'test/nodejs/fixtures/hello.rb should not be a directory')
+    refute(File.directory?('test/opal/fixtures/non-existent'),          'test/opal/fixtures/non-existent should not be a directory')
+    assert(File.directory?('test/opal/fixtures/'),                      'test/opal/fixtures/ should be a directory')
+    assert(File.directory?('test/opal/fixtures'),                       'test/opal/fixtures should be a directory')
+    refute(File.directory?('test/opal/fixtures/hello.rb'),              'test/opal/fixtures/hello.rb should not be a directory')
   end
 
   # Let's not ship our repo with symlinks, but create them on the go
   def with_symlinks(&block)
-    dir_symlink = 'test/nodejs/fixtures/symlink-to-directory'
-    file_symlink = 'test/nodejs/fixtures/symlink-to-file'
+    dir_symlink = 'test/opal/fixtures/symlink-to-directory'
+    file_symlink = 'test/opal/fixtures/symlink-to-file'
     
     File.symlink('.', dir_symlink)
     File.symlink('hello.rb', file_symlink)
@@ -154,10 +147,10 @@ class TestNodejsFile < Test::Unit::TestCase
   end unless windows_platform?
 
   def test_file_check
-    refute(File.file?('test/nodejs/fixtures/non-existent'),          'test/nodejs/fixtures/non-existent should not be a file')
-    refute(File.file?('test/nodejs/fixtures/'),                      'test/nodejs/fixtures/ should not be a file')
-    refute(File.file?('test/nodejs/fixtures'),                       'test/nodejs/fixtures should not be a file')
-    assert(File.file?('test/nodejs/fixtures/hello.rb'),              'test/nodejs/fixtures/hello.rb should be a file')
+    refute(File.file?('test/opal/fixtures/non-existent'),          'test/opal/fixtures/non-existent should not be a file')
+    refute(File.file?('test/opal/fixtures/'),                      'test/opal/fixtures/ should not be a file')
+    refute(File.file?('test/opal/fixtures'),                       'test/opal/fixtures should not be a file')
+    assert(File.file?('test/opal/fixtures/hello.rb'),              'test/opal/fixtures/hello.rb should be a file')
   end
 
   def test_file_check_with_symlinks
@@ -172,8 +165,8 @@ class TestNodejsFile < Test::Unit::TestCase
     with_symlinks do |dir_symlink, file_symlink|
       assert(File.symlink?(file_symlink))
       assert(File.symlink?(dir_symlink))
-      refute(File.symlink?('test/nodejs/fixtures'))
-      refute(File.symlink?('test/nodejs/fixtures/hello.rb'))
+      refute(File.symlink?('test/opal/fixtures'))
+      refute(File.symlink?('test/opal/fixtures/hello.rb'))
     end
   end unless windows_platform?
 
