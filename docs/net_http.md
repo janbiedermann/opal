@@ -476,6 +476,51 @@ cd /path/to/app
 
 The command specs are the `up` suite (`spec/lib/up/up_exe.test.mjs`).
 
+### Serving Opal assets: `Opal::Assets`
+
+The stdlib carries a Rack middleware that compiles Ruby to JavaScript
+*on request*, so a browser's `<script src="/app.js">` is served from
+the project's own `.rb` files — no build step, no generated files on
+disk (the ahead-of-time route stays
+[static_applications.md](static_applications.html)):
+
+```ruby
+# config.ru
+use Opal::Assets
+
+run MyApplication
+```
+
+A `.js` GET/HEAD names a requirable entry (`/app.js` → `app` →
+`app.rb`) and the middleware answers its whole require graph as one
+compiled bundle; everything else reaches the app. Two options reshape
+the URL/search mapping — `map_request_prefix: "/assets"` (serve only
+under that prefix) and `project_load_path: ["lib"]` (the project side
+of the search is whitelisted to those paths: any other file under the
+root — absolute requires, `../` escapes — is black listed and fails the
+build). Opal's own load path stays valid in both shapes, and the URL
+space is confined to the project root: a name that resolves to a file
+outside it (`/set.js`, `/corelib/array.js`) goes back to the app.
+
+`RACK_ENV=development` compiles with an inline source map and
+re-stats the graph on every request, so an edit is served on reload
+(a broken edit answers 500 and the fix recovers without a restart);
+the default production mode compresses with terser (no name mangling —
+the runtime leans on its `$$` names), caches a gzip variant for clients
+that accept it, and never recompiles. Both modes carry an `etag` and
+answer `If-None-Match` with 304. A failed build answers JavaScript that
+throws (`throw new Error("…")`), so the browser console shows the
+builder's message instead of a bare 500.
+
+`exe/up` boots `opal/assets` into its own bundle, so a config.ru's
+`use Opal::Assets` needs no require (the config.ru's async `require`
+poison would swallow one). A standalone `exe/up` — away from any
+checkout — carries the sources it compiles against (opal/, stdlib/ and
+its terser) in its payload, unpacked once per build next to the
+compiled-code cache. The middleware specs are
+`spec/lib/up/assets.test.mjs`; the example in `examples/up/` serves
+`app.js` this way.
+
 ### Smoke tests
 
 The end-to-end drivers run an evented server and self-drive HTTP/WS

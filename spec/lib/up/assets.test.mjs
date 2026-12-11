@@ -414,7 +414,44 @@ describe("the Opal::Assets middleware over up", () => {
     }
   });
 
-  test("RACK_ENV=development compiles with a source map", async (t) => {
+  // The repository's own example (examples/up) rides the same middleware:
+// copying its real files into a run catches a config.ru that drifted
+// from what the specs pin (the rack stand-in replaces the real builder
+// the example's Gemfile installs, and its Gemfile is not copied).
+const EXAMPLE = join(OPAL_ROOT, "examples", "up");
+
+test("the examples/up app serves its browser side through the middleware", async (t) => {
+  const files = {};
+  for (const name of ["config.ru", "app.rb", "greeter.rb"]) {
+    files[name] = readFileSync(join(EXAMPLE, name), "utf8");
+  }
+  const server = startServer("example", { configRu: files["config.ru"], files });
+  t.after(() => server.stop());
+  const port = await server.ready();
+
+  // /app.js is the example's app.rb + greeter.rb, bundled
+  const asset = splitRaw(await rawGet(port, "/app.js"));
+  const js = asset.body.toString();
+  assert.match(asset.head, /^HTTP\/1\.1 200/, js.slice(0, 400));
+  assert.ok(includesModule(js, "app"), "the entry module is bundled");
+  assert.ok(includesModule(js, "greeter"), "the require graph is bundled");
+  assert.match(js, /compiled this from greeter\.rb/);
+
+  // the index page reaches the app and loads that script
+  const page = splitRaw(await rawGet(port, "/"));
+  assert.match(page.head, /^HTTP\/1\.1 200/);
+  assert.match(page.body.toString(), /<script src="\/app\.js"><\/script>/);
+
+  // the example's own routes work behind the middleware
+  const echo = splitRaw(await rawRequest(port, "POST", "/echo"));
+  assert.match(echo.head, /^HTTP\/1\.1 200/);
+
+  // and the conditional answer works for the example's bundle
+  const etag = /etag: (.+)\r/i.exec(asset.head)[1];
+  assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": etag })).head, /^HTTP\/1\.1 304/);
+});
+
+test("RACK_ENV=development compiles with a source map", async (t) => {
     const server = startServer("dev", { configRu: ASSETS_APP, files: PROJECT_FILES, env: { RACK_ENV: "development" } });
     t.after(() => server.stop());
     const port = await server.ready();

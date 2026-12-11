@@ -333,7 +333,11 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   (`def x(` compiles with recovery nodes), so a spec that needs a build
   to fail uses a missing require; and node's HTTP parser accepts a
   percent-encoded `%00` request target, which the middleware decodes and
-  refuses before any File call.
+  refuses before any File call. `examples/up/` is the live demo (its
+  `use Opal::Assets`, `app.rb` + `greeter.rb`, HTML index loading
+  `/app.js`) and the up suite copies those real files into a run — the
+  URL entry names the requirable file, so `/app.js` needs `app.rb`: a
+  differently named entry answers the can't-find-file throw body.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

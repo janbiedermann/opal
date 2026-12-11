@@ -1,8 +1,9 @@
 # The `up` example app
 
 A one-file Rack application (`config.ru`) served by the `up` command:
-the Net::HTTPServer stack with the `Rack::Handler::Up` handler and the
-iodine-style `rack.upgrade` WebSocket API.
+the Net::HTTPServer stack with the `Rack::Handler::Up` handler, the
+iodine-style `rack.upgrade` WebSocket API, and the `Opal::Assets`
+middleware compiling the browser side on request.
 
 ## Build the commands
 
@@ -33,10 +34,26 @@ cd examples/up
 
 The server logs `Server is running on http://127.0.0.1:9292`.
 
+## The assets middleware
+
+The config.ru starts with `use Opal::Assets`: a `.js` request names a
+requirable entry and the middleware compiles it and its whole require
+graph on the spot — `/app.js` builds `app.rb` + `greeter.rb`
+into one bundle, and the index page loads it with a `<script>` tag, so
+the browser console prints Ruby's `puts`. No build step and no
+generated files. `RACK_ENV=development` adds source maps and serves an
+edited source on reload; the production default compresses (terser)
+and gzips. The middleware, its options and its caching rules are the
+assets section of `docs/net_http.md`.
+
+```sh
+curl http://127.0.0.1:9292/app.js | head -c 200   # compiled JavaScript
+```
+
 ## Probes
 
 ```sh
-curl http://127.0.0.1:9292/                        # the index line
+curl http://127.0.0.1:9292/                        # the index page (loads /app.js)
 curl -d 'hello up' http://127.0.0.1:9292/echo      # POST /echo answers the body
 ```
 
