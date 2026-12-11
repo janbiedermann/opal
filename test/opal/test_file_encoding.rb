@@ -1,6 +1,4 @@
 require 'test/unit'
-require 'nodejs'
-require 'nodejs/file'
 
 class TestNodejsFileEncoding < Test::Unit::TestCase
 

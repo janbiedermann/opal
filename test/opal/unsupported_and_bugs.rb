@@ -37,25 +37,134 @@ class TestBenchmark
 end
 
 class TestIOBuffer
-  # mmap is not supported, modifying Strings is not supported,
-  # but many below are just issues with Tempfile
-  unsupported :test_file_mapped
-  unsupported :test_invalidation
-  unsupported :test_new_mapped
-  unsupported :test_read
-  unsupported :test_read_with_with_offset
-  unsupported :test_read_with_with_length
-  unsupported :test_pread
-  unsupported :test_pread_offset
-  unsupported :test_private
-  unsupported :test_pwrite
-  unsupported :test_pwrite_offset
-  unsupported :test_read_with_length_and_offset
-  unsupported :test_shared
-  unsupported :test_string_mapped_buffer_locked
-  unsupported :test_string_mapped_mutable
-  unsupported :test_transfer_in_block
-  unsupported :test_write
-  unsupported :test_write_with_length_and_offset
-  # also check commented lines in RANGES in test_io_buffer.rb
+  # The 4.1 rewrite (Storage/Slice split, view invalidation, the one-op
+  # read/write/pread/pwrite shapes) runs whole on Opal; only mmap stays
+  # unsupported, and no test here calls ::Buffer.map. The 64-bit value
+  # types are commented out of RANGES (get_value answers them as Number,
+  # losing precision past 2**53). The Tempfile-backed read/write tests
+  # need a filesystem - on the node runner only, see below.
+  #
+  # The U16..U32 RANGES lines stay; also check commented lines in RANGES
+  # in test_io_buffer.rb.
+end
+
+unless %w[node nodejs].include?(::Opal.JS[:platform].JS[:name])
+  class TestIOBuffer
+    # Tempfile writes and deletes through File.write/File.delete, which
+    # stay NotImplementedError on platforms with no filesystem.
+    unsupported :test_read
+    unsupported :test_read_with_buffer_offset
+    unsupported :test_read_with_length
+    unsupported :test_read_zero_length
+    unsupported :test_read_at_eof_answers_zero
+    unsupported :test_read_length_beyond_buffer
+    unsupported :test_pread
+    unsupported :test_pread_with_buffer_offset
+    unsupported :test_pwrite
+    unsupported :test_pwrite_with_buffer_offset
+    unsupported :test_write
+    unsupported :test_write_with_buffer_offset_and_length
+    unsupported :test_write_zero_length
+  end
+end
+
+if %w[firefox safari].include?(::Opal.JS[:platform].JS[:name])
+  # The stack tests live in a file this suite does not load; create the class
+  # as a TestCase so the #bug filter below is defined.
+  Object.const_set(:TestOpalError, Class.new(Test::Unit::TestCase)) unless Object.const_defined?(:TestOpalError)
+  class TestOpalError
+    bug :test_should_get_stack
+    bug :test_should_preserve_stack
+    bug :test_should_set_stack
+  end
+end
+
+# These are only supposed to work on node compatible platforms
+if %w[node nodejs].include?(::Opal.JS[:platform].JS[:name])
+  # Some suites load only part of the tests; create the referenced test
+  # classes so that the filters below apply when the tests are loaded later.
+  for name in %w[TestEtc TestFileUtils TestOpalFile TestPathname]
+    Object.const_set(name, Class.new(Test::Unit::TestCase)) unless Object.const_defined?(name)
+  end
+
+  class TestEtc
+    unsupported :test_ractor
+  end
+
+  class TestFileUtils
+    # mostly NotImplementedError: Thread creation not available
+    unsupported :test_assert_output_lines
+    unsupported :test_chdir_verbose
+    unsupported :test_chmod_verbose
+    unsupported :test_chown
+    unsupported :test_chown_dir_group_ownership_not_recursive
+    unsupported :test_chown_dir_user_ownership_not_recursive_with_root
+    unsupported :test_chown_noop
+    unsupported :test_chown_R
+    unsupported :test_chown_R_force
+    unsupported :test_chown_R_noop
+    unsupported :test_chown_R_verbose
+    unsupported :test_chown_R_with_root
+    unsupported :test_chown_verbose
+    unsupported :test_chown_with_root
+    unsupported :test_rm_r_no_permissions
+    unsupported :test_s_chmod_verbose
+    if ::Opal.JS[:platform].JS[:macos]
+      # tests expect EPERM but nodejs chown throws range error for user id -2,
+      # which is the valid user id of the user nobody on macos
+      bug :test_chown_R_without_permission
+      bug :test_chown_without_permission
+    elsif ::Opal.JS[:platform].JS[:windows]
+      bug :test_cp_symlink # no error
+      bug :test_install_symlink # no error
+      bug :test_install_symlink # no error
+      bug :test_mkdir # throwing EPERM instead of EACCESS
+      bug :test_mv_symlink # no_error
+      bug :test_remove_entry_secure # EPERM
+      bug :test_remove_entry_secure_pathname # EPERM
+      bug :test_remove_entry_secure_symlink # EPERM
+      unsupported :test_cp_r_fifo
+    end
+    if ::Opal.JS[:platform].JS[:name] == "node"
+      # nodejs 25 makes things "different", so these tests fail:
+      bug :test_copy_entry
+      bug :test_copy_file
+      bug :test_copy_stream
+      bug :test_copy_stream_duck
+      bug :test_cp
+      bug :test_cp_r
+      bug :test_mv
+    end
+  end
+
+  class TestOpalFile
+    bug :test_read_binary_utf8_file
+    if ::Opal.JS[:platform].JS[:name] == "node"
+      bug :test_read_binary_image
+    end
+  end
+
+  class TestPathname
+    # ::Find is missing, testing private methods, modifying Strings
+    bug :test_atime
+    bug :test_ctime
+    bug :test_find
+    bug :test_mtime
+    bug :test_to_s
+    unsupported :test_del_trailing_separator_131
+    unsupported :test_del_trailing_separator_7323
+    unsupported :test_destructive_update
+    unsupported 'test_has_trailing_separator?_131'.to_sym
+    unsupported 'test_has_trailing_separator?_7323'.to_sym
+    unsupported :test_kernel_open
+    unsupported :test_relative_path_from_casefold
+    if ::Opal.JS[:platform].JS[:windows]
+      unsupported :test_owned? # Process.geteuid is -1
+    end
+    if ::Opal.JS[:platform].JS[:name] == "node"
+      # nodejs 25 makes things "different", so these tests fail:
+      bug :test_binwrite
+      bug :test_binwrite_opts
+    end
+  end
 end
