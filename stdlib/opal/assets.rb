@@ -22,13 +22,16 @@
 #
 # RACK_ENV picks the mode:
 #   development  compile WITH source maps (inline data URI) and cache
-#                the bundle in memory; every request re-checks the
+#                the bundle in memory; every request re-stats the
 #                graph's sources and recompiles on change.
 #   otherwise    the production mode: compile for delivery (terser
 #                compression through cli/minify.mjs' minifyJsSync - no
 #                name mangling, Opal's runtime leans on its $$ names)
 #                plus a gzip variant served to clients that accept it;
 #                cache the bytes - no revalidation.
+#
+# Both modes answer a conditional request: an If-None-Match naming the
+# asset's etag (or `*`) returns 304 with no body.
 #
 # The compile runs through Opal::Builder (stdlib/opal-builder.rb): the
 # entry file and its whole require graph are bundled; a bare `.js` URL
@@ -43,6 +46,36 @@ require 'opal/compiler/cli/minify.mjs'
 module Opal
   class Assets
     MINIFY = `Opal.esm["opal/compiler/cli/minify"]`
+
+    # The file's shared JavaScript helpers: a statement x-string in the
+    # class body splices them into the class-body scope, where every
+    # method x-string below closes over them. node's fs for the dev
+    # revalidation (the Ruby File API would be handed node's paths as
+    # boxed Strings), and the conditional-request match.
+    %x{
+      function opal_assets_mtime(fs, file) {
+        try { return fs.statSync(file).mtimeMs; } catch (err) { return -1; }
+      }
+      function opal_assets_mtimes(paths) {
+        var fs = require("fs");
+        var stamps = {};
+        for (var path of paths) { stamps[String(path)] = opal_assets_mtime(fs, String(path)); }
+        return stamps;
+      }
+      function opal_assets_changed(stamps) {
+        var fs = require("fs");
+        for (var file in stamps) {
+          if (opal_assets_mtime(fs, file) !== stamps[file]) { return true; }
+        }
+        return false;
+      }
+      function opal_assets_inm(header, etag) {
+        if (header === "*") { return true; }
+        var want = etag.replace(/^W\//, '');
+        // our etags are quoted hex, so a comma split cannot cut one
+        return header.split(/\s*,\s*/).some(function (cand) { return cand.replace(/^W\//, '') === want; });
+      }
+    }
 
     def initialize(app, project_root: nil, map_request_prefix: nil, project_load_path: nil)
       @app = app
@@ -116,6 +149,9 @@ module Opal
     def serve(env, entry)
       asset = @cache[entry]
       @cache[entry] = asset = compile(entry) if asset.nil? || changed?(asset)
+      # If-None-Match: the current bytes answer 304 with no body and no
+      # length headers (Rack's rule for a conditional answer).
+      return [304, not_modified_headers(env, asset), []] if matches_etag?(env, asset)
       # The gzip variant exists exactly in production mode (asset[:gz] is
       # a raw Buffer, a JS object with no Ruby methods: the mode decides,
       # never a .nil? send to it). Its part reaches the server as a
@@ -174,9 +210,9 @@ module Opal
         # String (node's APIs and terser want the primitive) and terser's
         # answer is a JS primitive the length/etag reads below rely on
         source = `String(#{MINIFY}.minifyJsSync(String(#{source}), { minify: true }))`
-        return { source: source, gz: gzip(source), etag: etag_for(source), files: builder.source_files }
+        return { source: source, gz: gzip(source), etag: etag_for(source), stamps: source_stamps(builder.source_files) }
       end
-      { source: source, gz: nil, etag: etag_for(source), files: builder.source_files }
+      { source: source, gz: nil, etag: etag_for(source), stamps: source_stamps(builder.source_files) }
     end
 
     # Does this client take gzip? The Accept-Encoding tokens are read,
@@ -213,10 +249,41 @@ module Opal
       `gzbytes`
     end
 
-    # P3: stat the recorded graph sources and rebuild on change. The dev
-    # mode re-checks on every request; production never revalidates.
-    def changed?(_asset)
-      false
+    # Revalidation stamps: the graph's source files with their mtime,
+    # taken at compile time. A missing or unreadable file stamps -1, which
+    # no later stat matches either: the rebuild then answers the build's
+    # own failure.
+    def source_stamps(paths)
+      `opal_assets_mtimes(#{paths})`
+    end
+
+    # Dev revalidation: stat the recorded graph and rebuild when any
+    # source moved (or went away). Production never revalidates - the
+    # bytes it cached are the bytes it serves.
+    def changed?(asset)
+      return false unless @development
+      `opal_assets_changed(#{asset[:stamps]})`
+    end
+
+    # If-None-Match vs the asset's etag: `*` matches any current
+    # representation, a candidate list matches when one entry equals the
+    # etag, and a weak W/ prefix compares equal to the strong form.
+    def matches_etag?(env, asset)
+      header = env['HTTP_IF_NONE_MATCH']
+      return false if header.nil?
+      `opal_assets_inm(String(#{header}), String(#{asset[:etag]}))`
+    end
+
+    # A 304 answers the headers that let the client reuse its copy, and
+    # nothing about a body: no content-type, no content-length, no
+    # content-encoding.
+    def not_modified_headers(asset)
+      headers = {
+        'cache-control' => @development ? 'no-cache' : 'public, max-age=3600',
+        'etag' => asset[:etag],
+      }
+      headers['vary'] = 'accept-encoding' unless @development
+      headers
     end
 
     # FNV-1a over the bytes: stable across processes, cheap.

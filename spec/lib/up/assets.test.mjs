@@ -210,6 +210,16 @@ describe("the Opal::Assets middleware over up", () => {
     assert.equal(/content-length: (\d+)/i.exec(head.head)[1], String(plain.body.length));
     assert.equal(head.body.length, 0);
 
+    // If-None-Match: the current etag, `*` and a weak form answer 304
+    // with no body and no body headers; a stale candidate takes the body
+    const conditional = splitRaw(await rawGet(port, "/app.js", { "If-None-Match": etag }));
+    assert.match(conditional.head, /^HTTP\/1\.1 304/);
+    assert.ok(!/content-(length|type|encoding)/i.test(conditional.head), "a 304 describes no body");
+    assert.equal(conditional.body.length, 0);
+    assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": "*" })).head, /^HTTP\/1\.1 304/);
+    assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": `W/${etag}` })).head, /^HTTP\/1\.1 304/);
+    assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": '"other", "stale"' })).head, /^HTTP\/1\.1 200/);
+
     // a missing entry answers 500 as JavaScript that throws
     const missing = await fetch(`${base}/nothere.js`);
     assert.equal(missing.status, 500);
@@ -219,6 +229,55 @@ describe("the Opal::Assets middleware over up", () => {
     const html = await fetch(`${base}/index.html`);
     assert.equal(html.status, 200);
     assert.equal(await html.text(), "pong");
+
+    // production never revalidates: an edited source changes nothing
+    writeFile(server.dir, "greeter.rb", `class Greeter\n  def greet\n    'changed now'\n  end\nend\n`);
+    const afterEdit = splitRaw(await rawGet(port, "/app.js"));
+    assert.ok(!afterEdit.body.toString().includes("changed now"), "the cached bytes stay");
+    assert.equal(/etag: (.+)\r/i.exec(afterEdit.head)[1], etag);
+  });
+
+  test("development recompiles when a source changes", async (t) => {
+    const server = startServer("dev-reload", {
+      configRu: ASSETS_APP,
+      files: PROJECT_FILES,
+      env: { RACK_ENV: "development" },
+    });
+    t.after(() => server.stop());
+    const port = await server.ready();
+
+    const first = splitRaw(await rawGet(port, "/app.js"));
+    const firstBody = first.body.toString();
+    assert.match(firstBody, /hello/);
+    const etag = /etag: (.+)\r/i.exec(first.head)[1];
+
+    // the edit lands in the graph: the next request recompiles it
+    writeFile(server.dir, "greeter.rb", `class Greeter\n  def greet\n    'changed now'\n  end\nend\n`);
+    const second = splitRaw(await rawGet(port, "/app.js"));
+    assert.match(second.body.toString(), /changed now/, "the changed source recompiled");
+    const etag2 = /etag: (.+)\r/i.exec(second.head)[1];
+    assert.notEqual(etag2, etag, "the new bytes carry a new etag");
+
+    // and the conditional answer follows the new bytes
+    assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": etag })).head, /^HTTP\/1\.1 200/);
+    assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": etag2 })).head, /^HTTP\/1\.1 304/);
+
+    // a file outside the graph is not stamped: touching it changes nothing
+    writeFile(server.dir, "other.rb", "puts 1\n");
+    const afterTouch = splitRaw(await rawGet(port, "/app.js"));
+    assert.equal(/etag: (.+)\r/i.exec(afterTouch.head)[1], etag2);
+    assert.equal(afterTouch.body.toString(), second.body.toString());
+
+    // a source that stops compiling answers the error and keeps the last
+    // good build in the cache, so the fix needs no restart
+    writeFile(server.dir, "greeter.rb", "class Greeter\n  def greet\n    'oops\n  end\nend\n");
+    const broken = splitRaw(await rawGet(port, "/app.js"));
+    assert.match(broken.head, /^HTTP\/1\.1 500/);
+    assert.match(broken.body.toString(), /^throw new Error\("/);
+    writeFile(server.dir, "greeter.rb", `class Greeter\n  def greet\n    'back again'\n  end\nend\n`);
+    const fixed = splitRaw(await rawGet(port, "/app.js"));
+    assert.match(fixed.head, /^HTTP\/1\.1 200/);
+    assert.match(fixed.body.toString(), /back again/);
   });
 
   test("refuses traversal in the request target", async (t) => {
