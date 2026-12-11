@@ -451,6 +451,117 @@ test("the examples/up app serves its browser side through the middleware", async
   assert.match(splitRaw(await rawGet(port, "/app.js", { "If-None-Match": etag })).head, /^HTTP\/1\.1 304/);
 });
 
+test("the example loads the live client only in development", async (t) => {
+  const configRu = readFileSync(join(EXAMPLE, "config.ru"), "utf8");
+
+  const prod = startServer("example-prod", { configRu, files: { "app.rb": readFileSync(join(EXAMPLE, "app.rb"), "utf8"), "greeter.rb": readFileSync(join(EXAMPLE, "greeter.rb"), "utf8") } });
+  t.after(() => prod.stop());
+  const prodPort = await prod.ready();
+  const prodPage = splitRaw(await rawGet(prodPort, "/")).body.toString();
+  assert.match(prodPage, /<script src="\/app\.js"><\/script>/);
+  assert.ok(!prodPage.includes("__opal_live__"), "no live client in the production page");
+
+  const dev = startServer("example-dev", {
+    configRu,
+    files: { "app.rb": readFileSync(join(EXAMPLE, "app.rb"), "utf8"), "greeter.rb": readFileSync(join(EXAMPLE, "greeter.rb"), "utf8") },
+    env: { RACK_ENV: "development" },
+  });
+  t.after(() => dev.stop());
+  const devPort = await dev.ready();
+  const devPage = splitRaw(await rawGet(devPort, "/")).body.toString();
+  assert.match(devPage, /<script src="\/__opal_live__\/client\.js"><\/script>/);
+
+  // and the channel it points at is live for the example's own app
+  assert.match(splitRaw(await rawGet(devPort, "/app.js")).head, /^HTTP\/1\.1 200/);
+  const frames = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${devPort}/__opal_live__`);
+  t.after(() => ws.close());
+  ws.addEventListener("message", (e) => frames.push(String(e.data)));
+  await liveFrame(frames, "hello", 10000, dev.log());
+});
+
+// Wait for a frame of the given type to arrive on the live socket (the
+// frames land after the open handshake, and the reload one lands on the
+// poll interval, so both are awaited rather than assumed).
+function liveFrame(frames, type, ms, context) {
+  return new Promise((resolve, reject) => {
+    const bail = setTimeout(() => {
+      clearInterval(poll);
+      reject(new Error(`no "${type}" frame in ${JSON.stringify(frames)}:\n${context}`));
+    }, ms);
+    const poll = setInterval(() => {
+      const found = frames.find((frame) => frame.includes(type));
+      if (!found) { return; }
+      clearTimeout(bail);
+      clearInterval(poll);
+      resolve(found);
+    }, 50);
+  });
+}
+
+test("the dev live channel pushes a reload when a source changes", async (t) => {
+  const server = startServer("live", {
+    configRu: ASSETS_APP,
+    files: PROJECT_FILES,
+    env: { RACK_ENV: "development" },
+  });
+  t.after(() => server.stop());
+  const port = await server.ready();
+
+  // the browser client: served verbatim (no cache, not a Builder entry)
+  const client = splitRaw(await rawGet(port, "/__opal_live__/client.js"));
+  assert.match(client.head, /^HTTP\/1\.1 200/);
+  assert.match(client.head, /content-type: application\/javascript/i);
+  assert.match(client.head, /cache-control: no-cache/i);
+  assert.match(client.body.toString(), /new WebSocket\(url\)/);
+
+  // the channel: a page connects and the first frame proves the socket
+  const frames = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/__opal_live__`);
+  t.after(() => ws.close());
+  ws.addEventListener("message", (e) => frames.push(String(e.data)));
+  await new Promise((resolve, reject) => {
+    const bail = setTimeout(() => reject(new Error(`the live socket never opened:\n${server.log()}`)), 10000);
+    ws.addEventListener("open", () => { clearTimeout(bail); resolve(); });
+    ws.addEventListener("error", () => { clearTimeout(bail); reject(new Error(`the live socket failed:\n${server.log()}`)); });
+  });
+  await liveFrame(frames, "hello", 5000, server.log());
+
+  // a graph is only watched once it has been compiled: build, then edit
+  assert.match(splitRaw(await rawGet(port, "/app.js")).head, /^HTTP\/1\.1 200/);
+  writeFile(server.dir, "greeter.rb", `class Greeter\n  def greet\n    'edited live'\n  end\nend\n`);
+  await liveFrame(frames, "reload", 10000, server.log());
+
+  // one broadcast per change (a mid-edit file cannot spin the browser into
+  // reload after reload), and the reload's request takes the new bundle
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.equal(frames.filter((frame) => frame.includes("reload")).length, 1, JSON.stringify(frames));
+  assert.match(splitRaw(await rawGet(port, "/app.js")).body.toString(), /edited live/);
+});
+
+test("the live channel and its client script are development only", async (t) => {
+  const server = startServer("live-prod", { configRu: ASSETS_APP, files: PROJECT_FILES });
+  t.after(() => server.stop());
+  const port = await server.ready();
+
+  // production: the script URL is just another asset name, and there is
+  // no such entry - the live client is never handed out
+  const res = splitRaw(await rawGet(port, "/__opal_live__/client.js"));
+  assert.match(res.head, /^HTTP\/1\.1 500/);
+  assert.match(res.body.toString(), /^throw new Error\("/);
+  assert.ok(!res.body.toString().includes("new WebSocket"), "the live client is not served");
+
+  // and the upgrade belongs to the app, not to the middleware
+  const frame = await new Promise((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/__opal_live__`);
+    const bail = setTimeout(() => resolve(false), 4000);
+    ws.addEventListener("message", (e) => { clearTimeout(bail); resolve(String(e.data)); });
+    ws.addEventListener("error", () => { clearTimeout(bail); resolve(false); });
+    t.after(() => ws.close());
+  });
+  assert.equal(frame, false, "the middleware does not claim the upgrade in production");
+});
+
 test("RACK_ENV=development compiles with a source map", async (t) => {
     const server = startServer("dev", { configRu: ASSETS_APP, files: PROJECT_FILES, env: { RACK_ENV: "development" } });
     t.after(() => server.stop());

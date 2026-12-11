@@ -50,6 +50,22 @@ assets section of `docs/net_http.md`.
 curl http://127.0.0.1:9292/app.js | head -c 200   # compiled JavaScript
 ```
 
+## Development mode (source maps + hot reload)
+
+```sh
+RACK_ENV=development ../../exe/up -p 9292
+```
+
+Development compiles with inline source maps, recompiles a changed
+source on the next request, and adds the **live channel**: the index
+page then also loads `/__opal_live__/client.js`, which opens a
+WebSocket to the middleware; the middleware re-stats the compiled
+graphs and pushes `{"type":"reload"}` when a file moves, so the browser
+reloads itself. Edit `greeter.rb` while the page is open and the
+console line changes without a manual reload. The channel is dev-only -
+the middleware neither serves the client script nor claims the upgrade
+in production.
+
 ## Probes
 
 ```sh

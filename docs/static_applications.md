@@ -63,5 +63,4 @@ message printed in the console.
 
 To skip the build step instead, a Rack application (the `up` command) can
 compile and serve its assets on request with the `Opal::Assets`
-middleware — see the assets section of
-[net_http.md](net_http.html#the-opalassets-middleware).
+middleware — the assets section of [net_http.md](net_http.html).

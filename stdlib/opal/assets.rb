@@ -33,6 +33,13 @@
 # Both modes answer a conditional request: an If-None-Match naming the
 # asset's etag (or `*`) returns 304 with no body.
 #
+# In development the middleware also runs a LIVE channel: a browser
+# page including /__opal_live__/client.js gets a WebSocket back to the
+# server (the rack.upgrade surface of the up handler), and the
+# middleware re-stats the compiled graphs every 250 ms and broadcasts
+# {"type":"reload"} when a source moved - the page reloads and takes
+# the recompiled bundle.
+#
 # The compile runs through Opal::Builder (stdlib/opal-builder.rb): the
 # entry file and its whole require graph are bundled; a bare `.js` URL
 # names the requirable entry (`/app.js` -> "app" -> app.rb).
@@ -49,6 +56,13 @@ module Opal
 
     # The cap of the refused-entry memo (see owns_entry?).
     REJECTED_MEMO_MAX = 1024
+
+    # The dev live channel (see the live_* methods): the WebSocket path
+    # the middleware claims for upgrades, the client script's URL and
+    # the poll interval re-statting the compiled graphs.
+    LIVE_PATH = '/__opal_live__'
+    LIVE_CLIENT_PATH = '/__opal_live__/client.js'
+    LIVE_POLL_MS = 250
 
     # The file's shared JavaScript helpers: a statement x-string in the
     # class body splices them into the class-body scope, where every
@@ -81,6 +95,31 @@ module Opal
       function opal_assets_is_file(path) {
         try { return require("fs").statSync(path).isFile(); } catch (err) { return false; }
       }
+      // The live channel's poll: one interval while any live client is
+      // connected, re-statting the dev stamps and handing the "changed"
+      // verdict back to Ruby. The tick is wrapped in a JS try/catch: a
+      // throw inside a timer callback would otherwise reach the runtime's
+      // uncaught handler and take the server down mid-edit.
+      var opal_assets_live_timer = null;
+      function opal_assets_live_start(interval, tick) {
+        if (opal_assets_live_timer !== null) { return; }
+        opal_assets_live_timer = setInterval(function () { try { tick.$call(); } catch (err) { /* the poll never takes the server down */ } }, interval);
+      }
+      function opal_assets_live_stop() {
+        if (opal_assets_live_timer !== null) { clearInterval(opal_assets_live_timer); opal_assets_live_timer = null; }
+      }
+      function opal_assets_live_stats(stamps) {
+        var fs = require("fs");
+        for (var file in stamps) {
+          if (opal_assets_mtime(fs, file) !== stamps[file]) { return true; }
+        }
+        return false;
+      }
+      function opal_assets_live_merge(into, stamps) {
+        for (var file in stamps) { into[file] = stamps[file]; }
+        return into;
+      }
+      function opal_assets_empty_stamps() { return {}; }
     }
 
     def initialize(app, project_root: nil, map_request_prefix: nil, project_load_path: nil)
@@ -100,11 +139,26 @@ module Opal
       # the same name forever
       @rejected = {}
       @development = (ENV['RACK_ENV'] || 'production').to_s == 'development'
+      # the live channel (dev only): the connected clients, the merged
+      # stamps of every graph compiled so far, and the "a change has been
+      # broadcast, waiting for the rebuild" flag
+      @live_clients = []
+      @live_stamps = `opal_assets_empty_stamps()`
+      @live_dirty = false
     end
 
     def call(env)
       request_method = env['REQUEST_METHOD']
       path = env['PATH_INFO']
+      if @development
+        # the live channel owns its WebSocket and its client script; the
+        # script must be answered before the asset lookup, which would
+        # otherwise read it as the requirable entry "__opal_live__/client"
+        return live_upgrade(env) if !env['rack.upgrade?'].nil? && path == LIVE_PATH
+        if (request_method == 'GET' || request_method == 'HEAD') && path == LIVE_CLIENT_PATH
+          return live_client(env)
+        end
+      end
       if (request_method == 'GET' || request_method == 'HEAD') && path&.end_with?('.js')
         entry = asset_entry(path)
         return serve(env, entry) if entry && owns_entry?(entry)
@@ -251,7 +305,10 @@ module Opal
         source = `String(#{MINIFY}.minifyJsSync(String(#{source}), { minify: true }))`
         return { source: source, gz: gzip(source), etag: etag_for(source), stamps: source_stamps(builder.source_files) }
       end
-      { source: source, gz: nil, etag: etag_for(source), stamps: source_stamps(builder.source_files) }
+      stamps = source_stamps(builder.source_files)
+      # the live channel polls the union of the dev graphs it has compiled
+      live_note(stamps)
+      { source: source, gz: nil, etag: etag_for(source), stamps: stamps }
     rescue ::Exception => e
       # The failures (can't find file, a parse error, a refused require,
       # terser rejecting a bundle) are RAW JavaScript errors: they escape a
@@ -351,6 +408,115 @@ module Opal
     # request target, so the middleware decodes the percent-escapes.
     def decode_uri(path)
       `String(#{path}).replace(/%([0-9A-Fa-f]{2})/g, function (_m, h) { return String.fromCharCode(parseInt(h, 16)); })`
+    end
+
+    # -- the dev live channel ---------------------------------------------
+    #
+    # A page that includes LIVE_CLIENT_PATH opens a WebSocket back to the
+    # server (the rack.upgrade surface Rack::Handler::Up gives the app),
+    # the middleware keeps the connection, re-stats the compiled graphs on
+    # an interval, and broadcasts {"type":"reload"} when a source moved.
+    # The browser client reloads the page, which takes the recompiled
+    # bundle through the normal dev revalidation path.
+
+    # What the handler drives for an upgrade: it calls on_open/on_close
+    # with the connection's PubSubClient (write/open?/close). The two
+    # callbacks are procs so the channel can reach the middleware's
+    # private seams.
+    class LiveChannel
+      def initialize(on_open, on_close)
+        @on_open = on_open
+        @on_close = on_close
+      end
+
+      def on_open(client)
+        @on_open.call(client)
+      end
+
+      def on_close(client)
+        @on_close.call(client)
+      end
+    end
+
+    # Claim the upgrade: env['rack.upgrade'] takes the handler and the
+    # response is the iodine convention's [0, {}, []] (status < 300 with
+    # a handler is what makes Rack::Handler::Up hand it the connection).
+    def live_upgrade(env)
+      env['rack.upgrade'] = LiveChannel.new(
+        proc { |client| live_open(client) },
+        proc { |client| live_close(client) }
+      )
+      [0, {}, []]
+    end
+
+    def live_client(env)
+      source = live_client_source
+      headers = {
+        'content-type' => 'application/javascript; charset=utf-8',
+        'cache-control' => 'no-cache',
+        'content-length' => source.bytesize.to_s,
+      }
+      [200, headers, env['REQUEST_METHOD'] == 'HEAD' ? [] : [source]]
+    end
+
+    # The client script, read from the stdlib tree the Builder already
+    # resolves (the checkout's, or the unpacked payload of a standalone
+    # exe). It is deliberately NOT built through the Builder: it is plain
+    # JavaScript, and a build would wrap it in module machinery for nothing.
+    def live_client_source
+      return @live_client_source if @live_client_source
+      ::Opal::Builder.new.paths.each do |root|
+        file = File.join(root.to_s, 'opal', 'assets', 'live.js')
+        begin
+          return @live_client_source = File.read(file)
+        rescue SystemCallError
+          next
+        end
+      end
+      raise "the live client script (opal/assets/live.js) is not on the load path"
+    end
+
+    def live_open(client)
+      @live_clients.push(client) unless @live_clients.include?(client)
+      # the hello frame tells the client the channel is up (and a client
+      # written to ignore unknown types pays nothing for it)
+      client.write '{"type":"hello"}'
+      # the proc is named before the x-string: a block literal inside a
+      # #{...} in a single-line backtick body mis-nests the braces
+      tick = proc { live_tick }
+      `opal_assets_live_start(#{LIVE_POLL_MS}, #{tick})`
+    end
+
+    def live_close(client)
+      @live_clients.delete(client)
+      `opal_assets_live_stop()` if @live_clients.empty?
+    end
+
+    def live_tick
+      # a connection may have died without on_close reaching us: open? is
+      # the authority, and the interval stops with the last client
+      @live_clients = @live_clients.select { |client| client.open? }
+      if @live_clients.empty?
+        `opal_assets_live_stop()`
+        return
+      end
+      # one broadcast per detected change: the flag waits for the reload's
+      # request to rebuild (which re-notes the stamps), so a mid-edit file
+      # cannot make the browser reload in a loop
+      return if @live_dirty
+      return unless `opal_assets_live_stats(#{@live_stamps})`
+      @live_dirty = true
+      @live_clients.each { |client| client.write '{"type":"reload"}' }
+    end
+
+    # A dev compile re-notes its graph: the union of the compiled entries'
+    # stamps is what the poll stats. (A file a later build stops using
+    # keeps its old stamp: an edit to it can only ever cause one extra
+    # reload, never a missed one.)
+    def live_note(stamps)
+      return unless @development
+      @live_stamps = `opal_assets_live_merge(#{@live_stamps}, #{stamps})`
+      @live_dirty = false
     end
   end
 end

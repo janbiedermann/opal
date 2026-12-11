@@ -338,6 +338,28 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `/app.js`) and the up suite copies those real files into a run — the
   URL entry names the requirable file, so `/app.js` needs `app.rb`: a
   differently named entry answers the can't-find-file throw body.
+- The Opal::Assets dev **live channel** (P6): the push seam is the
+  handler's `rack.upgrade` contract — the middleware answers
+  `env['rack.upgrade'] = <handler>` with `[0, {}, []]` and
+  `Rack::Handler::Up` builds ONE `PubSubClient` per connection and hands
+  it to the handler's `on_open`/`on_message`/`on_close`; `write`/`open?`
+  are the push and liveness probes (define the hooks through procs if
+  they must reach the middleware's private methods — a private method is
+  not callable with an explicit receiver). The browser client is
+  `stdlib/opal/assets/live.js`, read from `Opal::Builder.new.paths` (so a
+  payload-carrying exe serves it too) and served VERBATIM — building it
+  would wrap plain JS in module machinery. In production the reserved
+  URL falls into the asset space and answers the can't-find-file throw
+  (spec-pinned, not a bug). The poll is a `setInterval` in the class-body
+  x-string and its tick MUST sit in a JS try/catch: a throw inside a
+  timer callback reaches `$uncaught_exception` and takes the server down.
+  Semantics pinned: only graphs compiled at least once are watched, one
+  broadcast per detected change (the dirty flag clears when the reload's
+  request re-notes the stamps), and the interval stops with the last
+  client. Compiler trap that broke the exe build: a Ruby `proc { ... }`
+  literal inside a `#{}` in a single-line backtick body mis-nests the
+  braces (terser then fails the whole bundle with "Unexpected token punc
+  «{»") — put the proc in a local and interpolate the local.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

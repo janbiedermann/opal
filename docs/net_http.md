@@ -512,6 +512,24 @@ answer `If-None-Match` with 304. A failed build answers JavaScript that
 throws (`throw new Error("…")`), so the browser console shows the
 builder's message instead of a bare 500.
 
+Development also runs a **live channel**, so the page reloads itself:
+
+```html
+<script src="/app.js"></script>
+<script src="/__opal_live__/client.js"></script> <!-- dev only -->
+```
+
+The client script (served verbatim at that URL, from the stdlib) opens
+a WebSocket to `/__opal_live__` — the `rack.upgrade` surface of
+`Rack::Handler::Up`, which the middleware claims for that one path —
+and the middleware re-stats the compiled graphs every 250 ms,
+broadcasting `{"type":"reload"}` when a source moved. A page reloads,
+the request rebuilds the bundle, and the new stamps silence the watch.
+One broadcast per change, and the interval stops with the last
+connection. The channel is development-only: in production the script
+URL is an ordinary (unresolvable) asset name and the upgrade belongs to
+the app. `examples/up/` shows the dev/production page split.
+
 `exe/up` boots `opal/assets` into its own bundle, so a config.ru's
 `use Opal::Assets` needs no require (the config.ru's async `require`
 poison would swallow one). A standalone `exe/up` — away from any

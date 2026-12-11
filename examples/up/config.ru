@@ -41,26 +41,36 @@ class UpExample
     end
 
     if env['PATH_INFO'] == '/'
-      return html(200, <<~PAGE)
-        <!DOCTYPE html>
-        <html>
-          <head>
-            <title>opal up example</title>
-            <!-- compiled from app.rb by the Opal::Assets middleware -->
-            <script src="/app.js"></script>
-          </head>
-          <body>
-            <p>opal up example: POST /echo, a ws to ws://localhost:9292/, and
-            this page's browser console says hello from compiled Ruby.</p>
-          </body>
-        </html>
-      PAGE
+      return html(200, index_page)
     end
 
     text(404, "not found\n")
   end
 
   private
+
+  # In development the page also loads the middleware's live-reload
+  # client: the server watches the compiled graph and pushes a reload
+  # frame over a WebSocket, so an edit shows up without touching the
+  # browser. The channel is dev-only - the middleware neither serves the
+  # script nor claims the upgrade in production.
+  def index_page
+    live = ENV['RACK_ENV'].to_s == 'development' ? %(\n    <script src="/__opal_live__/client.js"></script>) : ''
+    <<~PAGE
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>opal up example</title>
+          <!-- compiled from app.rb by the Opal::Assets middleware -->
+          <script src="/app.js"></script>#{live}
+        </head>
+        <body>
+          <p>opal up example: POST /echo, a ws to ws://localhost:9292/, and
+          this page's browser console says hello from compiled Ruby.</p>
+        </body>
+      </html>
+    PAGE
+  end
 
   def text(status, body)
     [status, { 'content-type' => 'text/plain', 'content-length' => body.bytesize.to_s }, [body]]
