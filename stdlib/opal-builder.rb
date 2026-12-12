@@ -30,8 +30,56 @@ module Opal
     end
 
     def append_paths(*paths)
-      `#{@js}.appendPaths(...#{paths})`
+      # node's path API rejects boxed Strings (Dir.pwd, File.join
+      # answers): the bridge hands primitives
+      `#{@js}.appendPaths(...#{paths}.map(function (p) { return String(p); }))`
       nil
+    end
+
+    # Gate on every file the build reads (builder.mjs #read):
+    # (absolute path, logical path) => truthy to accept. The value is a
+    # JavaScript function living on the wrapped JS Builder.
+    def file_filter
+      `#{@js}.fileFilter || nil`
+    end
+
+    def file_filter=(fn)
+      `#{fn} == null ? delete #{@js}.fileFilter : #{@js}.fileFilter = #{fn}`
+      nil
+    end
+
+    # The load paths in effect (absolute): the Builder's defaults when
+    # none were given, plus anything appended.
+    def paths
+      `#{@js}.paths`.to_a
+    end
+
+    # The source files of the built graph, absolute where known: what a
+    # revalidating server stats (Opal::Assets).
+    def source_files
+      `#{@js}.sourceFiles`.to_a
+    end
+
+    # The built graph's compiled modules, as a JavaScript map keyed by the
+    # runtime name: name -> {path, source}. The keys are exactly the
+    # Opal.modules entries of a page that loaded this bundle, so a
+    # hot-reloading server (Opal::Assets) diffs two builds of the same
+    # graph by these and pushes only the modules that moved.
+    def modules_map
+      %x{
+        var out = {};
+        for (var mod of #{@js}.modules) { out[mod.name] = {path: mod.path, source: mod.source}; }
+        return out;
+      }
+    end
+
+    # The file a requirable name resolves to - extension included, absolute
+    # where the search paths (or the current directory) answer one - or nil
+    # when nothing resolves. It is the Builder's own resolution, so the
+    # answer matches what a build of that name would read; a server uses it
+    # to decide whether a URL names one of its own files (Opal::Assets).
+    def expand_path(path)
+      `#{@js}.expandPath(#{path}) ?? nil`
     end
 
     def build(path, options = {})

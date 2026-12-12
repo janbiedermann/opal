@@ -60,3 +60,7 @@ To run the application, lets create a very simple html file:
 
 Now, open this html file and check the browsers console. You should see our
 message printed in the console.
+
+To skip the build step instead, a Rack application (the `up` command) can
+compile and serve its assets on request with the `Opal::Assets`
+middleware — the assets section of [net_http.md](net_http.html).
