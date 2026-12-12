@@ -392,19 +392,28 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   exe/up next to `opal/assets`): a dev middleware riding the Assets
   live channel through `Opal::Assets.live_channel` (a process-wide
   handle, set by a dev Assets only) and the class-level
-  `pending_live_watches` list. Trap that hid in a spec: Rack's Builder
-  constructs the middleware stack INSIDE-OUT, so a `use
-  Opal::HtmlReload` written after `use Opal::Assets` initializes
-  BEFORE it - an init-time attach must take the pending list (a dev
-  Assets adopts it at its own initialize), or the watch silently
-  attaches to nothing. The channel's poll calls each watch proc and a
-  true answer broadcasts `{"type":"reload","reason":"html changed"}`
-  once (the watcher keeps and compares its own stamps); the middleware
-  re-globs its files every tick (`Dir.glob("**/*.html", base:)`) so a
-  file created after boot is watched, and `html:` narrows the globs.
-  Verify the leg in a real page with a sessionStorage counter (window
-  globals reset on reload, sessionStorage survives it - the counter
-  ticking to 2 is the proof).
+  `pending_live_watches` list ([watcher, reason] entries a dev Assets
+  adopts at its own initialize via `watcher.attach(reason, self)`).
+  No silent failure anywhere by design: loaded under another RACK_ENV
+  it warns once at boot that reloading is development-only (the docs
+  show the guarded config.ru line, `use Opal::HtmlReload if
+  (ENV['RACK_ENV'] || 'production') != 'production'`); loaded in dev
+  without Opal::Assets the first request raises naming the middleware
+  and client script it needs. Trap that cost a cycle: Rack's Builder
+  constructs the stack INSIDE-OUT (a `use Opal::HtmlReload` written
+  after `use Opal::Assets` initializes BEFORE it), and a first-request
+  attach is NOT enough - a WS upgrade to /__opal_live__ never descends
+  past Assets (it claims the upgrade itself), so a WS-only page leaves
+  an inside-positioned HtmlReload unattached; the boot-time pending
+  adoption is what covers both orders. The channel's poll calls each
+  watch proc and a true answer broadcasts
+  `{"type":"reload","reason":"html changed"}` once (the watcher keeps
+  and compares its own stamps); the middleware re-globs its files
+  every tick (`Dir.glob("**/*.html", base:)`) so a file created after
+  boot is watched, and `html:` narrows the globs. Verify the leg in a
+  real page with a sessionStorage counter (window globals reset on
+  reload, sessionStorage survives it - the counter ticking to 2 is
+  the proof).
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is

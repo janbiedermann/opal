@@ -552,13 +552,25 @@ is development-only: in production the script URL is an ordinary
 `examples/up/` shows the dev/production page split.
 
 Plain HTML pages get the same treatment from a middleware of their
-own: `use Opal::HtmlReload` (after `use Opal::Assets`) attaches a file
-watch to the same live poll. It re-globs the project's `**/*.html` on
-every tick (`html:` takes globs, `project_root:` the base directory)
-and any move — edit, creation, removal — broadcasts the reload frame:
-an HTML page has no compiled module to swap, so the reload IS the
-answer. Production, and a stack without a dev Opal::Assets channel,
-leave it inert.
+own: `use Opal::HtmlReload` attaches a file watch to the same live
+poll. It re-globs the project's `**/*.html` on every tick (`html:`
+takes globs, `project_root:` the base directory) and any move — edit,
+creation, removal — broadcasts the reload frame: an HTML page has no
+compiled module to swap, so the reload IS the answer. The channel is
+development-only, so the honest config.ru guards the line:
+
+```ruby
+use Opal::Assets
+use Opal::HtmlReload if (ENV['RACK_ENV'] || 'production') != 'production'
+```
+
+and nothing fails silently: loading `HtmlReload` under another
+`RACK_ENV` warns once at boot that reloading is unavailable there,
+and loading it in development without `Opal::Assets` raises at the
+first request, naming the middleware and the client script it needs.
+(The channel itself joins in either `use` order — Rack builds the
+stack inside-out, and a watcher with no channel yet queues until a
+dev Assets adopts it.)
 
 `exe/up` boots `opal/assets` into its own bundle, so a config.ru's
 `use Opal::Assets` needs no require (the config.ru's async `require`

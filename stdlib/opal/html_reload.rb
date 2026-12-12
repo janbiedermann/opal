@@ -5,13 +5,23 @@
 # reload frame - location.reload() in the browser, and the new bytes
 # come through the normal request.
 #
-# The middleware rides the Assets channel, so the stack needs it (and
-# the page its client script):
+# The middleware rides the Assets channel, and the channel is
+# development-only, so the honest config.ru guards the use:
 #
 #   use Opal::Assets
-#   use Opal::HtmlReload
+#   use Opal::HtmlReload if (ENV['RACK_ENV'] || 'production') != 'production'
 #
 #   <script src="/__opal_live__/client.js"></script>  <!-- dev only -->
+#
+# The two failure paths are loud, not silent: loaded in production,
+# where it could never reload anything, the middleware says so once at
+# boot (a warning on stderr) instead of watching files in silence;
+# loaded in development WITHOUT Opal::Assets, the first request raises
+# and names the middleware and the client script it needs. (The
+# channel itself connects at build time in either `use` order: if no
+# channel exists yet this middleware simply queues, and a dev
+# Opal::Assets adopts it from the queue - Rack builds the stack
+# inside-out, so a middleware written second initializes first.)
 #
 # Its files are re-globbed and re-statted on the channel's poll, which
 # runs only while a page is connected. Options: project_root: (the
@@ -19,8 +29,6 @@
 # Opal::Assets) and html: (a glob or a list of globs, **/*.html by
 # default). The glob runs again on every poll, so a file created after
 # boot is watched too; a very large tree should name narrower globs.
-# Outside development - and without a dev Opal::Assets in the stack -
-# the middleware answers the app untouched and watches nothing.
 #
 # exe/up boots this file, like opal/assets, so a config.ru can `use
 # Opal::HtmlReload` with no require.
@@ -35,13 +43,43 @@ module Opal
       @app = app
       @root = (project_root || Dir.pwd).to_s
       @globs = html.nil? ? DEFAULT_GLOBS : Array(html)
-      @development = (ENV['RACK_ENV'] || 'production').to_s == 'development'
+      @env = (ENV['RACK_ENV'] || 'production').to_s
+      @development = @env == 'development'
       # the last stamps of the watched files; nil until the first pass
       @stamps = nil
-      live_attach if @development
+      @attached = false
+      if @development
+        live_attach
+      else
+        # not a silent no-op: say what this line cannot do in this
+        # environment, and how to stop loading a line that does nothing
+        warn 'Opal::HtmlReload: live HTML reload is development-only, ' \
+          "and does nothing with RACK_ENV=#{@env}; drop the " \
+          '`use Opal::HtmlReload` line or guard it: use ' \
+          "Opal::HtmlReload if (ENV['RACK_ENV'] || 'production') " \
+          "!= 'production'"
+      end
     end
 
     def call(env)
+      # by the first request the whole stack is built: still un-joined
+      # here means the stack really has no dev Opal::Assets, and
+      # watching files whose changes could reach no page is a broken
+      # dev loop - so this fails loudly, with the fix in the message
+      unless @attached || !@development
+        channel = Opal::Assets.live_channel
+        if channel
+          # only reachable if the Assets came up between build and the
+          # first request (a programmatic stack): join it now
+          attach('html changed', channel)
+        else
+          raise 'Opal::HtmlReload needs the Opal::Assets middleware: it ' \
+            'watches HTML files, but pushes its reloads through the ' \
+            'Assets live channel. Add `use Opal::Assets` to the stack ' \
+            '(either order works) and load the channel client script, ' \
+            '/__opal_live__/client.js, in the page.'
+        end
+      end
       @app.call(env)
     end
 
@@ -55,20 +93,26 @@ module Opal
       changed
     end
 
+    # Join the channel. Public on purpose: a dev Opal::Assets calls it
+    # with this watcher as receiver when it adopts it from the pending
+    # list (the inside-out build order). html_changed? is what the
+    # channel's poll calls.
+    def attach(reason, channel)
+      @stamps = html_stamps
+      channel.live_attach(reason, proc { html_changed? })
+      @attached = true
+    end
+
     private
 
-    # Rack builds the stack inside-out, so this middleware (written
-    # after `use Opal::Assets`) initializes BEFORE the channel exists:
-    # the watch goes to the pending list either way and a dev Assets
-    # adopts it at its own initialize - both orders work.
     def live_attach
-      @stamps = html_stamps
-      watch = proc { html_changed? }
       channel = Opal::Assets.live_channel
       if channel
-        channel.live_attach('html changed', watch)
+        attach('html changed', channel)
       else
-        Opal::Assets.pending_live_watches << ['html changed', watch]
+        # the build order is handled at adoption; a stack with NO
+        # Opal::Assets at all is reported at the first request
+        Opal::Assets.pending_live_watches << [self, 'html changed']
       end
     end
 

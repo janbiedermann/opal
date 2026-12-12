@@ -238,7 +238,32 @@ describe("the Opal::HtmlReload middleware over up", () => {
     assert.equal(reloadFrames(page.frames).length, seen, `frames: ${JSON.stringify(page.frames)}`);
   });
 
-  test("production watches nothing and the stack still serves", async (t) => {
+  test("two HtmlReload instances keep their own watch", async (t) => {
+    const server = startServer("twowatch", {
+      configRu: "use Opal::Assets\n" +
+        'use Opal::HtmlReload, html: "a/*.html"\n' +
+        'use Opal::HtmlReload, html: "b/*.html"\n\n' + HTML_APP,
+      files: { "a/one.html": "<p>a1</p>\n", "b/two.html": "<p>b1</p>\n" },
+      env: { RACK_ENV: "development" },
+    });
+    t.after(() => server.stop());
+    const port = await server.ready();
+
+    const page = openLive(port, server.log());
+    await page.opened;
+
+    // each watcher answers for its own glob: a watch table keyed by the
+    // reason would let the second attach silence the first
+    writeFile(server.dir, "a/one.html", "<p>a2</p>\n");
+    await liveFrame(page.frames, '"reload"', 10000, server.log());
+    const first = reloadFrames(page.frames).length;
+
+    writeFile(server.dir, "b/two.html", "<p>b2</p>\n");
+    await waitFor(() => reloadFrames(page.frames).length > first, 10000,
+      `frames: ${JSON.stringify(page.frames)}\n${server.log()}`);
+  });
+
+  test("production announces that reloading is off by design", async (t) => {
     const server = startServer("prod", {
       configRu: "use Opal::Assets\nuse Opal::HtmlReload\n\n" + HTML_APP,
       files: {
@@ -249,12 +274,16 @@ describe("the Opal::HtmlReload middleware over up", () => {
     t.after(() => server.stop());
     const port = await server.ready();
 
+    // loaded where it can never push: it says so at boot, no silence
+    await waitFor(() => /live HTML reload is development-only/.test(server.log()), 5000, server.log());
+    assert.match(server.log(), /RACK_ENV=production/);
+
     const body = await (await fetch(`http://127.0.0.1:${port}/`)).text();
     assert.match(body, /prod/);
     const js = await (await fetch(`http://127.0.0.1:${port}/app.js`)).text();
     assert.match(js, /Opal\.modules/);
     // the live channel is dev-only (the Assets rule): no socket to
-    // push to, and the middleware attached nothing
+    // push to
     await assert.rejects(
       new Promise((resolve, reject) => {
         const ws = new WebSocket(`ws://127.0.0.1:${port}/__opal_live__`);
@@ -266,7 +295,22 @@ describe("the Opal::HtmlReload middleware over up", () => {
     );
   });
 
-  test("without Opal::Assets it is an inert pass-through", async (t) => {
+  test("the documented `use ... if RACK_ENV` guard keeps production quiet", async (t) => {
+    const server = startServer("guarded", {
+      configRu: "use Opal::Assets\nuse Opal::HtmlReload if (ENV['RACK_ENV'] || 'production') != 'production'\n\n" + HTML_APP,
+      files: { "index.html": "<p>guarded</p>\n" },
+    });
+    t.after(() => server.stop());
+    const port = await server.ready();
+
+    const body = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+    assert.match(body, /guarded/);
+    // the guard means the line never runs there: nothing to announce
+    await sleep(1000);
+    assert.ok(!/HTML reload/.test(server.log()), `log: ${server.log()}`);
+  });
+
+  test("in development WITHOUT Opal::Assets the first request raises", async (t) => {
     const server = startServer("alone", {
       configRu: "use Opal::HtmlReload\n\n" + HTML_APP,
       files: { "index.html": "<p>alone</p>\n" },
@@ -275,11 +319,29 @@ describe("the Opal::HtmlReload middleware over up", () => {
     t.after(() => server.stop());
     const port = await server.ready();
 
-    const body = await (await fetch(`http://127.0.0.1:${port}/`)).text();
-    assert.match(body, /alone/);
-    // a request re-tries the attach; with no channel above, nothing
-    // happens and the app answer stands
-    const again = await (await fetch(`http://127.0.0.1:${port}/`)).text();
-    assert.match(again, /alone/);
+    // no silent watching of files whose changes reach no page: the
+    // handler's rescue turns the raise into 500 + a logged message
+    const res = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(res.status, 500);
+    await waitFor(() => /Opal::HtmlReload needs the Opal::Assets middleware/.test(server.log()), 5000, server.log());
+    assert.match(server.log(), /__opal_live__\/client\.js/);
+  });
+
+  test("the `use` order does not matter", async (t) => {
+    const server = startServer("order", {
+      // written FIRST, so this middleware initializes LAST (Rack
+      // builds inside-out): the attach at the first request covers it
+      configRu: "use Opal::HtmlReload\nuse Opal::Assets\n\n" + HTML_APP,
+      files: { "index.html": "<p>first</p>\n" },
+      env: { RACK_ENV: "development" },
+    });
+    t.after(() => server.stop());
+    const port = await server.ready();
+
+    const page = openLive(port, server.log());
+    await page.opened;
+
+    writeFile(server.dir, "index.html", "<p>second</p>\n");
+    await liveFrame(page.frames, '"reload"', 10000, server.log());
   });
 });

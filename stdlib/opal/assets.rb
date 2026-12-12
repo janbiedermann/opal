@@ -77,8 +77,11 @@ module Opal
 
       # Watches registered before any channel existed: Rack builds the
       # stack inside-out, so a `use Opal::HtmlReload` written after
-      # `use Opal::Assets` initializes FIRST. A dev Assets adopts this
-      # list when it initializes.
+      # `use Opal::Assets` initializes FIRST and finds no channel yet
+      # (and the upgrade requests for the channel never descend the
+      # chain, since this middleware answers them itself). Entries are
+      # [watcher, reason]; a dev Assets adopts them at its own
+      # initialize by calling watcher.attach(reason, self).
       def pending_live_watches
         @pending_live_watches ||= []
       end
@@ -210,7 +213,7 @@ module Opal
       @live_seq = 0
       if @development
         Opal::Assets.live_channel = self
-        Opal::Assets.pending_live_watches.each { |reason, watch| live_attach(reason, watch) }
+        Opal::Assets.pending_live_watches.each { |watcher, reason| watcher.attach(reason, self) }
       end
     end
 
@@ -605,7 +608,7 @@ module Opal
       end
       # the watches other dev middlewares attached (Opal::HtmlReload):
       # a moved file has no module to swap, so every page reloads
-      @live_watches.each_pair do |reason, watch|
+      @live_watches.each_pair do |watch, reason|
         moved = false
         begin
           moved = watch.call
@@ -620,9 +623,10 @@ module Opal
     # re-checks its own files on this channel's poll and answers true
     # when one moved (and updates its own stamps, so one change answers
     # once); the poll then broadcasts the reload frame under the given
-    # reason.
+    # reason. Keyed by the proc, so two watchers (two HtmlReload
+    # instances with different globs) both keep their own watch.
     def live_attach(reason, watch)
-      @live_watches[reason] = watch
+      @live_watches[watch] = reason
     end
 
     # Rebuild one watched entry and push what moved: same graph shape with
