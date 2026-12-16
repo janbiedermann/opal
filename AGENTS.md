@@ -414,6 +414,25 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   real page with a sessionStorage counter (window globals reset on
   reload, sessionStorage survives it - the counter ticking to 2 is
   the proof).
+- The parser-as-npm-package plan of record is `PP.md` (probed 2026-12-16, not
+  yet implemented). Measured there, so it needn't be re-probed: `lib/opal/parser`
+  is **browser-clean** (headless chromium loads it as plain ESM: parse/lex/envelope
+  work, a module *worker* works when served as a URL - a blob-URL worker cannot
+  resolve `import "/index.mjs"` - no `process`/`require`/`module`/`global`, only
+  `performance.now()`; the standing in-repo proof is `spec/opal/stdlib/prism`
+  running in the mspec_opal chrome leg, 470 examples green), and it has **zero**
+  runtime npm deps (the only `node:` import is `node:fs` in `cli.mjs`, so the
+  `bin/` wrapper must keep that out of the browser path and `cli.mjs` must stay
+  shebang-free for js_linker). `version()`/`PRISM_VERSION` answers **"1.9.0"**
+  (the ported preview1 `version.h`) while the vendored grammar is
+  `prism-2.1.0.config.yml` - `pm_version` has no consumers outside the parser, so
+  aligning it is contained. npm packaging trap: a `files` allowlist **does**
+  override the gitignore exclusion of the generated trio (1.1 MB tarball), but a
+  glob entry like `"*.mjs"` ships *nothing* but package.json/README - list
+  explicitly and pin the file set with a spec. Names: `opal-parser`,
+  `@opal/parser`, `@opal/prism` are all free on the registry; the npm **org
+  `opal`** exists (`@opal/corelib`, `@opal/stdlib`, 6-year-old alphas, publisher
+  `elia`), and `@ruby/prism` (WASM) is at 2.3.0 while this port tracks 2.1.0.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is
