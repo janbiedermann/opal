@@ -104,7 +104,8 @@ Q1** in §7.
 
 | Field | Decision | Why |
 |---|---|---|
-| name | `@opal/prism` (fallback `opal-parser`) | it *is* a Prism port: node types, locs, errors and `version()` are Prism's, and it sits legibly next to `@ruby/prism`. `opal-parser` would collide in name with Opal's *compiler bridge* stdlib (`require "opal-parser"` compiles Ruby → JS), a different thing entirely |
+| name | **`@opal/parser`** (decided 2026-12-16) | Scoped under Opal, one clear noun. It does read close to Opal's *compiler bridge* stdlib (`require "opal-parser"`, which turns Ruby into JavaScript), so the description and README §1 must say plainly what this is: a Ruby **parser** for JavaScript consumers, not Opal's compiler. `opal-parser` (unscoped) and `@opal/prism` stay free; if squatting becomes a concern, reserve `opal-parser` and redirect |
+| prereq | npm org access for `opal` | the scope exists (it holds `@opal/corelib`, `@opal/stdlib` — 6-year-old alphas by `elia`), so this is a person question: get added as a maintainer of the org, or have the release published by someone who is. Nothing in P0–P2 blocks on it |
 | version | start `0.1.0`, independent of `OPAL_VERSION` | the package's consumers don't care about Opal's release train; a Prism grammar major becomes a package major |
 | `type` | `"module"`, ESM-only | the tree is already pure `.mjs`; no CJS build to maintain |
 | consumers from CJS | documented, not built: `require(pkg)` works on Node ≥ 22.12 (verified on 22.23.5: `require` of the ESM entry answers the live namespace), otherwise `await import(pkg)` | no dual-shape to keep in sync |
@@ -124,6 +125,11 @@ not a dependency.
 ---
 
 ## 3. Phases
+
+**v1 = P0 + P1 + P2 + P3 + P4 + P6** (decided 2026-12-16): the parser ships with
+generated types and a CDN bundle. P5 (publish automation) is the release
+mechanism and lands with v1; the npm-org access question (§2) is the only thing
+that can hold the actual publish.
 
 ### P0 — tell the truth about the version
 * `parts/parser_part1.mjs`: `PRISM_VERSION = "2.1.0"` (comment: the vendored
@@ -169,7 +175,7 @@ Written from `docs/parser.md` plus the verified shapes of §1. Spec in §4.
   README, prepends an import of the **packed** package, and runs each block —
   documentation that cannot rot. Blocks that must fail use `js expect-fail`.
 
-### P4 — types
+### P4 — types (in v1)
 * `tasks/parser/gen_types.mjs` (third generator beside `gen_convert`/
   `gen_field_order`, same vendored `config.yml`) → `lib/opal/parser/index.d.ts`
   + `nodes.d.ts` (gitignored like its siblings, in `files`, and added to
@@ -189,10 +195,14 @@ Written from `docs/parser.md` plus the verified shapes of §1. Spec in §4.
 * Gate G8: a dry-run of the plan against the live registry for an
   already-published version answers "skip".
 
-### P6 (optional) — CDN build
+### P6 — CDN build (in v1)
 `dist/opal-parser.esm.js` (terser, the repo already vendors it) for
-`<script type="module">`/esm.sh use, plus the README note. Only if wanted —
-bundlers handle the ESM tree as-is.
+`<script type="module">`/esm.sh use, plus the README note.
+* Built by `tasks/parser/package.mjs` alongside the pack, gitignored like the
+  other generated artifacts, and listed in `files`.
+* Gate G9: the **bundle** (not the source tree) is loaded by the chromium probe
+  and answers a parse plus a module-worker leg — the same probe this plan was
+  built on, so the CDN path cannot drift from the ESM path.
 
 ---
 
@@ -276,16 +286,24 @@ no behaviour beyond `PRISM_VERSION`, so the matrix should move only
 * `pkill -f <pattern>` matches the invoking shell when the same command later
   names that path — kills go in their own invocation (AGENTS).
 
-## 7. Open questions
+## 7. Decisions taken (2026-12-16) and what is still open
 
-* **Q1 — scope ownership.** Publishing `@opal/prism` needs the npm org `opal`
-  (owner `elia`, last publish 6 years ago). Grant access, or start unscoped on
-  the free `opal-parser` and redirect later? (Recommend: `@opal/prism`, with
-  `opal-parser` reserved immediately if the org route stalls.)
-* **Q2 — `parts/` in the tarball?** +924 kB for readable sources vs a 1.1 MB
-  package. (Recommend: exclude; the `repository.directory` link is enough.)
-* **Q3 — Prism grammar drift.** `@ruby/prism` is at 2.3.0, we track 2.1.0. Ship
-  0.1.0 on 2.1.0 and treat a grammar bump as a normal (breaking) release?
-* **Q4 — types in v1?** P4 is real work (~150 generated interfaces). Blocking
-  the first release, or a fast follow?
-* **Q5 — P6 CDN bundle** wanted or not?
+**Decided**
+
+* **Name: `@opal/parser`.** The README/description own the job of separating it
+  from Opal's compiler-bridge stdlib (`require "opal-parser"`).
+* **v1 content: P0–P4 + P6** — truthful version, manifest, packed-artifact gate,
+  README, generated types, CDN bundle. P5 is the release path, not a feature.
+* **`parts/` stays out of the tarball** (+924 kB of near-duplicate of
+  `parser.mjs`); `repository.directory` points at the source.
+
+**Still open**
+
+* **Org access (blocking the publish, not the code).** `@opal/*` belongs to the
+  npm org `opal` — get added as an org maintainer, or the release goes out
+  through someone who already is. Until then P0–P4 run fully.
+* **Grammar drift policy.** `@ruby/prism` is at 2.3.0, we ship 2.1.0. Assumed:
+  0.1.0 on 2.1.0, grammar bump = a normal major/minor release with the node-shape
+  change noted in `CHANGELOG.md`. Say so if a different policy is wanted.
+* **CLI binary name.** `bin/opal-parse.mjs` (proposed) vs keeping the repo's
+  `potch` name for the installed command.

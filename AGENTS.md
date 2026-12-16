@@ -433,6 +433,9 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `@opal/parser`, `@opal/prism` are all free on the registry; the npm **org
   `opal`** exists (`@opal/corelib`, `@opal/stdlib`, 6-year-old alphas, publisher
   `elia`), and `@ruby/prism` (WASM) is at 2.3.0 while this port tracks 2.1.0.
+  Decided: publish as **`@opal/parser`**, v1 = phases P0-P4 + P6 (manifest,
+  packed-artifact gate, README with runnable examples, generated types, CDN
+  bundle), `parts/` stays out of the tarball.
 - The language server (`exe/lsp`, built by `tasks/lsp.mjs`/`tasks/lsp_exe.mjs`
   from the plain-JS tree `lib/opal/language-server/` - the Ruby server
   and `lib/opal/exe/lsp.rb` were replaced by this port in P8): the exe is
