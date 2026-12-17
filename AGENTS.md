@@ -1230,6 +1230,41 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `parser.mjs` nothing checks that it is up to date; the duplicated object
   literal in each converter (with and without `flags`) is what keeps one hidden
   class per node type. Change the generator, not the file.
+- The parser is packaged as **`@opal/parser`** (plan of record `PP.md`; P1+P2
+  landed, README/types/CDN/publish are P3-P6). The packaging files live in
+  `lib/opal/parser/npm/` (manifest, `bin/opal-parse.mjs`, later the README) - a
+  nested `package.json` in the parser dir itself would ride into every
+  payload-carrying bundle (`exe/opal-bundle` ships `lib/`) and make npm read the
+  tree as a workspace - so `npm run parser-pack` (`tasks/parser/package.mjs`)
+  **stages** the union (manifest, the repository `LICENSE`, every `files` entry,
+  resolved from `lib/opal/parser/` first then `npm/`) into
+  `tmp/parser-package/pkg/` and packs there, because npm packs the directory its
+  manifest sits in. `files` names the four generated modules by name (the
+  gitignore fallback does not ship them, and a `"*.mjs"` glob entry ships nothing
+  but the manifest). `spec/lib/parser/package{,_install}.test.mjs` pin the
+  contract: manifest, version, license, the tarball set, the import graph, no
+  Node APIs outside `cli.mjs`/`bin/`, and an installed-tarball API run by bare
+  specifier (its consumer project needs its own `package.json` or npm walks up
+  and installs into the repo).
+- The parser's `version()` is **the Opal version**, not Prism's. Since the
+  package root *is* `lib/opal/parser`, it cannot import
+  `../../../opal/corelib/version.mjs`, so `tasks/parser/copy_version.mjs` copies
+  it to `lib/opal/parser/version.mjs` (gitignored; the fourth step of
+  `npm run build-parser` and a lint `--check`), and
+  `spec/lib/parser/version.test.mjs` imports the canonical file - a stale copy
+  fails the parser suite. The package version is the same number in npm syntax
+  (`4.1.0dev` -> `4.1.0-dev`, a dev line as a pre-release, like the VS Code
+  extension), gated by `checkManifestVersion`. No package-only `LICENSE.md` or
+  `CHANGELOG.md`: the license is copied from the repo root at pack time and the
+  project keeps no changelog.
+- Bumping `OPAL_VERSION` is wider than it looks: it is the banner of generated
+  code, so `spec/lib/fixtures/compiler/**/*.js` regenerates
+  (`npm run compiler-gen-fixtures`); it names the dir-mode output tree
+  (`opal/<major>.<minor>/` - specs must read `Builder#versionPrefix`, not spell
+  `"opal/3.2"`); it is the LSP's `serverInfo.version`; and it is the VS Code
+  manifest's partner, so `npm run build-lsp` + `npm run build-vscode --
+  --assemble-only` must follow or the editor leg compares a new manifest against
+  a vendored server that still answers the old version.
 - The toolchain runs in Node with untouched prototypes, but Opal compiling
   itself in a browser runs the same files with corelib loaded, so the
   tampered-prototype results above apply to `lib/opal/` as well.
