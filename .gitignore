@@ -39,6 +39,7 @@ spec/rubyspec
 /lib/opal/parser/parser.mjs
 /lib/opal/parser/convert.mjs
 /lib/opal/parser/field_order.mjs
+/lib/opal/parser/version.mjs
 /lib/opal/language-server/baked_index.mjs
 /lib/opal/language-server/corelib_sources.mjs
 /spec/lib/fixtures/compiler/**/*.js

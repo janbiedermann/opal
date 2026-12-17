@@ -62,13 +62,13 @@ big integer literal → a JS `bigint` (123456789012345678901234567890n)
 
 ### The two problems to fix before publishing
 
-1. **`version()` answers `"1.9.0"`** (`parts/parser_part1.mjs:47`,
-   `PRISM_VERSION`), while the vendored grammar/config is
-   `prism-2.1.0.config.yml`. The constant is a faithful copy of the ported C
-   `version.h` (ruby 4.1-preview1 labels itself 1.9.0), but for a published
-   package it is a wrong claim about the grammar. `pm_version` has **no
-   consumers** outside the parser (`lib/opal/parser/{parser,index}.mjs`,
-   `parts/parser_part1.mjs`), so aligning it is contained.
+1. **`version()` answered `"1.9.0"`** (`parts/parser_part1.mjs:47`,
+   `PRISM_VERSION`), a faithful copy of the ported C `version.h` (ruby
+   4.1-preview1 labels itself 1.9.0) — and no claim a package could publish.
+   **Resolved 2026-12-17 the other way round:** `version()` reports the Opal
+   version (P0 below), and `pm_version` — which has **no consumers** outside
+   `lib/opal/parser/{parser,index}.mjs` — keeps the C tree's string as a low-level
+   detail.
 2. **No packaging exists**: no `package.json` in the tree, no README for the
    parser as a standalone artifact, no way to install it. The root
    `package.json` is `"opal-dev", "private": true`.
@@ -106,13 +106,16 @@ Q1** in §7.
 |---|---|---|
 | name | **`@opal/parser`** (decided 2026-12-16) | Scoped under Opal, one clear noun. It does read close to Opal's *compiler bridge* stdlib (`require "opal-parser"`, which turns Ruby into JavaScript), so the description and README §1 must say plainly what this is: a Ruby **parser** for JavaScript consumers, not Opal's compiler. `opal-parser` (unscoped) and `@opal/prism` stay free; if squatting becomes a concern, reserve `opal-parser` and redirect |
 | prereq | npm org access for `opal` | the scope exists (it holds `@opal/corelib`, `@opal/stdlib` — 6-year-old alphas by `elia`), so this is a person question: get added as a maintainer of the org, or have the release published by someone who is. Nothing in P0–P2 blocks on it |
-| version | start `0.1.0`, independent of `OPAL_VERSION` | the package's consumers don't care about Opal's release train; a Prism grammar major becomes a package major |
+| version | **the Opal version**, in npm's syntax (`OPAL_VERSION = "4.1.0dev"` publishes `4.1.0-dev`) — decided 2026-12-16, replacing an independent `0.1.0` | the parser has no release of its own: it is built from this checkout and its `version()` answers `OPAL_VERSION`. A separate number would be a third version nobody maintains. `tasks/parser/package.mjs checkManifestVersion` refuses a manifest that drifts, the way `tasks/vscode.mjs checkVersion` pairs the extension with the engine. A Prism grammar change that moves parse-result shapes is still a breaking change for consumers, so it forces a version bump and gets a line in the release commit's message |
+| license | the **repository `LICENSE`**, copied into the package at pack time as `LICENSE` | one license for the project; a `npm/LICENSE.md` would be a second text to keep honest (and an invented one was wrong: the grammar-config attribution it carried was false). `prism-2.1.0-LICENSE.md` still ships beside it as the license of the vendored config file |
+| changelog | none shipped | the repository has no root `CHANGELOG.md` (dropped in `d07598c1b`), so a package-only changelog would be the project's only one — a decision for the release process, not the parser. Release notes live in the release commit |
+| layout | parser modules in `lib/opal/parser/`, packaging files in **`lib/opal/parser/npm/**`** (`package.json`, `bin/`, later `README.md`) | a nested `package.json` in the parser dir would ride into every payload-carrying bundle (`exe/opal-bundle` ships `lib/`) and make npm treat the tree as a workspace. A package cannot pack where its manifest is not the root, so `tasks/parser/package.mjs` **stages** the union of the two roots in `tmp/parser-package/pkg/` and packs there; `files` names each entry and it resolves under the parser tree first, `npm/` second |
 | `type` | `"module"`, ESM-only | the tree is already pure `.mjs`; no CJS build to maintain |
 | consumers from CJS | documented, not built: `require(pkg)` works on Node ≥ 22.12 (verified on 22.23.5: `require` of the ESM entry answers the live namespace), otherwise `await import(pkg)` | no dual-shape to keep in sync |
 | `engines.node` | `">=22"` | ES2024 target of the repo (`?.`/`??` already in `parser.mjs`); browsers: current + previous Chrome/Firefox/Safari |
 | `exports` | `"."`, `"./options"`, `"./token-type"`, `"./package.json"`, plus `"./*": "./*.mjs"` | curated stable surface + the escape hatch `docs/parser.md` already promises ("deeper internals remain importable"); without the wildcard a documented habit breaks |
 | `files` | explicit names + `util/` (measured 1.1 MB) | see the `files` trap above |
-| ship / not ship | ship: `index.mjs`, `parser.mjs`, `convert.mjs`, `field_order.mjs`, `ast.mjs`, `diagnostic.mjs`, `encoding.mjs`, `node.mjs`, `options.mjs`, `regexp.mjs`, `static_literals.mjs`, `token_type.mjs`, `util/`, `cli.mjs`, `bin/`, `README.md`, `CHANGELOG.md`, `LICENSE.md`, `prism-2.1.0-LICENSE.md`. Skip: `parts/` (+924 kB of duplication of `parser.mjs`), `prism-2.1.0.config.yml` (generator input, 129 kB), fixtures/specs | `parser.mjs` is the artifact; the repo is the source and `repository:` points at it |
+| ship / not ship | ship: `index.mjs`, `version.mjs`, `parser.mjs`, `convert.mjs`, `field_order.mjs`, `ast.mjs`, `diagnostic.mjs`, `encoding.mjs`, `node.mjs`, `options.mjs`, `regexp.mjs`, `static_literals.mjs`, `token_type.mjs`, `util/`, `cli.mjs`, `bin/`, `README.md` (P3), `LICENSE` (from the repo root), `prism-2.1.0-LICENSE.md`. Skip: `parts/` (+924 kB of duplication of `parser.mjs`), `prism-2.1.0.config.yml` (generator input, 129 kB), fixtures/specs. Measured: 24 files, 233 kB unpacked 1.34 MB | `parser.mjs` is the artifact; the repo is the source and `repository:` points at it |
 | `bin` | `bin/opal-parse.mjs` — a 3-line wrapper with the shebang that imports `../cli.mjs` | `cli.mjs` must stay shebang-free (AGENTS: a shebang inside a js_linker-linked module breaks terser); this mirrors how `exe/potch` wraps it |
 | `sideEffects` | `false` | bundlers can drop unused modules |
 | types | P4, generated | no `.d.ts` today; hand-writing 150 node types is unmaintainable |
@@ -131,43 +134,71 @@ generated types and a CDN bundle. P5 (publish automation) is the release
 mechanism and lands with v1; the npm-org access question (§2) is the only thing
 that can hold the actual publish.
 
-### P0 — tell the truth about the version
-* `parts/parser_part1.mjs`: `PRISM_VERSION = "2.1.0"` (comment: the vendored
-  grammar release, not preview1's stale `version.h`), then `npm run parser-assemble`.
-* Extend `spec/lib/parser/version.test.mjs`: assert `version()` equals the
-  version in the vendored config's **file name** (`prism-<v>.config.yml`), so
-  bumping the grammar without bumping the constant fails.
-* Gate G0: `npm run test-parser` green; `node -e` prints the new value.
+### P0 — tell the truth about the version *(revised: `version()` is the Opal version)*
+Original plan (make `PRISM_VERSION` name the grammar) is **replaced**: the parser
+has no release of its own, so `version()` answers Opal's. Landed as:
 
-### P1 — the manifest, in place
-* Add `lib/opal/parser/package.json` (§2 fields, `files` allowlist) and
-  `lib/opal/parser/bin/opal-parse.mjs`.
-* Add `CHANGELOG.md` (first entry: `0.1.0`).
-* Add `tasks/parser/package.mjs` (`npm run parser-pack`): runs
-  `build-parser`, `npm pack` into `tmp/parser-package/`, prints the file list,
-  and fails if it differs from the allowlist's expected set.
-* New spec `spec/lib/parser/package.test.mjs`:
-  * **G1** — the manifest parses, `name`/`exports`/`bin`/`engines` present,
-    `repository.directory` = `lib/opal/parser`;
-  * **G2** — every module reachable by static `import` from `index.mjs`
-    (+ `cli.mjs`) appears in `files` (catches "new module, forgot the tarball",
-    the classic silent-install-breakage);
-  * **G3** — `npm pack --dry-run`'s file set equals the allowlist (catches the
-    `"*.mjs"` glob trap);
-  * **G4** — no `node:`/`require(`/`process.`/`Buffer` in the browser-loaded set
-    (everything except `cli.mjs` and `bin/`).
-* Gates: G1–G4 green, `npm run lint` clean (the eslint override already covers
-  `lib/opal/parser/**/*.mjs`, so `bin/` is linted for free).
+* `release: version 4.1.0dev` — `opal/corelib/version.mjs` (the single source) was
+  still labelled `3.2.0dev` while `::RUBY_VERSION` is `4.1.0`; the bump moves
+  `::RUBY_ENGINE_VERSION`, `::RUBY_DESCRIPTION`, the generated-code banner, the LSP
+  serverInfo and the VS Code extension's `4.1.0` manifest (its version is the core
+  of the engine's, gated by `checkVersion`).
+* `tasks/parser/copy_version.mjs` copies that file to
+  `lib/opal/parser/version.mjs` (gitignored, generated: the package root *is* the
+  parser dir, so `../../../opal/corelib/version.mjs` is outside it); added to
+  `tasks/build-parser.mjs` and to `npm run lint` as a `--check` step.
+* `index.mjs`: `export function version() { return OPAL_VERSION }`; `pm_version`
+  stays exported low-level as the version string of the C tree the port was cut
+  from, and the **grammar** release is documented as the vendored
+  `prism-<version>.config.yml` name rather than a function answer.
+* `spec/lib/parser/version.test.mjs` imports the canonical file and compares: a
+  stale copy fails the parser suite.
 
-### P2 — the packed artifact is the thing under test
-Extend `spec/lib/parser/package.test.mjs` (or `package_install.test.mjs`) to
-close the "works in the repo, broken when installed" gap:
-* `npm pack` → `npm install <tarball>` into a temp dir → run an API contract by
-  **bare specifier** (`import { parse } from "@opal/prism"`): parse/lex/envelope/
-  options setters/`envelopeOffsetsToBytes`, one assertion per public export, and
-  `bin/opal-parse.mjs` answering the JSON envelope through `node_modules/.bin`.
-* Node-side only in the matrix (a pack + an install ≈ seconds).
-* Gate G5: the contract runs against the tarball, never the working tree.
+### P1 — the manifest, staged from two roots
+* `lib/opal/parser/npm/package.json` (§2 fields, `files` allowlist,
+  `version: "4.1.0-dev"`) and `lib/opal/parser/npm/bin/opal-parse.mjs` (the
+  shebang wrapper over `../cli.mjs`).
+* `tasks/parser/package.mjs` (`npm run parser-pack`): version gate → stage the
+  package (manifest + repo `LICENSE` + every `files` entry, resolved from
+  `lib/opal/parser/` then `npm/`) → import-graph check → `npm pack` in the staged
+  dir → compare the tarball listing with the staged set.
+* `spec/lib/parser/package.test.mjs` runs those gates in the matrix:
+  **G1** manifest publishable (name, semver, `type`, `license`, `sideEffects`,
+  `engines`, `repository.directory`, bin shebangs); **G1b** the package version is
+  `OPAL_VERSION` in npm syntax; **G1c** the shipped `LICENSE` is the repository
+  root's bytes and `license: "MIT"` agrees; **G2** every export target ships and
+  every module reachable by `import` from `index.mjs`/`cli.mjs`/`bin/` is in
+  `files` (run over the *staged* layout, so `bin`'s `"../cli.mjs"` means what it
+  means after install); **G3** the `npm pack --dry-run` set equals the staged set
+  (the `"*.mjs"` glob trap); **G4** no `node:`/`require(`/`process.`/`Buffer`/
+  `import.meta` outside `cli.mjs` and `bin/`.
+* Gate: G1–G4 green, `npm run lint` clean.
+
+### P2 — the packed artifact is the thing under test *(landed)*
+`spec/lib/parser/package_install.test.mjs`: `npm pack` → `npm install <tarball>`
+into a throwaway project (its own `package.json`, or npm walks up and installs
+into the repo — that happened, and left `node_modules/@opal/parser` in the
+checkout) → a contract script run **inside** that project:
+
+* the root exports: `parse`/`parseWithMetadata`/`lexWithMetadata`/`getLastParseMs`/
+  `inspect`/`envelopeOffsetsToBytes`/`version`, one assertion each, plus the
+  `@opal/parser/options` setters (`pm_options_line_set`, the scope setters),
+  `@opal/parser/ast` + `@opal/parser/token_type` constants and a deep
+  `@opal/parser/util/pm_char` import through the `"./*"` export;
+* the envelope shapes a README will promise: `offsets` line table,
+  `magic_comments` (`key`/`value` + spans), `data_loc` for `__END__`, error
+  recovery (`parse("def x(")` answers a tree **and** a `def_params_term_paren`
+  syntax error, never a throw), UTF-16 offsets vs `envelopeOffsetsToBytes`;
+* `node_modules/.bin/opal-parse` printing the envelope and `--lex`, and its usage
+  line naming `opal-parse` (not `exe/potch`);
+* **G5** the contract runs against the tarball, never the working tree, and
+  `version()` equals `OPAL_VERSION` while the manifest equals
+  `npmVersionFromOpal(OPAL_VERSION)`; **G5b** the lockfile after install names
+  exactly one package (zero runtime deps is a claim, so it gets a gate).
+
+Facts these assertions pinned (README §4 material): envelope tokens carry the
+**name** (`"PM_TOKEN_PLUS"`), `pm_token_type_name(136)` answers `"PLUS"`, and
+`pm_token_type_human` answers prism's quoted human form (`"'+'`).
 
 ### P3 — `lib/opal/parser/README.md` (the deliverable)
 Written from `docs/parser.md` plus the verified shapes of §1. Spec in §4.
@@ -255,19 +286,31 @@ Must read as an introduction, not a changelog. Target ~350 lines.
     in-process parsing. Where they differ today (`version()`, node-id fields).
 11. **Performance** — what `getLastParseMs` covers, `npm run performance`,
     pointer to `docs/parser_performance.md`.
-12. **Versioning, license, links** — semver policy, `version()` = grammar,
-    MIT (Opal contributors) + the vendored Prism config's MIT (`prism-2.1.0-LICENSE.md`),
-    links to `docs/parser.md`, the suite location, the CLI.
+12. **Versioning, license, links** — semver policy: `version()` and the package
+    version are **Opal's** version (a development tree publishes as a
+    pre-release), the grammar release named in prose (the vendored
+    `prism-<v>.config.yml`); the license is the repository's MIT ("Adam Beynon and
+    the Opal contributors" — the shipped `LICENSE`) plus the vendored config's own
+    MIT (`prism-2.1.0-LICENSE.md`); `docs/parser.md`'s closing line credits a
+    single author and must be reconciled with the shipped license when P3 writes
+    this; links to `docs/parser.md`, the suite location, the CLI.
 
 ---
 
 ## 5. Standing gates
 
-`npm run test-parser` (8,500 cases + the new package specs), `npm run lint`,
+`npm run test-parser` (8,500 cases + the package specs), `npm run lint`,
 and the full `node tasks/test.mjs` matrix for any commit that touches the parser
-tree (the compiler, LSP and `stdlib/prism.rb` read the same files). P0/P1 change
-no behaviour beyond `PRISM_VERSION`, so the matrix should move only
-`parser`/`compiler`/`lsp`.
+tree (the compiler, LSP and `stdlib/prism.rb` read the same files). The version
+arc costs more than it looks: `OPAL_VERSION` is the banner of every generated
+file, the compiler fixtures' expected `.js`, the LSP `serverInfo` and the VS Code
+manifest's partner, so a bump needs `npm run build-parser`,
+`npm run compiler-gen-fixtures`, the exes rebuilt and
+`npm run build-vscode -- --assemble-only` — the editor leg compares the extension
+manifest against the **vendored** server, and a stale `vscode/vendor/` answers the
+old version (that is how the version bump first failed the `vscode` suite).
+`npm run parser-pack` is the packaging gate outside the matrix (the specs run the
+same checks in it).
 
 ---
 
@@ -286,14 +329,27 @@ no behaviour beyond `PRISM_VERSION`, so the matrix should move only
 * `pkill -f <pattern>` matches the invoking shell when the same command later
   names that path — kills go in their own invocation (AGENTS).
 
-## 7. Decisions taken (2026-12-16) and what is still open
+## 7. Decisions taken (2026-12-16, revised 2026-12-17) and what is still open
 
 **Decided**
 
 * **Name: `@opal/parser`.** The README/description own the job of separating it
   from Opal's compiler-bridge stdlib (`require "opal-parser"`).
-* **v1 content: P0–P4 + P6** — truthful version, manifest, packed-artifact gate,
+* **v1 content: P0–P4 + P6** — the version seam, manifest, packed-artifact gate,
   README, generated types, CDN bundle. P5 is the release path, not a feature.
+* **`version()` is the Opal version** (decided 2026-12-17, after an earlier P0
+  that had it name the Prism grammar: it is our parser, not Prism, so a Prism
+  number is the wrong answer). The package version is the same number in npm
+  syntax; the grammar release stays a documented fact (the vendored config's
+  file name). Bumping the engine's version therefore re-derives the package's.
+* **One license, one changelog: the repository's.** The packager copies the root
+  `LICENSE`; no package-only `CHANGELOG.md` (the repo has none since
+  `d07598c1b`). Both copies happen at pack time, so neither can drift.
+* **Packaging files live in `lib/opal/parser/npm/`**, staged into
+  `tmp/parser-package/pkg/` — no nested `package.json` inside the parser tree.
+* **CLI binary: `opal-parse`** (not `potch`): the installed command should say
+  what it does; `exe/potch` keeps the repo's name locally, and `cli.mjs`'s usage
+  line derives the invoked name from `process.argv[1]`.
 * **`parts/` stays out of the tarball** (+924 kB of near-duplicate of
   `parser.mjs`); `repository.directory` points at the source.
 
@@ -302,8 +358,9 @@ no behaviour beyond `PRISM_VERSION`, so the matrix should move only
 * **Org access (blocking the publish, not the code).** `@opal/*` belongs to the
   npm org `opal` — get added as an org maintainer, or the release goes out
   through someone who already is. Until then P0–P4 run fully.
-* **Grammar drift policy.** `@ruby/prism` is at 2.3.0, we ship 2.1.0. Assumed:
-  0.1.0 on 2.1.0, grammar bump = a normal major/minor release with the node-shape
-  change noted in `CHANGELOG.md`. Say so if a different policy is wanted.
-* **CLI binary name.** `bin/opal-parse.mjs` (proposed) vs keeping the repo's
-  `potch` name for the installed command.
+* **Grammar drift policy.** `@ruby/prism` is at 2.3.0, this port tracks 2.1.0.
+  With `version()` now Opal's own, a grammar bump that moves node/envelope shapes
+  can only be signalled by the Opal release number — is that enough for consumers,
+  or should the package expose the grammar version separately (a second export,
+  e.g. `grammarVersion()`)? Undecided; the README will state the grammar release
+  either way.

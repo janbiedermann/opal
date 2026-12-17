@@ -45,6 +45,7 @@ async function main() {
   process.chdir(ROOT);
   const steps = [
     ["parser:assemble --check", () => run(process.execPath, ["tasks/parser/assemble.mjs", "--check"])],
+    ["parser:copy_version --check", () => run(process.execPath, ["tasks/parser/copy_version.mjs", "--check"])],
     ["parser", () => eslint("lib/opal/parser", "spec/lib/parser", "tasks/parser", "benchmark/parser", "exe/potch")],
     ["compiler", () => eslint("lib/opal/compiler", "lib/opal/drill", "lib/opal/language-server", "spec/lib/compiler", "spec/lib/gems", "tasks/compiler", "tasks/language-server", ...glob("tasks/*.mjs"), "tasks/testing", "tasks/vscode", "vscode/adapter", "vscode/client", "vscode/test")],
     ["corelib and stdlib", async () => {

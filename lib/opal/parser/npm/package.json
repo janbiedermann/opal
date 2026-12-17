@@ -1,0 +1,63 @@
+{
+  "name": "@opal/parser",
+  "version": "4.1.0-dev",
+  "description": "A Ruby parser for JavaScript: Opal's port of Prism 2.1 to plain ES modules. No WASM, no native build, no dependencies. Node.js 22+ and current browsers.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./options": "./options.mjs",
+    "./ast": "./ast.mjs",
+    "./node": "./node.mjs",
+    "./token_type": "./token_type.mjs",
+    "./package.json": "./package.json",
+    "./*": "./*.mjs"
+  },
+  "bin": {
+    "opal-parse": "./bin/opal-parse.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "version.mjs",
+    "parser.mjs",
+    "convert.mjs",
+    "field_order.mjs",
+    "ast.mjs",
+    "diagnostic.mjs",
+    "encoding.mjs",
+    "node.mjs",
+    "options.mjs",
+    "regexp.mjs",
+    "static_literals.mjs",
+    "token_type.mjs",
+    "cli.mjs",
+    "util/",
+    "bin/",
+    "prism-2.1.0-LICENSE.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/opal/opal.git",
+    "directory": "lib/opal/parser"
+  },
+  "bugs": {
+    "url": "https://github.com/opal/opal/issues"
+  },
+  "keywords": [
+    "ruby",
+    "parser",
+    "prism",
+    "ast",
+    "lexer",
+    "tokenizer",
+    "syntax"
+  ],
+  "publishConfig": {
+    "provenance": true
+  }
+}
