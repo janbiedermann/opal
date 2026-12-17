@@ -218,14 +218,32 @@ shebang/`-x` handling (top-level `return` parses without it).
   not pull `pkg/` out from under `package.test.mjs`/`package_install.test.mjs`;
   `stage(dest)` takes an optional destination for that).
 
-### P4 — types (in v1)
-* `tasks/parser/gen_types.mjs` (third generator beside `gen_convert`/
-  `gen_field_order`, same vendored `config.yml`) → `lib/opal/parser/index.d.ts`
-  + `nodes.d.ts` (gitignored like its siblings, in `files`, and added to
-  `npm run build-parser`).
-* `"types": "./index.d.ts"`.
-* Gate G7: a spec compares the emitted node interfaces against the config's node
-  list (count + field names), so a grammar bump can't silently drop types.
+### P4 — types (in v1) *(landed 2026-12-17)*
+`tasks/parser/gen_types.mjs` (the fourth step of `npm run build-parser`, same
+vendored `prism-2.1.0.config.yml` as `gen_convert`/`gen_field_order`, `--check`
+wired into the lint) generates three gitignored modules, all in `files`:
+* `nodes.d.ts` — one interface per grammar node (152), config field order, the
+  concrete interface whenever `kind:` names one (`statements: StatementsNode |
+  null`), `PrismNode` union + `PrismNodeType`; `integer` fields are
+  `number | bigint` (the converters emit BigInt past 2^53).
+* `index.d.ts` — the public API (envelope/diagnostic/token interfaces, the
+  `wantTokens` overload pair) plus a curated low-level `pm_*` surface; it
+  re-exports the node types through `export * from "./nodes.js"` — the `.js`
+  spelling is required (TS `nodenext` refuses extensionless relative imports,
+  and `.mjs` finds no declaration; only `.js` maps onto both).
+* `ast.d.ts` — ast.mjs's numeric constants as literal types.
+`options.d.ts` and `token_type.d.ts` are hand-maintained beside their committed
+.mjs. The manifest gained `"types"` and per-subpath `exports` conditions
+(`{types, default}` maps).
+* Gate G7 *(landed)*: `spec/lib/parser/types.test.mjs` re-derives the config's
+  node list and per-node field order independently and compares the emitted
+  interfaces (count, names, field sets, type tags, union membership), compares
+  `ast.d.ts` to `ast.mjs` constant-by-constant, requires the hand-written .d.ts
+  to declare every export of their .mjs, and runs an optional `TSC_BIN=<tsc>`
+  leg that compiles a typed consumer under **both** `bundler` and `nodenext`
+  resolution (with a `@ts-expect-error` negative control) — skipped without
+  the binary, like the rubocop lint without Ruby. Verified once against a
+  throwaway typescript install: green.
 
 ### P5 — release automation
 * `tasks/parser/publish.mjs`, modelled on `tasks/vscode/publish.mjs`: pure plan

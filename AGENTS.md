@@ -1262,10 +1262,28 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `spec/lib/parser/readme.test.mjs` is the matrix leg and stages into its own
   `readme-stage/` - the parser spec files run concurrently, so never `rm` the
   shared `pkg/` from another file (`stage(dest)` takes a destination).
+- The TypeScript surface (PP.md P4) is generated: `tasks/parser/gen_types.mjs`
+  (the fourth step of `npm run build-parser`, a lint `--check`) writes the
+  gitignored `nodes.d.ts` (one interface per grammar node from the vendored
+  `prism-2.1.0.config.yml`, config field order, the concrete interface when
+  `kind:` names one, `integer` fields `number | bigint`), `index.d.ts` (the
+  public API + a curated `pm_*` surface) and `ast.d.ts` (ast.mjs's numbers as
+  literal types). `index.d.ts` re-exports the nodes through `export * from
+  "./nodes.js"` - the `.js` spelling is the only one both `bundler` and
+  `nodenext` resolution accept (extensionless dies under nodenext, `.mjs` finds
+  no declaration). `options.d.ts`/`token_type.d.ts` are hand-maintained beside
+  their committed .mjs; the manifest's `exports` values are now `{types,
+  default}` condition maps (`entryOf` in the package spec). Gate
+  `spec/lib/parser/types.test.mjs` re-derives the config's node/field lists
+  independently and pins ast.d.ts constant-for-constant; its `TSC_BIN=<tsc>`
+  leg compiles a typed consumer under both resolution modes and skips without
+  the binary - the only way a broken *resolution* (not structure) shows up.
+  Split `GENERATED` in the package spec: the import graph reaches only the .mjs,
+  the .d.ts ride the types conditions.
 - The parser's `version()` is **the Opal version**, not Prism's. Since the
   package root *is* `lib/opal/parser`, it cannot import
   `../../../opal/corelib/version.mjs`, so `tasks/parser/copy_version.mjs` copies
-  it to `lib/opal/parser/version.mjs` (gitignored; the fourth step of
+  it to `lib/opal/parser/version.mjs` (gitignored; the fifth step of
   `npm run build-parser` and a lint `--check`), and
   `spec/lib/parser/version.test.mjs` imports the canonical file - a stale copy
   fails the parser suite. The package version is the same number in npm syntax
