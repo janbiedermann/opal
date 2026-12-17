@@ -31,6 +31,7 @@
     "regexp.mjs",
     "static_literals.mjs",
     "token_type.mjs",
+    "README.md",
     "cli.mjs",
     "util/",
     "bin/",

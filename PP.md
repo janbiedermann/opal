@@ -200,11 +200,23 @@ Facts these assertions pinned (README §4 material): envelope tokens carry the
 **name** (`"PM_TOKEN_PLUS"`), `pm_token_type_name(136)` answers `"PLUS"`, and
 `pm_token_type_human` answers prism's quoted human form (`"'+'`).
 
-### P3 — `lib/opal/parser/README.md` (the deliverable)
-Written from `docs/parser.md` plus the verified shapes of §1. Spec in §4.
-* Gate G6: `tasks/parser/check_readme.mjs` extracts every ` ```js ` block from the
-  README, prepends an import of the **packed** package, and runs each block —
-  documentation that cannot rot. Blocks that must fail use `js expect-fail`.
+### P3 — `lib/opal/parser/npm/README.md` (the deliverable) *(landed 2026-12-17)*
+Written from `docs/parser.md` plus the verified shapes of §1; it lives beside the
+manifest in `npm/` and is listed in `files`. Section order is §4 below, with two
+honesty notes settled during writing: a POJO `version` must be the numeric enum
+(a string there is silently ignored — the README shows both doors and the
+`pm_options_version_set` false answer), and `main_script` only affects
+shebang/`-x` handling (top-level `return` parses without it).
+* Gate G6 *(landed)*: `tasks/parser/check_readme.mjs` (`npm run parser-readme-check`)
+  extracts every ` ```js ` block, stages a throwaway **consumer** project
+  (its own `package.json`, the staged package copied into `node_modules/`) and
+  runs each block with plain node — 17 blocks, every assertion an executed
+  fact. Blocks that must fail use ` ```js expect-fail ` (the BigInt/JSON one).
+  `npm run parser-pack` runs the same check after packing, and
+  `spec/lib/parser/readme.test.mjs` is the matrix leg (it stages into its own
+  `readme-stage/` directory — the parser spec files run concurrently and must
+  not pull `pkg/` out from under `package.test.mjs`/`package_install.test.mjs`;
+  `stage(dest)` takes an optional destination for that).
 
 ### P4 — types (in v1)
 * `tasks/parser/gen_types.mjs` (third generator beside `gen_convert`/
@@ -241,10 +253,10 @@ Written from `docs/parser.md` plus the verified shapes of §1. Spec in §4.
 
 Must read as an introduction, not a changelog. Target ~350 lines.
 
-1. **Header** — `@opal/prism`: a Ruby parser for JavaScript. A port of Ruby's
+1. **Header** — `@opal/parser`: a Ruby parser for JavaScript. A port of Ruby's
    Prism 2.1 parser to plain ES2024 modules — no WASM, no native build, no
-   dependencies, one 1.1 MB package, Node 22+ and current browsers.
-2. **Install** — `npm i @opal/prism`; ESM import; the CJS note (Node ≥ 22.12
+   dependencies, one ~1.3 MB package, Node 22+ and current browsers.
+2. **Install** — `npm i @opal/parser`; ESM import; the CJS note (Node ≥ 22.12
    `require()` works, otherwise `await import()`).
 3. **Sixty-second tour** — parse, check `errors`, walk to a node, and get its
    source back with `code.slice(loc.start, loc.end)`. The point of the whole

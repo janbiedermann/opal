@@ -1246,6 +1246,22 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   Node APIs outside `cli.mjs`/`bin/`, and an installed-tarball API run by bare
   specifier (its consumer project needs its own `package.json` or npm walks up
   and installs into the repo).
+- The package `README.md` (PP.md P3) lives in `lib/opal/parser/npm/` and is a
+  gate, not prose: `npm run parser-readme-check` (`tasks/parser/check_readme.mjs`)
+  runs every ` ```js ` block against a copy of the staged package in a throwaway
+  consumer project (` ```js expect-fail` blocks must throw), and `parser-pack`
+  runs it after packing. Facts the blocks pinned: the envelope `magic_comments`
+  spans are source offsets, the `offsets` table is line *starts*, `parse("def x(")`
+  answers 3 recovery errors (`def_params_term_paren` first), `walk`-style
+  traversal keys on `typeof node.type === "string"`, a POJO `version` option
+  must be the numeric `PM_OPTIONS_VERSION_*` (a string is silently ignored;
+  `pm_options_version_set` is the door for `"3.4"`/`"latest"` and answers false
+  for unknowns), `main_script` only affects shebang/`-x` handling, and
+  `scopes` is not a POJO key (it carries `locals_count` bookkeeping - use
+  `pm_options_scopes_init`/`scope_init`, then write `scope.locals[i]` strings).
+  `spec/lib/parser/readme.test.mjs` is the matrix leg and stages into its own
+  `readme-stage/` - the parser spec files run concurrently, so never `rm` the
+  shared `pkg/` from another file (`stage(dest)` takes a destination).
 - The parser's `version()` is **the Opal version**, not Prism's. Since the
   package root *is* `lib/opal/parser`, it cannot import
   `../../../opal/corelib/version.mjs`, so `tasks/parser/copy_version.mjs` copies

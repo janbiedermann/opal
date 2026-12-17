@@ -26,6 +26,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { OPAL_VERSION } from "../../opal/corelib/version.mjs";
+import { checkReadme } from "./check_readme.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 export const PKG = join(ROOT, "lib", "opal", "parser");
@@ -135,13 +136,13 @@ export function reachableModules(dir, entries) {
   return seen;
 }
 
-export function stage() {
+export function stage(dest = STAGED) {
   const manifest = readManifest();
   const files = packageFiles(manifest);
-  rmSync(WORK, { recursive: true, force: true });
-  mkdirSync(STAGED, { recursive: true });
+  rmSync(dest, { recursive: true, force: true });
+  mkdirSync(dest, { recursive: true });
   for (const [packagePath, source] of files) {
-    const target = join(STAGED, packagePath);
+    const target = join(dest, packagePath);
     mkdirSync(dirname(target), { recursive: true });
     cpSync(source, target);
   }
@@ -199,6 +200,16 @@ function main(argv) {
     console.log(`${tgz}: ${actual.size} files, ${(statSync(tgz).size / 1024).toFixed(0)} kB packed`);
     if (gone.length) throw new Error(`tarball is missing: ${gone.join(", ")}`);
     if (extra.length) throw new Error(`tarball carries unlisted files: ${extra.join(", ")}`);
+
+    // Gate G6 (PP.md): every ```js block of the shipped README runs, against
+    // the staged package, so the documentation cannot rot.
+    const readme = checkReadme({ staged: STAGED });
+    for (const failure of readme.failures) {
+      process.stderr.write(`opal: README block ${failure.number}${failure.expectFail ? " (expect-fail)" : ""}: ${failure.detail}\n`);
+    }
+    if (readme.failures.length > 0) {
+      throw new Error(`the README does not run: ${readme.passed}/${readme.total} blocks passed`);
+    }
   }
 
   console.log(`${version.message}`);

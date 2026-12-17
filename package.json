@@ -33,6 +33,7 @@
     "parser-gen-converter": "node tasks/parser/gen_convert.mjs",
     "parser-gen-field-order": "node tasks/parser/gen_field_order.mjs",
     "parser-pack": "node tasks/parser/package.mjs",
+    "parser-readme-check": "node tasks/parser/check_readme.mjs",
     "performance": "node tasks/performance.mjs",
     "remove-filters": "node tasks/remove-filters.mjs",
     "setup": "node tasks/setup.mjs",
