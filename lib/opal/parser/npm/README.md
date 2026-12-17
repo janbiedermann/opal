@@ -402,6 +402,35 @@ enforces it), and the only host API is `performance.now()`. Serve it over
 </script>
 ```
 
+### The single-file build
+
+For one URL and no import graph, `dist/opal-parser.esm.js` is the whole parser
+in one minified file (~410 kB, ~90 kB gzipped): the package modules flattened
+by the repository's own linker and terser *name-mangled* — every export keeps
+its name and type (`index.d.ts` covers it), only the internals are compressed.
+CDNs serve it directly:
+
+```html
+<script type="module">
+  import { parse } from "https://cdn.jsdelivr.net/npm/@opal/parser/dist/opal-parser.esm.js";
+  const { value, errors } = parse("puts 1");
+</script>
+```
+
+The same artifact is a package subpath, and Node resolves it like any other —
+a chromium spec boots this exact file (module *and* module-worker import), and
+the packaging contract runs this block from an installed tarball:
+
+```js
+import assert from "node:assert";
+import { parse, version } from "@opal/parser/esm";
+
+const { value, errors } = parse("x = 1 + 2");
+assert.equal(value.type, "ProgramNode");
+assert.deepEqual(errors, []);
+assert.equal(typeof version(), "string");
+```
+
 It runs inside a module **worker** too — the entry below is a real parse and
 runs under Node exactly as it does on the worker thread:
 

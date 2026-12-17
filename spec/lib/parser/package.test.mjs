@@ -121,6 +121,25 @@ test("the package ships everything the entry points import", () => {
   assert.deepEqual(missing, [], "a module the entry points import but the package does not ship");
 });
 
+// Gate G9 (PP.md P6): the single-file CDN build. chromium boots it in
+// spec/lib/parser/browser.test.mjs; this pins the artifact itself - it must
+// ship, be flattened (no imports left), stay terser-mangled, and export the
+// API through the "./esm" subpath (the install contract runs it too).
+test("the CDN bundle ships, flattened", () => {
+  assert.ok(manifest.files.includes("dist/"), "files must carry the dist subtree");
+  assert.ok(files.has("dist/opal-parser.esm.js"), "the bundle is not staged");
+  const bundle = readFileSync(join(STAGED, "dist", "opal-parser.esm.js"), "utf-8");
+  assert.ok(bundle.startsWith("/*! @opal/parser"), "the banner names the artifact and survives terser");
+  assert.match(bundle, /^export const\s*\{[^}]*\bparse\b/m, "named exports for the public API");
+  assert.ok(!/\bfrom\s+["']\.?\.?\//.test(bundle), "no relative imports left: one self-contained file");
+  // js_linker flattening mangles to well under half the linked text; a bundle
+  // near 1.4 MB means terser did not run.
+  assert.ok(bundle.length < 700_000, `the bundle is ${bundle.length} bytes - minification missing?`);
+  const esm = manifest.exports["./esm"];
+  assert.equal(esm.default, "./dist/opal-parser.esm.js");
+  assert.equal(esm.types, "./index.d.ts", "the bundle import carries the same types as the entry");
+});
+
 test("the browser path stays free of Node.js APIs", () => {
   // The parser loads as plain ESM in a browser; only the CLI layer may touch
   // Node. (index.mjs uses performance.now(), which browsers have too.)

@@ -256,14 +256,37 @@ wired into the lint) generates three gitignored modules, all in `files`:
 * Gate G8: a dry-run of the plan against the live registry for an
   already-published version answers "skip".
 
-### P6 — CDN build (in v1)
+### P6 — CDN build (in v1) *(landed 2026-12-17)*
 `dist/opal-parser.esm.js` (terser, the repo already vendors it) for
 `<script type="module">`/esm.sh use, plus the README note.
-* Built by `tasks/parser/package.mjs` alongside the pack, gitignored like the
-  other generated artifacts, and listed in `files`.
-* Gate G9: the **bundle** (not the source tree) is loaded by the chromium probe
-  and answers a parse plus a module-worker leg — the same probe this plan was
-  built on, so the CDN path cannot drift from the ESM path.
+* Built by `tasks/parser/cdn_bundle.mjs`, called by `package.mjs`'s `stage()`
+  before every pack/stage (a stale bundle is the drift AGENTS.md warns about),
+  gitignored under `lib/opal/parser/dist/`, and listed in `files` via `dist/`.
+  `exports["./esm"]` is the subpath (types: `index.d.ts`), so the installed
+  package resolves `@opal/parser/esm` like a CDN resolves the URL.
+* Flattens the **shipped graph**: `js_linker` (`linkModules` +
+  `assembleLinked`) wraps the package's own modules, and the file is a
+  one-line `export const { ... } = <IIFE>;` facade whose names come from the
+  entry's export pairs — plus a `/*! @opal/parser <version> */` banner terser
+  keeps.
+* Terser **mangle-only** (`{mangle: true}`), the repo's standing policy for
+  shipped bundles (the exe tasks, AGENTS.md) - not full compress. Probed on
+  this graph: linked 1385 kB (239 kB gz) → mangle-only 442 kB (94 kB gz) →
+  compress+mangle 410 kB (89 kB gz) but that booted EMPTY: compress DCEs the
+  linker's `__exports[...] =` assignments. (With the export facade in place,
+  terser's module-mode usage analysis keeps the needed assignments, so the
+  shipped file is 410 kB and boots clean.)
+* Gate G9 *(landed)*: `spec/lib/parser/browser.test.mjs` serves the **staged
+  bundle** (never the source tree) from its own `browser-stage/` over
+  `http://127.0.0.1` to a headless chromium (found like drill's runner,
+  `GOOGLE_CHROME_BINARY` override, `--remote-debugging-port=0` + parse the
+  announced CDP URL, vendored `chrome-remote-interface`); the page parses with
+  the module, with the options POJO and error recovery, and *again from a
+  module worker importing the same URL* — the blob-worker resolution trap from
+  the P0 probe stays covered. Skipped when no chromium is in PATH. The
+  installed-tarball contract runs `@opal/parser/esm` on Node (`inspect()`
+  output byte-equal to the modules'), and `package.test.mjs` pins the
+  artifact: banner, named exports, zero remaining imports, size < 700 kB.
 
 ---
 

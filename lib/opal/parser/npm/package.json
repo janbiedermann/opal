@@ -12,6 +12,7 @@
     "./ast": { "types": "./ast.d.ts", "default": "./ast.mjs" },
     "./token_type": { "types": "./token_type.d.ts", "default": "./token_type.mjs" },
     "./node": "./node.mjs",
+    "./esm": { "types": "./index.d.ts", "default": "./dist/opal-parser.esm.js" },
     "./package.json": "./package.json",
     "./*": "./*.mjs"
   },
@@ -39,6 +40,7 @@
     "token_type.d.ts",
     "README.md",
     "cli.mjs",
+    "dist/",
     "util/",
     "bin/",
     "prism-2.1.0-LICENSE.md"

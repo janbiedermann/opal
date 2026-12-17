@@ -42,6 +42,7 @@ import { pm_options_line_set, pm_options_scopes_init, pm_options_scope_get,
 import { PM_TOKEN_PLUS } from "@opal/parser/ast";
 import { pm_token_type_human, pm_token_type_name } from "@opal/parser/token_type";
 import { pm_char_is_whitespace } from "@opal/parser/util/pm_char";
+import { parse as bundleParse, inspect as bundleInspect } from "@opal/parser/esm";
 
 // parse(): the tree, and the source back out of it by slicing.
 const code = "def greet(name)\\n  \\"hi \\" + name\\nend\\n";
@@ -105,6 +106,12 @@ assert.equal(broken.errors[0].level, "syntax");
 
 // A deeper module still resolves through the package.
 assert.ok(pm_char_is_whitespace(0x20));
+
+// @opal/parser/esm: the single-file CDN build, resolved through the exports
+// map from the installed package. It must answer exactly what the modules do.
+assert.equal(bundleInspect(code), inspect(code), "the bundle answers the same tree as the modules");
+assert.equal(bundleParse(code).value.statements.body[0].type, "DefNode");
+assert.equal(bundleParse("def x(").errors[0].type, "def_params_term_paren", "recovery in the bundle too");
 
 console.log(JSON.stringify({ ok: true, version: version(), package: PKG_VERSION }));
 `.replace("PKG_VERSION", JSON.stringify(JSON.parse(readFileSync(join(NPM, "package.json"), "utf-8")).version));

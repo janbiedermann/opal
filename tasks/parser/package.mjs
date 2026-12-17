@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { OPAL_VERSION } from "../../opal/corelib/version.mjs";
 import { checkReadme } from "./check_readme.mjs";
+import { buildCdnBundle } from "./cdn_bundle.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 export const PKG = join(ROOT, "lib", "opal", "parser");
@@ -137,6 +138,13 @@ export function reachableModules(dir, entries) {
 }
 
 export function stage(dest = STAGED) {
+  // The CDN bundle is a generated file under lib/opal/parser/dist/ (the
+  // `files` entry "dist/" resolves from there), so it must exist before the
+  // file selection runs. Rebuilt every stage: a stale bundle is exactly the
+  // drift AGENTS.md warns about for vendored payloads.
+  const bundle = buildCdnBundle();
+  console.log(`opal: cdn bundle ${(bundle.outBytes / 1024).toFixed(0)} kB from `
+    + `${(bundle.sourceBytes / 1024).toFixed(0)} kB linked, ${bundle.names.length} exports`);
   const manifest = readManifest();
   const files = packageFiles(manifest);
   rmSync(dest, { recursive: true, force: true });

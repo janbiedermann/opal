@@ -1280,6 +1280,23 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   the binary - the only way a broken *resolution* (not structure) shows up.
   Split `GENERATED` in the package spec: the import graph reaches only the .mjs,
   the .d.ts ride the types conditions.
+- The CDN bundle (PP.md P6) is generated at pack time: `tasks/parser/cdn_bundle.mjs`
+  (called from `package.mjs`'s `stage()`, rebuilt every stage; gitignored
+  `lib/opal/parser/dist/`, shipped via `files` `dist/` and `exports["./esm"]`)
+  flattens the shipped graph with js_linker (`linkModules` + `assembleLinked`)
+  and emits one `export const { names } = <IIFE>;` facade - the linker's IIFE
+  answers the entry's exports object, the facade names come from its export
+  pairs. Terser is MANGLE ONLY (minify_sync, vendored in lib/opal/dependencies)
+  like the exe tasks: full compress DCEs the linker's `__exports[...] =`
+  assignments and boots EMPTY (probed); the ESM facade's usage analysis is what
+  keeps them alive in module mode. 410 kB (89 kB gz) from 1384 kB linked.
+  Gate: `spec/lib/parser/browser.test.mjs` serves the STAGED bundle over http
+  to headless chromium (vendored chrome-remote-interface; parse the
+  `--remote-debugging-port=0` "DevTools listening on" URL; --no-sandbox as
+  root) and parses in the page and from a module worker importing the same
+  URL - stage into a private `browser-stage/` (the parser specs run
+  concurrently over `pkg/`), and await the chrome child's `close` before
+  `rmSync`ing its profile (it keeps writing after kill - ENOTEMPTY).
 - The parser's `version()` is **the Opal version**, not Prism's. Since the
   package root *is* `lib/opal/parser`, it cannot import
   `../../../opal/corelib/version.mjs`, so `tasks/parser/copy_version.mjs` copies
