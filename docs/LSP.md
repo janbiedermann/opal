@@ -33,7 +33,7 @@ in exactly one file:
 
 ```js
 // opal/corelib/version.mjs — the Opal version — the single source.
-export const OPAL_VERSION = "3.2.0dev";
+export const OPAL_VERSION = "4.1.0dev";
 ```
 
 (`.mjs`, not `.js`: the builder's JsProcessor links `.mjs` with module syntax

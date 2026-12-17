@@ -112,10 +112,10 @@ Two worth knowing:
 ## Versions
 
 The extension's version is the core of the Opal version its bundled server
-reports: `3.2.0` means "the toolchain of the Opal 3.2.0 line" — the pairing
+reports: `4.1.0` means "the toolchain of the Opal 4.1.0 line" — the pairing
 is enforced at packaging time (`npm run build-vscode` refuses to package
 when the manifest and the engine version drift apart) and shown in the
-status-item tooltip (`… - Server: Opal 3.2.0dev`). While the engine version
+status-item tooltip (`… - Server: Opal 4.1.0dev`). While the engine version
 carries `dev`, published packages are pre-releases of that number.
 
 ## Building from the repository

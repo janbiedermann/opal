@@ -1,11 +1,11 @@
 # Opal for VS Code - release notes
 
 The extension's version follows the Opal toolchain it bundles (see "versions" in
-`README.md`): `3.2.0` carries the language server, compiler, runner, REPL, gems
-and dev server of the **Opal 3.2.0** line. While the engine version still ends
+`README.md`): `4.1.0` carries the language server, compiler, runner, REPL, gems
+and dev server of the **Opal 4.1.0** line. While the engine version still ends
 in `dev`, the VSIX is packaged as a pre-release.
 
-## 3.2.0
+## 4.1.0
 
 Everything below ships in the extension - the toolchain is bundled, there is
 nothing to install or point at.
@@ -66,5 +66,5 @@ choice.
 
 The starting point: a language-server launcher that pointed at a `exe/lsp` built
 from a checkout, with no toolchain commands and nothing bundled. Replaced by the
-`3.2.0` packaging, which bundles the toolchain and runs it on the editor's own
+`4.1.0` packaging, which bundles the toolchain and runs it on the editor's own
 Node.js.
