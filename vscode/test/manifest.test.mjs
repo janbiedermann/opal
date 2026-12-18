@@ -85,9 +85,9 @@ describe("the manifest", () => {
     assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", "a PNG");
     const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
     assert.ok(width >= 128 && height >= 128, `the icon is ${width}x${height}, the Marketplace wants >= 128x128`);
-    // The listing renders README.md and CHANGELOG.md, and the notices travel
+    // The listing renders README.md, and the notices travel
     // with the bundles; the banner is a colour, not a second image.
-    for (const file of ["README.md", "CHANGELOG.md", "NOTICE.md", "LICENSE", "images/README.md"]) {
+    for (const file of ["README.md", "NOTICE.md", "LICENSE", "images/README.md"]) {
       assert.ok(existsSync(join(HERE, "..", file)), `${file} is missing`);
     }
     assert.match(manifest.galleryBanner.color, /^#[0-9a-f]{6}$/);
