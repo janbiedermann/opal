@@ -12,6 +12,12 @@ The guides for earlier releases are [available here](/docs).
 
 Everything you need to know to install Opal and create your first application.
 
+#### [Opal for VS Code](vscode.html)
+
+The editor extension: bundled toolchain, live diagnostics and quickfixes for
+Opal's semantics, run/compile/gem/IRB/dev-server commands, and a Test
+Explorer - installing it is the only step.
+
 ---
 
 ## Using JavaScript Features from Ruby
@@ -40,13 +46,17 @@ How to enable and consume source-maps for your Opal application and be able to d
 
 How to work with template libraries in Opal, be it to share the templates with the server or to write your own.
 
+#### [HTTP: Client and Server](net_http.html)
+
+The async `Net::HTTP::Client` and the evented `Net::HTTP::Server`: their APIs, the platform matrix, and how they differ from the standard Ruby `net/http`.
+
 ---
 
 ## Working with Frameworks
 
 #### [Rails](rails.html)
 
-How to use `opal-rails` to use Opal as the JavaScript compiler.
+How to use `opal-rails` to use Opal as the JavaScript compiler. (Opal 1.x: needs the Ruby gems)
 
 #### [Static Applications](static_applications.html)
 
@@ -54,11 +64,11 @@ The most basic setup for a static Opal powered website that can be hosted anywhe
 
 #### [Sinatra](sinatra.html)
 
-Serve Opal applications through Sinatra and `opal-sprockets`.
+Serve Opal applications through Sinatra and `opal-sprockets`. (Opal 1.x: needs the Ruby gems)
 
 #### [Roda + Sprockets](roda-sprockets.html)
 
-Setup Roda + Sprockets to start serving Opal applications from Roda.
+Setup Roda + Sprockets to start serving Opal applications from Roda. (Opal 1.x: needs the Ruby gems)
 
 ---
 
@@ -66,27 +76,23 @@ Setup Roda + Sprockets to start serving Opal applications from Roda.
 
 #### [jQuery](jquery.html)
 
-This guide covers the `opal-jquery` wrapper around the popular library.
+This guide covers the `opal-jquery` wrapper around the popular library. (Opal 1.x: needs the Ruby gems)
 
 #### [RSpec](rspec.html)
 
-Write specs for your Opal code RSpec and run them on Node.js or in a browser.
+Write specs for your Opal code RSpec and run them on Node.js or in a browser. (Opal 1.x: needs the Ruby gems)
 
 #### [Using Sprockets](using_sprockets.html)
 
-Configure the long-lasting asset handler to work with Opal.
+Configure the long-lasting asset handler to work with Opal. (Opal 1.x: needs the Ruby gems)
 
 ---
 
 ## Digging Deeper
 
-#### [Adjusting Load Paths with Opalfile](opalfile.html)
-
-How to define where Opal should look for Ruby files at build time and how to setup gems for use inside Opal programs.
-
 #### [Configuring Gems](configuring_gems.html)
 
-How to make your gem work in Opal and differentiate code for the JavaScript environment.
+How to make your gem work in Opal and differentiate code for the JavaScript environment. (Opal 1.x: needs the Ruby gems)
 
 #### [Compiler](compiler.html)
 
@@ -102,9 +108,21 @@ information on how to interface Ruby with JavaScript and vice-versa using raw in
 The Opal compiler supports some special directives that can optimize or
 enhance the output of compiled Ruby code to suit the Ruby environment.
 
+#### [Code Coverage](coverage.html)
+
+The `Coverage` module, the `--coverage` flag, and `npm run coverage`: which
+lines of Opal and of your program ran, and the CI gate that keeps the test
+suite's coverage of the library from going down.
+
 #### [Using the Opal parser inside a JavaScript environment](opal_parser.html)
 
 This guide documents how to parse and run Ruby scripts within a browser or any supported JavaScript environment
+
+#### [The Language Server](LSP.html)
+
+`exe/lsp` as built: the protocol surface, the four gates (parse, x-string
+JavaScript, compile, API), the build-time corelib/stdlib index, and the
+feature spec behind the VS Code extension.
 
 #### [Encoding](encoding.html)
 
