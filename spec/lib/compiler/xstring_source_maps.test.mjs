@@ -141,7 +141,8 @@ describe("the builder writes the mirrors beside the sources", () => {
   withMaps.compileToDirectory(dir);
 
   test("the map lists the mirrors as sources, without embedding them", () => {
-    const map = JSON.parse(readFileSync(join(dir, "opal", "3.2", "probe.map"), "utf8"));
+    // (the version directory comes from the builder that wrote the tree)
+    const map = JSON.parse(readFileSync(join(dir, withMaps.versionPrefix, "probe.map"), "utf8"));
     assert.deepEqual(map.sources, ["probe.rb", "probe.rb.x0.js", "probe.rb.x1.js"]);
     assert.equal(map.sourcesContent, undefined);
   });
@@ -178,7 +179,7 @@ describe("a directory build of an absolute entry bridges editor and copy", () =>
   builder.build(entry);
   builder.compileToDirectory(dir);
 
-  const mapFile = join(dir, "opal", "3.2", stripped, "probe.map");
+  const mapFile = join(dir, builder.versionPrefix, stripped, "probe.map");
   const map = JSON.parse(readFileSync(mapFile, "utf8"));
 
   test("the Ruby source stays absolute, the mirrors hang off sourceRoot", () => {

@@ -32,6 +32,9 @@ const compilerFiles = [
 ];
 
 export default [
+  // The generated CDN bundle (tasks/parser/cdn_bundle.mjs): minified, not
+  // lintable, and the tree it carries is linted as the package's own modules.
+  { ignores: ["lib/opal/parser/dist/"] },
   { files: ["**/*.js"], ...js.configs.recommended },
   {
     files: ["**/*.js"],

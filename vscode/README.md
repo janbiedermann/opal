@@ -142,7 +142,7 @@ bundled toolchain carries (terser, source-map, acorn, ws, js-yaml, seedrandom,
 bignumber.js, minitest, the vendored IRB/Reline).
 
 The extension's `version` tracks the Opal version the bundled server reports
-(`RUBY_ENGINE_VERSION`): `3.2.0` here means "the toolchain of the Opal 3.2.0
+(`RUBY_ENGINE_VERSION`): `4.1.0` here means "the toolchain of the Opal 4.1.0
 line". `npm run build-vscode` refuses to package when the two drift apart.
 
 ## Building and running from the repository

@@ -2,7 +2,7 @@
   "name": "opal",
   "displayName": "Opal",
   "description": "Opal for VS Code: Ruby analysis with Opal's own semantics (diagnostics, quickfixes, completion), running programs, compiling to JavaScript and building executables - with the Opal toolchain bundled.",
-  "version": "3.2.0",
+  "version": "4.1.0",
   "publisher": "opal",
   "private": true,
   "license": "MIT",
