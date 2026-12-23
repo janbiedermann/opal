@@ -15,7 +15,8 @@
 // Only needed when moving parser to a new Prism version; field_order.mjs is
 // committed.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { writeFileAtomic } from "./write_atomic.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -55,6 +56,6 @@ if (process.argv.includes("--check")) {
     }
     console.log(`lib/opal/parser/field_order.mjs matches config.yml (${entries.length} node types)`);
 } else {
-    writeFileSync(target, out);
+    writeFileAtomic(target, out);
     console.log(`wrote lib/opal/parser/field_order.mjs (${entries.length} node types)`);
 }

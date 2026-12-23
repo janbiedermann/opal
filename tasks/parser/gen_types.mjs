@@ -22,7 +22,8 @@
 // for the committed subpaths (options.d.ts, token_type.d.ts) are NOT generated
 // - those files are hand-maintained next to their .mjs.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { writeFileAtomic } from "./write_atomic.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -278,7 +279,7 @@ if (check) {
     }
   }
 } else {
-  for (const [file, content] of outputs) writeFileSync(file, content);
+  for (const [file, content] of outputs) writeFileAtomic(file, content);
   const counts = [
     `${nodes.length} node interfaces`,
     ...outputs.map(([file, content]) => `${file.slice(root.length + 1)} (${content.split("\n").length} lines)`),

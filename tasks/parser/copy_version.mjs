@@ -15,7 +15,8 @@
 // The staleness gate is spec/lib/parser/version.test.mjs: it imports the
 // canonical file and compares it with what the parser's version() answers.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { writeFileAtomic } from "./write_atomic.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -40,6 +41,6 @@ if (process.argv.includes("--check")) {
 } else if (current === generated) {
   console.log("lib/opal/parser/version.mjs unchanged");
 } else {
-  writeFileSync(target, generated);
+  writeFileAtomic(target, generated);
   console.log("wrote lib/opal/parser/version.mjs from opal/corelib/version.mjs");
 }

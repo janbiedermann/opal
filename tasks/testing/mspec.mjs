@@ -35,11 +35,17 @@ const isDirectory = (path) => existsSync(path) && statSync(path).isDirectory();
 
 // The spec files of a suite (or PATTERN). The common set is in
 // spec/selection/common; spec/selection/<platform> then excludes or adds
-// specs for one platform ("!" lines are exclusions).
+// specs for one platform ("!" lines are exclusions). A bun leg drives the
+// node driver, so it inherits the node selection and layers its own
+// (spec/selection/bun) on top of it.
+export function platformSelections(platform) {
+  if (platform === "bun") return ["node", "bun"];
+  return [platform === "nodejs" ? "node" : platform];
+}
+
 export function specFiles(env, platform = "nodejs") {
-  const selection = platform === "nodejs" ? "node" : platform;
   const excepting = [];
-  const lines = ["common", selection].flatMap((name) => {
+  const lines = ["common", ...platformSelections(platform)].flatMap((name) => {
     const file = join(ROOT, "spec", "selection", name);
     if (!existsSync(file)) return [];
     return readFileSync(file, "utf8").split("\n").map((l) => l.trim());
@@ -85,8 +91,8 @@ export function filterFiles(suite, platform, env) {
   if (suite === "opal") return opalspecFilters;
   // When we run an inverted test suite we should run only 'bugs'.
   // Unsupported features are not supported anyway
-  const selection = platform === "nodejs" ? "node" : platform;
-  const pattern = env.INVERT_RUNNING_MODE ? "spec/filters/bugs/*.rb" : `spec/filters/{unsupported,bugs,platform/${selection}}/**/*.rb`;
+  const dirs = ["unsupported", "bugs", ...platformSelections(platform).map((s) => `platform/${s}`)];
+  const pattern = env.INVERT_RUNNING_MODE ? "spec/filters/bugs/*.rb" : `spec/filters/{${dirs.join(",")}}/**/*.rb`;
   return glob(pattern).filter((f) => !opalspecFilters.includes(f));
 }
 

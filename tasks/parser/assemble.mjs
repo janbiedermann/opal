@@ -13,7 +13,8 @@
 //
 // (or directly: node tasks/parser/assemble.mjs [--check])
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { writeFileAtomic } from "./write_atomic.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -257,7 +258,7 @@ if (process.argv.includes("--check")) {
     process.exit(1);
   }
 } else {
-  writeFileSync(target, generated);
+  writeFileAtomic(target, generated);
   console.log(
     `assembled ${generated.split("\n").length} lines; imported ${usedTotal} names; exported ${exportNames.length}`
   );

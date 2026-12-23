@@ -29,7 +29,17 @@
 // follows preview1; no corpus fixture carries that shape, so the suites
 // stay green either way.
 
+import { WASI } from "node:wasi";
 import { loadPrism } from "@ruby/prism";
+
+// Bun's node:wasi has wasiImport but no getImportObject, which the published
+// loader calls; node's own method is this wrapper. The module is a reactor
+// (no _start), so initialize is just the memory handoff. (Under node the
+// checks just pass.)
+if (typeof WASI.prototype.getImportObject !== "function")
+  WASI.prototype.getImportObject = function () { return { wasi_snapshot_preview1: this.wasiImport }; };
+if (typeof WASI.prototype.initialize !== "function")
+  WASI.prototype.initialize = function (instance) { this.setMemory(instance.exports.memory); return instance.exports; };
 
 const utf8Encoder = new TextEncoder();
 

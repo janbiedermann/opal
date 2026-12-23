@@ -22,7 +22,8 @@
 // (exports["./esm"] is the subpath).
 
 import { createRequire } from "node:module";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
+import { writeFileAtomic } from "./write_atomic.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -66,7 +67,7 @@ export function buildCdnBundle({ entry = join(PKG, "index.mjs"), out = CDN_BUNDL
   if (result.error) throw result.error;
 
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, result.code);
+  writeFileAtomic(out, result.code);
   return { out, names, sourceBytes: source.length, outBytes: result.code.length };
 }
 

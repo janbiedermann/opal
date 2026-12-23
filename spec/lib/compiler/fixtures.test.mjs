@@ -35,7 +35,9 @@ function parseExpected(path, esm) {
   if (esm) {
     // vm.Script reads scripts only; node's own parser reads both, and it is
     // the parser a runner would use.
-    execFileSync(process.execPath, ["--check", path], { stdio: "pipe" });
+    // (Bun's --check evaluates the module - "Opal is not defined" - rather
+    // than only parsing it, so the syntax check is node's alone)
+    if (!process.versions.bun) execFileSync(process.execPath, ["--check", path], { stdio: "pipe" });
   } else {
     new vm.Script(readFileSync(path, "utf8"), { filename: path });
   }

@@ -19,6 +19,7 @@
     "build-up": "node tasks/up.mjs",
     "build-vscode": "node tasks/vscode.mjs",
     "build-vscode-adapter": "node tasks/vscode_adapter.mjs",
+    "bun-test": "node tasks/bun-test.mjs",
     "build-opal-bundle": "node tasks/opal_bundle.mjs",
     "build-up-exe": "node tasks/up_exe.mjs",
     "codesize": "node tasks/codesize.mjs",

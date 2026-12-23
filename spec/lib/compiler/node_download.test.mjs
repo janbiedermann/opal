@@ -5,7 +5,7 @@
 // here; the re-run through a found Node.js is pinned in cli.test.mjs.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -13,7 +13,7 @@ import { OPAL_ROOT } from "../../../lib/opal/compiler/paths.mjs";
 import { seaUnsupported } from "../../../lib/opal/compiler/cli/exe_compiler.mjs";
 import {
   downloadPolicy, policyRefusedMessage, pickSeaNode, pickVersion, archiveName, distPlatform,
-  nvmNodePaths, nodeCacheDir, cachedNodePath, seaNode,
+  nvmNodePaths, nodeCacheDir, cachedNodePath, nodeBinaryRel, seaNode,
 } from "../../../lib/opal/compiler/cli/node_download.mjs";
 
 const EXE = join(OPAL_ROOT, "exe", "opal");
@@ -64,7 +64,7 @@ describe("finding a Node.js nearby", () => {
       return;
     }
     const nvm = nvmNodePaths().find((path) => existsSync(path) && seaUnsupported(path) === null);
-    if (nvm) assert.equal(await seaNode({ env: { OPAL_NODE_DOWNLOAD: "never" } }), nvm);
+    if (nvm) assert.equal(await seaNode({ env: { OPAL_NODE_DOWNLOAD: "never", OPAL_NODE_CACHE: join(dir, "no-cache") } }), nvm);
     mkdirSync(dir, { recursive: true });
     try {
       const fused = join(dir, "node-fused");
@@ -72,7 +72,7 @@ describe("finding a Node.js nearby", () => {
       assert.equal(await seaNode({ env: { OPAL_NODE_DOWNLOAD: "never", OPAL_SEA_NODE: fused } }), fused);
       // with nothing to find and the download refused, null (the callers keep exit 69)
       const errors = [];
-      assert.equal(await seaNode({ env: { OPAL_NODE_DOWNLOAD: "never", OPAL_SEA_NODE: join(dir, "missing"), NVM_DIR: join(dir, "no-nvm") }, err: (s) => errors.push(s) }), null);
+      assert.equal(await seaNode({ env: { OPAL_NODE_DOWNLOAD: "never", OPAL_SEA_NODE: join(dir, "missing"), NVM_DIR: join(dir, "no-nvm"), OPAL_NODE_CACHE: join(dir, "no-cache") }, err: (s) => errors.push(s) }), null);
       assert.match(errors.join(""), /OPAL_NODE_DOWNLOAD=never/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -96,9 +96,32 @@ describe("finding a Node.js nearby", () => {
     try {
       const version = "v99.0.0";
       const node = join(dir, `node-download-${process.pid}`, `${version}-${distPlatform()}`);
-      mkdirSync(node, { recursive: true });
-      writeFileSync(join(node, process.platform === "win32" ? "node.exe" : "node"), "");
-      assert.equal(cachedNodePath(version, { cacheDir: join(dir, `node-download-${process.pid}`) }), join(node, process.platform === "win32" ? "node.exe" : "node"));
+      // (the layout the download leaves behind: the tar.gz's bin/node, the
+      // win zip's top-level node.exe)
+      mkdirSync(join(node, process.platform === "win32" ? "" : "bin"), { recursive: true });
+      writeFileSync(join(node, nodeBinaryRel()), "");
+      assert.equal(cachedNodePath(version, { cacheDir: join(dir, `node-download-${process.pid}`) }), join(node, nodeBinaryRel()));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the cache search finds a downloaded copy at its bin/ path", async () => {
+    // (a cached copy is used before any policy question: pin the tar.gz
+    // layout through seaNode, the caller that actually walks the cache)
+    mkdirSync(dir, { recursive: true });
+    try {
+      const cacheDir = join(dir, `sea-search-${process.pid}`);
+      const node = join(cacheDir, "v99.0.0-x", "bin", "node");
+      mkdirSync(join(node, ".."), { recursive: true });
+      // (the fuse sentinel in the binary's bytes is what makes it SEA-capable;
+      // built in parts: a bundle of this module must not carry the literal)
+      writeFileSync(node, "#!/bin/sh\necho v26.0.0\n#" + "NODE_SEA_" + "FUSE_fce680ab2cc467b6e072b8b5df1996b2:0\n");
+      chmodSync(node, 0o755);
+      const env = { ...process.env, OPAL_NODE_CACHE: cacheDir, OPAL_NODE_DOWNLOAD: "never", NVM_DIR: join(dir, "no-nvm") };
+      delete env.OPAL_SEA_NODE;
+      const found = await seaNode({ env, stdin: { isTTY: false } });
+      assert.equal(found, node);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -110,6 +133,10 @@ describe("the official download", () => {
     assert.equal(distPlatform("linux", "x64"), "linux-x64");
     assert.equal(archiveName("v26.12.1", "darwin", "arm64"), "node-v26.12.1-darwin-arm64.tar.gz");
     assert.equal(archiveName("v26.12.1", "win32", "x64"), "node-v26.12.1-win-x64.zip");
+    // (the tar.gz keeps its binary in bin/, the win zip carries it at the top)
+    assert.equal(nodeBinaryRel("win32"), "node.exe");
+    assert.equal(nodeBinaryRel("linux"), join("bin", "node"));
+    assert.equal(nodeBinaryRel("darwin"), join("bin", "node"));
   });
 
   test("the dist index answers the newest release of the SEA line", () => {

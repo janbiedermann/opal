@@ -13,7 +13,9 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `.exe` steps need a Node.js 26 carrying the SEA fuse: it is resolved from
   `OPAL_SEA_NODE`, an nvm install, a previous download or an offered
   official download, and the task exits 69 where no such Node.js is found
-  and nobody can be asked.
+  and nobody can be asked. The official linux Node.js builds need
+  `libatomic` installed (`dnf install libatomic`), or a downloaded one
+  starts with "error while loading shared libraries: libatomic.so.1".
 
 ## Directory overview
 - `lib/opal/` holds the toolchain, written in JavaScript (`.mjs`):
@@ -126,6 +128,43 @@ Opal needs only Node.js (22 or later), git and npm; no Ruby.
   `MOZILLA_FIREFOX_BINARY` point them elsewhere. As root the Chrome runner
   needs `CHROME_OPTS=--no-sandbox`. A stray Firefox on the runner port (9333)
   later fails with "Maximum number of active sessions" - kill it.
+- `-R bun` runs the Opal suites on Bun (the `bun` in `PATH`, or `BUN_EXE`;
+  `BUN_OPTS` adds its flags). A bun leg inherits node's spec selection and
+  platform filters, and bun-only filters go in `spec/filters/platform/bun`.
+  Bun ignores `NODE_PATH` but resolves unfindable npm requires from its
+  global install cache, so the runner passes `--no-install`
+  (`BUN_OPTS=--install` restores Bun's default). The floor is Bun 1.5
+  (MIN_BUN_VERSION, checked where `bunExecutable()` probes `--version`):
+  an older Bun is refused with its version, not run with - the runner
+  exits 72, `--compile-to-exe bun` prefers offering the (newer) download,
+  exit 69, and Bun-hosted test tasks exit 69.
+- `--compile-to-exe bun` finds its Bun with `BUN_EXE`, the `bun` in PATH or
+  the Bun hosting the CLI; when none answers it offers the official GitHub
+  release (SHASUMS256-verified) into `~/.cache/opal-bun` (`OPAL_BUN_CACHE`),
+  under the `OPAL_BUN_DOWNLOAD=ask|always|never` policy - the same model as
+  the SEA path's Node.js download (`OPAL_NODE_DOWNLOAD`), exit 69 when
+  nobody can be asked.
+- The tasks follow the engine that runs them: `bun tasks/test.mjs` runs
+  the whole matrix on Bun (JS specs through `bun test` - bun's `--test`
+  flag form breaks on `node:test` suites - program legs default to
+  `-R bun`, and `vscode/test` is the one skip); the `*_exe` tasks build
+  for their host engine (`bun build --compile` under Bun, Node SEA under
+  Node.js), and drill defaults its runner to the engine hosting it
+  (`HOST_RUNNER`; `BUN_EXE` names the Bun for the runner, a Bun-hosted
+  drill also falls back to the host executable, which a bun-compiled
+  exe is not). `node tasks/bun-test.mjs` remains the standalone JS-spec
+  Bun leg; `coverage`/`performance`/`codesize` stay Node-side (V8
+  coverage dumps, SEA comparisons).
+- `node tasks/bun-test.mjs` (npm run bun-test) runs the JS specs under
+  `spec/lib` on Bun (`bun test --timeout 20000`; the default 5s is too
+  tight for the process-spawning specs). It exits 69 without a Bun
+  (`BUN_EXE` picks one). `vscode/test` is excluded: its extension shims
+  keep it Node-only. The parser fixtures need the WASI prototype shims in
+  `spec/lib/parser/support/ref-envelope.mjs` (Bun's `node:wasi` lacks
+  `getImportObject`/`initialize`); Bun's `--check` evaluates modules, so
+  the compiler fixtures' syntax check skips it, and Bun reports a node-26
+  `process.versions.node`, so the `--build-sea` spec guards on
+  `process.versions.bun`.
 - On machines with an rvm-exported shell, unset `IRBRC`, `GEM_HOME` and
   `GEM_PATH` before test runs - they make the Gem and IRB suites read the
   wrong homes.

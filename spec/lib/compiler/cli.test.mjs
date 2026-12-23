@@ -4,7 +4,7 @@
 // exe/opal / exe/drill split.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -12,13 +12,18 @@ import { CLI } from "../../../lib/opal/compiler/cli/cli.mjs";
 import { parseOptions, InvalidOption, helpText } from "../../../lib/opal/compiler/cli/options.mjs";
 import { OPAL_ROOT } from "../../../lib/opal/compiler/paths.mjs";
 import { VERSION } from "../../../lib/opal/compiler/version.mjs";
-import { seaConfig, seaUnsupported, seaBuildSupported } from "../../../lib/opal/compiler/cli/exe_compiler.mjs";
+import { seaConfig, seaUnsupported, seaBuildSupported, bunVersionOk, MIN_BUN_VERSION } from "../../../lib/opal/compiler/cli/exe_compiler.mjs";
 import { npmRequires, bundleNpmPackages } from "../../../lib/opal/compiler/cli/npm_bundler.mjs";
 
 const FIXTURES = resolve(OPAL_ROOT, "spec", "lib", "fixtures");
 const FILE = join(FIXTURES, "opal_file.rb");
 const EXE = join(OPAL_ROOT, "exe", "opal");
 const VERSION_MAJOR_MINOR = VERSION.split(".").slice(0, 2).join(".");
+
+// A Bun the compile could use: BUN_EXE when it answers, else bun in the PATH.
+const reachableBun = () => (process.env.BUN_EXE && existsSync(process.env.BUN_EXE))
+  ? process.env.BUN_EXE
+  : spawnSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).stdout.trim();
 
 // A writable stream collecting its output.
 function sink() {
@@ -84,7 +89,9 @@ describe("CLI", () => {
     // with --build-sea the config's output is the executable, not a blob
     assert.deepEqual(seaConfig("main.js", { snapshot: true, output: "app" }), { main: "main.js", output: "app", disableExperimentalSEAWarning: true, useSnapshot: true });
 
-    if (!seaBuildSupported()) return; // below 26 the multi-step path runs
+    // below 26 the multi-step path runs; Bun reports a node 26 version but
+    // has no single executable applications at all
+    if (!seaBuildSupported() || process.versions.bun) return;
     const dir = mkdtempSync(join(tmpdir(), "opal-build-sea-"));
     try {
       const app = join(dir, "app");
@@ -93,6 +100,74 @@ describe("CLI", () => {
       assert.match(build.stdout, /Creating .*:\nGenerated single executable|Done\.\n/);
       const run = spawnSync(app, [], { encoding: "utf8", timeout: 60000 });
       assert.match(run.stdout, /sea ok\n/, run.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the Bun version floor", () => {
+    assert.equal(MIN_BUN_VERSION, "1.5");
+    assert.equal(bunVersionOk("1.5.0"), true);
+    assert.equal(bunVersionOk("1.5"), true);
+    assert.equal(bunVersionOk("1.5.1-canary.20260101"), true);
+    assert.equal(bunVersionOk("2.0"), true);
+    assert.equal(bunVersionOk("1.4.99"), false);
+    assert.equal(bunVersionOk("0.6.9"), false);
+    assert.equal(bunVersionOk(""), false);
+  });
+
+  test("--compile-to-exe bun refuses a Bun older than the floor", () => {
+    // a fake bun answers --version below the floor: with the download
+    // refused (never, and an empty cache) the CLI names the version it
+    // found instead of building with it
+    const dir = mkdtempSync(join(tmpdir(), "opal-bun-old-"));
+    try {
+      const fake = join(dir, "bun");
+      writeFileSync(fake, "#!/bin/sh\necho 1.4.9\n");
+      chmodSync(fake, 0o755);
+      const env = { ...process.env, BUN_EXE: fake, OPAL_BUN_DOWNLOAD: "never", OPAL_BUN_CACHE: join(dir, "empty-cache") };
+      const app = join(dir, "app");
+      const build = spawnSync(process.execPath, [EXE, "--compile-to-exe", "bun", "-o", app, FILE], { encoding: "utf8", env, timeout: 60000 });
+      assert.equal(build.status, 69, `${build.stdout}\n${build.stderr}`); // EX_UNAVAILABLE
+      assert.match(build.stderr, /found .*bun \(Bun 1\.4\.9\), but Bun 1\.5 or newer is required/);
+      assert.match(build.stderr, /OPAL_BUN_DOWNLOAD=never refuses to fetch one/);
+      assert.equal(existsSync(app), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--compile-to-exe bun builds a standalone Bun executable", () => {
+    // the compile needs a reachable Bun (BUN_EXE, or bun in the PATH);
+    // without one the CLI would be offered a download instead
+    if (!reachableBun()) return;
+    const dir = mkdtempSync(join(tmpdir(), "opal-bun-exe-"));
+    try {
+      const app = join(dir, "app");
+      const build = spawnSync(process.execPath, [EXE, "--compile-to-exe", "bun", "-o", app, FILE], { encoding: "utf8", timeout: 180000 });
+      assert.equal(build.status, 0, build.stderr);
+      const run = spawnSync(app, [], { encoding: "utf8", timeout: 60000 });
+      assert.equal(run.stdout, "hi from opal!\n", run.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--compile-to-exe bun offers the download policy when no Bun answers", () => {
+    // the pinned environment leaves no Bun reachable (PATH without one, no
+    // BUN_EXE, an empty download cache); OPAL_BUN_DOWNLOAD=never then
+    // refuses where the ask policy would have offered the official release
+    if (process.versions.bun) return; // a Bun-host CLI child always answers with its own execPath
+    const env = { ...process.env, PATH: "/usr/bin:/bin", OPAL_BUN_DOWNLOAD: "never", OPAL_BUN_CACHE: join(OPAL_ROOT, "tmp", "bun-cache-none") };
+    delete env.BUN_EXE;
+    if (spawnSync("/usr/bin/env", ["sh", "-c", "command -v bun"], { encoding: "utf8", env }).stdout.trim()) return; // a system-wide Bun answers
+    const dir = mkdtempSync(join(tmpdir(), "opal-bun-refuse-"));
+    try {
+      const app = join(dir, "app");
+      const build = spawnSync(process.execPath, [EXE, "--compile-to-exe", "bun", "-o", app, FILE], { encoding: "utf8", env, timeout: 60000 });
+      assert.equal(build.status, 69, `${build.stdout}\n${build.stderr}`); // EX_UNAVAILABLE, as for a Node.js without the fuse
+      assert.match(build.stderr, /OPAL_BUN_DOWNLOAD=never refuses to fetch one/);
+      assert.equal(existsSync(app), false); // the refusal comes before the compile
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

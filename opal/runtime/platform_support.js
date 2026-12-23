@@ -31,6 +31,12 @@
   // node and graalnodejs
   else if (typeof(process) === "object" && process.versions?.node) { $platform.name = "node" }
 
+  // Bun passes for node above (process.versions.node) and drives it; tag
+  // the engine so code and specs can branch on its quirks (the global
+  // self alias, the install-cache npm resolution). The version string,
+  // so it is falsy everywhere else.
+  if (typeof(Opal.global.Bun) === "object" && Opal.global.Bun.version) { $platform.bun = Opal.global.Bun.version; }
+
   //
   // Handle unsupported features
   //

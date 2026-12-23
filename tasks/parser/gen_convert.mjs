@@ -15,7 +15,8 @@
 // prism vendored in ruby 4.1.0-preview1, identical to the prism 2.1.0 gem
 // tag — swap it when Prism moves).
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { writeFileAtomic } from "./write_atomic.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -109,6 +110,6 @@ if (process.argv.includes("--check")) {
     process.exit(1);
   }
 } else {
-  writeFileSync(target, text);
+  writeFileAtomic(target, text);
   console.log(`wrote ${target} (${nodes.length} node types)`);
 }
